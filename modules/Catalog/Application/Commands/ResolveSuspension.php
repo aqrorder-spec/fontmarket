@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Common\State\InvalidTransitionException;
+use Common\State\TransitionGuard;
+use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Product;
+use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Exceptions\InvalidProductState;
+use Modules\Catalog\Domain\Exceptions\ProductNotFound;
+
+/**
+ * Resolve a suspension (PRD §6.3: suspended → under_review | published —
+ * "hanya oleh role yang diizinkan", i.e. authorized roles only).
+ *
+ * Permission binding follows docs/permission-matrix.md, where
+ * moderation.products.suspend is documented for "suspend/restore" — the
+ * same MODERATION_PRODUCTS_SUSPEND grant authorizes both directions, so
+ * restore stays in moderator/admin hands.
+ *
+ * A reason is REQUIRED (the resolution is a moderation decision); it is
+ * stored on the product_versions history row and audited.
+ *
+ * @covers CAT-007 CAT-008
+ */
+final class ResolveSuspension
+{
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly RecordProductVersion $versions,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * @param ProductStatus::UNDER_REVIEW|ProductStatus::PUBLISHED $to
+     *
+     * @throws AuthorizationDeniedException missing MODERATION_PRODUCTS_SUSPEND
+     * @throws ProductNotFound             unknown product id
+     * @throws InvalidProductState         not suspended, bad target, or reason empty
+     */
+    public function handle(ActorContext $actor, int $productId, ProductStatus $to, string $reason): Product
+    {
+        if (! in_array($to->value, ProductStatus::suspensionTargets(), true)) {
+            throw new \InvalidArgumentException(sprintf('"%s" is not a suspension resolution target.', $to->value));
+        }
+
+        if (trim($reason) === '') {
+            throw InvalidProductState::reasonRequired('suspension resolution');
+        }
+
+        Authorizer::forActor($actor)->requirePermission(Permissions::MODERATION_PRODUCTS_SUSPEND);
+
+        $product = $this->products->findById($productId);
+
+        if ($product === null) {
+            throw ProductNotFound::forId($productId);
+        }
+
+        try {
+            TransitionGuard::assert(
+                $product->statusValue(),
+                $to->value,
+                ProductStatus::TRANSITIONS,
+                'products#' . $productId,
+            );
+        } catch (InvalidTransitionException $exception) {
+            throw InvalidProductState::fromTransitionFailure($exception);
+        }
+
+        $resolved = $product->withStatus($to);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $final = $this->versions->recordChange(
+                $resolved,
+                sprintf('suspension resolved: %s', $to->value),
+                $reason,
+                $actor->userId,
+            );
+
+            $this->audit->record(
+                'catalog.product_suspension_resolved',
+                'product',
+                $productId,
+                [
+                    'from'           => ProductStatus::SUSPENDED->value,
+                    'to'             => $to->value,
+                    'resolved_by'    => $actor->userId,
+                    'creator_id'     => $product->creatorId,
+                    'version'        => $final->version,
+                    'correlation_id' => $actor->correlationId,
+                    'reason_present' => true,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $final;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}

@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Common\State\InvalidTransitionException;
+use Common\State\TransitionGuard;
+use Common\Time\Clock;
+use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Product;
+use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Exceptions\InvalidProductState;
+use Modules\Catalog\Domain\Exceptions\ProductNotFound;
+
+/**
+ * Archive a published product (CAT-007 machine tail: published → archived;
+ * terminal — the product leaves the public catalog permanently).
+ *
+ * RECORDED DECISION (PRD-silent on who archives): the owning creator
+ * retires their own product (CATALOG_PRODUCTS_MANAGE + ownership), the
+ * same authority that publishes it. Flagged NEEDS_REVIEW for PO
+ * ratification (a moderation-side archive is the alternative).
+ *
+ * Sets archived_at (governance stamp), records the version snapshot,
+ * audits the action. No outbox event (PRD §8.4 lists none for archival).
+ *
+ * @covers CAT-007 CAT-008
+ */
+final class ArchiveProduct
+{
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly RecordProductVersion $versions,
+        private readonly AuditWriterInterface $audit,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException missing permission or not owner
+     * @throws ProductNotFound             unknown product id
+     * @throws InvalidProductState         product not published
+     */
+    public function handle(ActorContext $actor, int $productId, string $note = ''): Product
+    {
+        $authorizer = Authorizer::forActor($actor);
+        $authorizer->requirePermission(Permissions::CATALOG_PRODUCTS_MANAGE);
+
+        $product = $this->products->findById($productId);
+
+        if ($product === null) {
+            throw ProductNotFound::forId($productId);
+        }
+
+        $authorizer->requireOwnership($product->creatorId);
+
+        try {
+            TransitionGuard::assert(
+                $product->statusValue(),
+                ProductStatus::ARCHIVED->value,
+                ProductStatus::TRANSITIONS,
+                'products#' . $productId,
+            );
+        } catch (InvalidTransitionException $exception) {
+            throw InvalidProductState::fromTransitionFailure($exception);
+        }
+
+        $archived = $product->withStatus(
+            ProductStatus::ARCHIVED,
+            archivedAt: $this->clock->nowString(),
+        );
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $final = $this->versions->recordChange(
+                $archived,
+                'archived',
+                $note !== '' ? $note : null,
+                $actor->userId,
+            );
+
+            $this->audit->record(
+                'catalog.product_archived',
+                'product',
+                $productId,
+                [
+                    'creator_id'    => $product->creatorId,
+                    'archived_at'   => $final->archivedAt,
+                    'version'       => $final->version,
+                    'correlation_id' => $actor->correlationId,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $final;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}

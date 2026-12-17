@@ -1,0 +1,214 @@
+<?php declare(strict_types=1);
+/**
+ * Storefront: published product detail + interactive specimen (CAT-005).
+ *
+ * ViewModel-only (PRD §27.3/27.6). The specimen block is progressive
+ * enhancement over resources/js/specimen.js (already linked by
+ * layouts/public.php): text, size, line-height, alignment adjust
+ * CLIENT-SIDE only — master font files are never touched and no request
+ * is sent (CAT-005 acceptance). esc() on every dynamic output.
+ *
+ * @var string $title
+ * @var string|null $metaDescription
+ * @var array<string, mixed> $product detail payload:
+ *      product (row), family_name, foundry, styles, metadata,
+ *      categories, tags, license_options
+ */
+$product     = $product ?? [];
+$p           = $product['product'] ?? [];
+$styles      = $product['styles'] ?? [];
+$metadata    = $product['metadata'] ?? null;
+$categories  = $product['categories'] ?? [];
+$tags        = $product['tags'] ?? [];
+$options     = $product['license_options'] ?? [];
+?>
+
+<?= $this->extend('layouts/public') ?>
+
+<?= $this->section('content') ?>
+<article class="fm-catalog-detail">
+    <header class="fm-catalog-detail__header">
+        <h1><?= esc($p['display_name'] ?? '') ?></h1>
+        <p class="fm-card-meta">
+            <?= esc($product['family_name'] ?? '') ?>
+            <?php if (! empty($product['foundry'])): ?> · <?= esc($product['foundry']) ?><?php endif; ?>
+        </p>
+        <?php if (isset($p['short_description']) && $p['short_description'] !== null): ?>
+            <p class="fm-muted"><?= esc($p['short_description']) ?></p>
+        <?php endif; ?>
+
+        <?php if ($categories !== [] || $tags !== []): ?>
+            <p>
+                <?php foreach ($categories as $category): ?>
+                    <span class="fm-badge"><?= esc($category['name'] ?? '') ?></span>
+                <?php endforeach; ?>
+                <?php foreach ($tags as $tag): ?>
+                    <span class="fm-badge fm-badge--ok"><?= esc($tag['name'] ?? '') ?></span>
+                <?php endforeach; ?>
+            </p>
+        <?php endif; ?>
+
+        <?php if (isset($p['price_amount_minor']) && $p['price_amount_minor'] !== null): ?>
+            <p class="fm-money">
+                <?= esc(number_format(((int) $p['price_amount_minor']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
+            </p>
+        <?php else: ?>
+            <p class="fm-muted">Pricing not configured yet.</p>
+        <?php endif; ?>
+    </header>
+
+    <?php if ($styles !== []): ?>
+        <section class="fm-catalog-detail__styles" aria-labelledby="styles-heading">
+            <h2 id="styles-heading">Styles in this family</h2>
+            <table class="fm-table">
+                <thead>
+                <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Weight</th>
+                    <th scope="col">Width</th>
+                    <th scope="col">Slant</th>
+                    <th scope="col">Style</th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($styles as $index => $style): ?>
+                    <tr>
+                        <td><?= esc((string) ($index + 1)) ?></td>
+                        <td><?= esc($style['name'] ?? '') ?></td>
+                        <td><?= esc($style['weight'] ?? '—') ?></td>
+                        <td><?= esc($style['width'] ?? '—') ?></td>
+                        <td><?= esc($style['slant'] ?? '—') ?></td>
+                        <td><?= esc($style['style'] ?? '—') ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </section>
+    <?php else: ?>
+        <div class="fm-empty" role="note">
+            <p>No font styles have been added to this family yet.</p>
+        </div>
+    <?php endif; ?>
+
+    <!-- CAT-005: editable specimen (client-side only; never a server write
+         to master files). Driven by resources/js/specimen.js via the
+         data-fm-specimen* hooks below. -->
+    <section class="fm-specimen" data-fm-specimen aria-labelledby="specimen-heading">
+        <h2 id="specimen-heading">Try it</h2>
+        <div class="fm-specimen-preview" data-fm-specimen-preview"
+             data-initial="<?= esc($product['family_name'] ?? '') ?>"><?= esc($product['family_name'] ?? '') ?></div>
+        <div class="fm-specimen-controls">
+            <label>
+                <span class="fm-muted">Text</span>
+                <input type="text" data-fm-specimen-text
+                       value="<?= esc($product['family_name'] ?? '') ?>" maxlength="120">
+            </label>
+            <label>
+                <span class="fm-muted">Size <span data-fm-specimen-size-value>28px</span></span>
+                <input type="range" min="12" max="96" step="1" value="28" data-fm-specimen-size>
+            </label>
+            <label>
+                <span class="fm-muted">Line height</span>
+                <input type="range" min="1" max="3" step="0.05" value="1.4" data-fm-specimen-leading>
+            </label>
+            <label>
+                <span class="fm-muted">Alignment</span>
+                <select data-fm-specimen-align>
+                    <option value="left" selected>Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                </select>
+            </label>
+        </div>
+    </section>
+
+    <?php if ($metadata !== null): ?>
+        <section class="fm-catalog-detail__metadata" aria-labelledby="metadata-heading">
+            <h2 id="metadata-heading">Glyph &amp; language metadata</h2>
+            <dl class="fm-table">
+                <div><dt>Classification</dt><dd><?= esc($metadata['classification'] ?? '') ?></dd></div>
+                <?php if (! empty($metadata['supported_languages'])): ?>
+                    <div><dt>Supported languages</dt>
+                        <dd><?= esc(implode(', ', array_map('strval', (array) $metadata['supported_languages']))) ?></dd></div>
+                <?php endif; ?>
+                <?php if (! empty($metadata['supported_scripts'])): ?>
+                    <div><dt>Supported scripts</dt>
+                        <dd><?= esc(implode(', ', array_map('strval', (array) $metadata['supported_scripts']))) ?></dd></div>
+                <?php endif; ?>
+                <?php if (! empty($metadata['opentype_features'])): ?>
+                    <div><dt>OpenType features</dt>
+                        <dd><?= esc(implode(', ', array_map('strval', (array) $metadata['opentype_features']))) ?></dd></div>
+                <?php endif; ?>
+                <?php if (! empty($metadata['variable_axes'])): ?>
+                    <div><dt>Variable axes</dt>
+                        <dd><?= esc(implode(', ', array_map('strval', (array) $metadata['variable_axes']))) ?></dd></div>
+                <?php endif; ?>
+                <div>
+                    <dt>Metadata source</dt>
+                    <dd><?= esc($metadata['metadata_source'] ?? '') ?></dd>
+                </div>
+            </dl>
+        </section>
+    <?php endif; ?>
+
+    <?php if ($options !== []): ?>
+        <section class="fm-catalog-detail__licenses" aria-labelledby="licenses-heading">
+            <h2 id="licenses-heading">Licenses</h2>
+            <table class="fm-table">
+                <thead>
+                <tr>
+                    <th scope="col">License</th>
+                    <th scope="col">Price</th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($options as $option): ?>
+                    <tr>
+                        <td>
+                            <?= esc($option['template_name'] ?? ('Template #' . ($option['license_template_id'] ?? 0))) ?>
+                            <?php if (! empty($option['is_default'])): ?>
+                                <span class="fm-badge fm-badge--ok">Default</span>
+                            <?php endif; ?>
+                        </td>
+                        <td class="fm-money">
+                            <?php if (isset($option['price_override']) && $option['price_override'] !== null): ?>
+                                <?= esc(number_format(((int) $option['price_override']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
+                            <?php elseif (isset($p['price_amount_minor']) && $p['price_amount_minor'] !== null): ?>
+                                <?= esc(number_format(((int) $p['price_amount_minor']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
+                            <?php else: ?>
+                                <span class="fm-muted">To be configured</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <p class="fm-muted">Purchases snapshot the price and license at checkout time.</p>
+        </section>
+    <?php else: ?>
+        <div class="fm-empty" role="note">
+            <p>No license options configured for this product yet.</p>
+        </div>
+    <?php endif; ?>
+
+    <?php if (isset($p['full_description']) && $p['full_description'] !== null): ?>
+        <section class="fm-catalog-detail__description" aria-labelledby="about-heading">
+            <h2 id="about-heading">About this family</h2>
+            <p><?= nl2br(esc($p['full_description'])) ?></p>
+        </section>
+    <?php endif; ?>
+    <?php if (isset($p['design_story']) && $p['design_story'] !== null): ?>
+        <section aria-labelledby="story-heading">
+            <h2 id="story-heading">Design story</h2>
+            <p><?= nl2br(esc($p['design_story'])) ?></p>
+        </section>
+    <?php endif; ?>
+    <?php if (isset($p['usage_notes']) && $p['usage_notes'] !== null): ?>
+        <section aria-labelledby="usage-heading">
+            <h2 id="usage-heading">Usage notes</h2>
+            <p><?= nl2br(esc($p['usage_notes'])) ?></p>
+        </section>
+    <?php endif; ?>
+</article>
+<?= $this->endSection() ?>

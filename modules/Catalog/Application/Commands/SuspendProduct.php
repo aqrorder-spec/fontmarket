@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Common\State\InvalidTransitionException;
+use Common\State\TransitionGuard;
+use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Product;
+use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Exceptions\InvalidProductState;
+use Modules\Catalog\Domain\Exceptions\ProductNotFound;
+
+/**
+ * Suspend a published product (CAT-007/PRD §6.3: published → suspended "oleh
+ * moderator/admin"). Suspended products disappear from the public catalog
+ * (REA-MAP invariant 1) and re-enter the moderation queue.
+ *
+ * A reason is REQUIRED (PRD §6.3 note: actor, current state, reason — a
+ * suspension without explanation is not a valid moderation act); it is
+ * stored on the product_versions history row and audited.
+ *
+ * Authorization: MODERATION_PRODUCTS_SUSPEND (moderator/admin per the
+ * permission matrix; creators cannot suspend their own published product
+ * through this path).
+ *
+ * No outbox event: PRD §8.4 lists no ProductSuspended domain event; the
+ * state change is carried by the audit + version history (NEEDS_REVIEW
+ * noted in the module report if consumers need an event later).
+ *
+ * @covers CAT-007 CAT-008
+ */
+final class SuspendProduct
+{
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly RecordProductVersion $versions,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException missing MODERATION_PRODUCTS_SUSPEND
+     * @throws ProductNotFound             unknown product id
+     * @throws InvalidProductState         not published, or reason empty
+     */
+    public function handle(ActorContext $actor, int $productId, string $reason): Product
+    {
+        if (trim($reason) === '') {
+            throw InvalidProductState::reasonRequired('suspend');
+        }
+
+        Authorizer::forActor($actor)->requirePermission(Permissions::MODERATION_PRODUCTS_SUSPEND);
+
+        $product = $this->products->findById($productId);
+
+        if ($product === null) {
+            throw ProductNotFound::forId($productId);
+        }
+
+        try {
+            TransitionGuard::assert(
+                $product->statusValue(),
+                ProductStatus::SUSPENDED->value,
+                ProductStatus::TRANSITIONS,
+                'products#' . $productId,
+            );
+        } catch (InvalidTransitionException $exception) {
+            throw InvalidProductState::fromTransitionFailure($exception);
+        }
+
+        $suspended = $product->withStatus(ProductStatus::SUSPENDED);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $final = $this->versions->recordChange(
+                $suspended,
+                'suspended by moderation',
+                $reason,
+                $actor->userId,
+            );
+
+            $this->audit->record(
+                'catalog.product_suspended',
+                'product',
+                $productId,
+                [
+                    'from'           => $product->statusValue(),
+                    'to'             => ProductStatus::SUSPENDED->value,
+                    'suspended_by'   => $actor->userId,
+                    'creator_id'     => $product->creatorId,
+                    'version'        => $final->version,
+                    'correlation_id' => $actor->correlationId,
+                    'reason_present' => true,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $final;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}

@@ -1,0 +1,92 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Catalog module routes (PRD §11.2 route groups; CONVENTIONS.md).
+ *
+ * Plain file required by the central aggregator app/Config/Routes.php
+ * (explicit wiring, fixed merge order — $routes in scope).
+ *
+ * Groups (PRD §11.2):
+ *   /catalog                     public storefront (no filter; guests read)
+ *   /creator/products...        creator area (session; ownership re-verified
+ *                               per use case — IDOR, CAT-004 sibling rule)
+ *   /admin/moderation/products  moderation decisions (session; authoritative
+ *                               MODERATION_PRODUCTS_* checks in the use cases)
+ *   /admin/catalog/...          admin taxonomy + version history (session;
+ *                               CATALOG_TAXONOMY_MANAGE checks in use cases)
+ *
+ * @covers CAT-001 CAT-002 CAT-003 CAT-004 CAT-005 CAT-006 CAT-007 CAT-008
+ */
+
+use CodeIgniter\Router\RouteCollection;
+
+/** @var RouteCollection $routes */
+
+// --------------------------------------------------------------------
+// Public storefront (CAT-007: published-only reads; guests included).
+// --------------------------------------------------------------------
+$routes->group('catalog', ['namespace' => 'Modules\Catalog\Presentation'], static function (RouteCollection $routes): void {
+    $routes->get('products', 'PublicCatalogController::index', ['as' => 'catalog-products-index']);
+    $routes->get('products/(:segment)', 'PublicCatalogController::show/$1', ['as' => 'catalog-products-show']);
+    $routes->get('categories', 'PublicCatalogController::categories', ['as' => 'catalog-categories-index']);
+});
+
+// --------------------------------------------------------------------
+// Creator area (CAT-001/002/004/006: drafts CRUD, styles, metadata,
+// pricing, submit). Session-filtered; every write use case re-verifies
+// CATALOG_PRODUCTS_MANAGE + ownership of the product.
+// --------------------------------------------------------------------
+$routes->group('creator/products', ['filter' => 'session', 'namespace' => 'Modules\Catalog\Presentation'], static function (RouteCollection $routes): void {
+    $routes->get('', 'CreatorProductsController::index', ['as' => 'creator-products-index']);
+    $routes->get('new', 'CreatorProductsController::create', ['as' => 'creator-products-new']);
+    $routes->post('', 'CreatorProductsController::store', ['as' => 'creator-products-store']);
+
+    $routes->get('(:num)/edit', 'CreatorProductsController::edit/$1', ['as' => 'creator-products-edit']);
+    $routes->post('(:num)/update', 'CreatorProductsController::update/$1', ['as' => 'creator-products-update']);
+    $routes->post('(:num)/taxonomy', 'CreatorProductsController::taxonomy/$1', ['as' => 'creator-products-taxonomy']);
+    $routes->post('(:num)/submit', 'CreatorProductsController::submit/$1', ['as' => 'creator-products-submit']);
+    $routes->post('(:num)/publish', 'CreatorProductsController::publish/$1', ['as' => 'creator-products-publish']);
+    $routes->post('(:num)/archive', 'CreatorProductsController::archive/$1', ['as' => 'creator-products-archive']);
+
+    // Font styles (CAT-002): add / remove / reorder.
+    $routes->post('(:num)/styles/add', 'CreatorFontStylesController::add/$1', ['as' => 'creator-products-style-add']);
+    $routes->post('(:num)/styles/reorder', 'CreatorFontStylesController::reorder/$1', ['as' => 'creator-products-style-reorder']);
+    $routes->post('(:num)/styles/(:num)/remove', 'CreatorFontStylesController::remove/$1/$2', ['as' => 'creator-products-style-remove']);
+
+    // Glyph/language metadata (CAT-004) and pricing + license options (CAT-006).
+    $routes->post('(:num)/metadata', 'CreatorFontMetadataController::save/$1', ['as' => 'creator-products-metadata']);
+    $routes->post('(:num)/pricing', 'CreatorProductPricingController::save/$1', ['as' => 'creator-products-pricing']);
+});
+
+// --------------------------------------------------------------------
+// Moderation queue + decisions (CAT-007). Session-filtered; the
+// authoritative MODERATION_PRODUCTS_DECIDE / _SUSPEND checks live in the
+// use cases (RBAC-REQ-03).
+// --------------------------------------------------------------------
+$routes->group('admin/moderation/products', ['filter' => 'session', 'namespace' => 'Modules\Catalog\Presentation'], static function (RouteCollection $routes): void {
+    $routes->get('', 'AdminModerationController::index', ['as' => 'admin-moderation-products']);
+
+    $routes->post('(:num)/pickup', 'AdminModerationController::pickup/$1', ['as' => 'admin-moderation-pickup']);
+    $routes->post('(:num)/approve', 'AdminModerationController::approve/$1', ['as' => 'admin-moderation-approve']);
+    $routes->post('(:num)/reject', 'AdminModerationController::reject/$1', ['as' => 'admin-moderation-reject']);
+    $routes->post('(:num)/request-changes', 'AdminModerationController::requestChanges/$1', ['as' => 'admin-moderation-request-changes']);
+    $routes->post('(:num)/suspend', 'AdminModerationController::suspend/$1', ['as' => 'admin-moderation-suspend']);
+    $routes->post('(:num)/resolve', 'AdminModerationController::resolve/$1', ['as' => 'admin-moderation-resolve']);
+});
+
+// --------------------------------------------------------------------
+// Admin catalog: taxonomy management (CAT-003) + version history view
+// (CAT-008). Session-filtered; authoritative permission checks live in
+// the use cases / read controllers.
+// --------------------------------------------------------------------
+$routes->group('admin/catalog', ['filter' => 'session', 'namespace' => 'Modules\Catalog\Presentation'], static function (RouteCollection $routes): void {
+    $routes->get('taxonomy', 'AdminTaxonomyController::index', ['as' => 'admin-catalog-taxonomy']);
+    $routes->post('taxonomy/categories', 'AdminTaxonomyController::storeCategory', ['as' => 'admin-catalog-taxonomy-category-store']);
+    $routes->post('taxonomy/categories/(:num)', 'AdminTaxonomyController::updateCategory/$1', ['as' => 'admin-catalog-taxonomy-category-update']);
+    $routes->post('taxonomy/tags', 'AdminTaxonomyController::storeTag', ['as' => 'admin-catalog-taxonomy-tag-store']);
+    $routes->post('taxonomy/tags/(:num)', 'AdminTaxonomyController::updateTag/$1', ['as' => 'admin-catalog-taxonomy-tag-update']);
+
+    $routes->get('products/(:num)/versions', 'AdminProductVersionsController::index/$1', ['as' => 'admin-catalog-product-versions']);
+});

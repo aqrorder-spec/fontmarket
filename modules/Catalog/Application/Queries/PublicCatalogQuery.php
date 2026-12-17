@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Queries;
+
+use Common\Pagination\PageRequest;
+use Common\Pagination\PageResult;
+use Modules\Catalog\Application\Contracts\PublishedProductQueryInterface;
+use Modules\Catalog\Application\DTO\ProductCard;
+use Modules\Catalog\Application\DTO\ProductDetail;
+use Modules\Catalog\Domain\Contracts\FontMetadataRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\FontStyleRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
+use Modules\Catalog\Domain\Entities\FontStyle;
+use Modules\Catalog\Domain\Entities\ProductLicenseOption;
+use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
+
+/**
+ * Read side over the PUBLIC catalog (CAT-007: published-only; REA-MAP
+ * invariant 1 status-side gate). Implements the frozen cross-module
+ * PublishedProductQueryInterface seam (future Search module consumes it —
+ * SRC-001 "hasil hanya memuat produk published dan eligible").
+ *
+ * Read-only: no authorization gate here — public catalog read is the
+ * default grant for guests and users (Permissions::CATALOG_PUBLIC_READ);
+ * the storefront controllers render without further checks, while
+ * moderation/creator surfaces use their own gated queries.
+ *
+ * License template names on the detail projection are resolved through the
+ * frozen License module seam (LicenseOptionQueryInterface) — Catalog never
+ * reads license_templates directly (PRD §8.3).
+ *
+ * @covers CAT-003 CAT-005 CAT-006 CAT-007
+ */
+final class PublicCatalogQuery implements PublishedProductQueryInterface
+{
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly FontStyleRepositoryInterface $styles,
+        private readonly FontMetadataRepositoryInterface $metadata,
+        private readonly TaxonomyRepositoryInterface $taxonomy,
+        private readonly ProductLicenseOptionRepositoryInterface $options,
+        private readonly LicenseOptionQueryInterface $licenseTemplates,
+    ) {
+    }
+
+    public function listPublished(array $filters, PageRequest $page): PageResult
+    {
+        $result = $this->products->listPublished($filters, $page);
+
+        $cards = array_map(
+            static fn (array $row): ProductCard => ProductCard::fromRow($row),
+            $result->items,
+        );
+
+        return new PageResult($cards, $result->page, $result->perPage, $result->total);
+    }
+
+    public function findPublishedBySlug(string $slug): ?ProductDetail
+    {
+        $row = $this->products->findPublishedBySlug($slug);
+
+        if ($row === null) {
+            return null;
+        }
+
+        $productId  = (int) ($row['id'] ?? 0);
+        $familyId  = (int) ($row['font_family_id'] ?? 0);
+
+        $styles = array_map(
+            static fn (FontStyle $style): array => $style->toArray(),
+            $this->styles->listByFamily($familyId),
+        );
+
+        $metadataEntity = $this->metadata->findByFamily($familyId);
+
+        $options = array_map(
+            fn (ProductLicenseOption $option): array => $option->toArray() + [
+                'template_name' => $this->licenseTemplates->find($option->licenseTemplateId)?->name,
+            ],
+            $this->options->listByProduct($productId, true),
+        );
+
+        return new ProductDetail(
+            product: $row,
+            familyName: (string) ($row['family_name'] ?? ''),
+            foundry: isset($row['foundry']) && $row['foundry'] !== null ? (string) $row['foundry'] : null,
+            styles: $styles,
+            metadata: $metadataEntity?->toArray(),
+            categories: $this->taxonomy->categoriesForProduct($productId),
+            tags: $this->taxonomy->tagsForProduct($productId),
+            licenseOptions: $options,
+        );
+    }
+}
