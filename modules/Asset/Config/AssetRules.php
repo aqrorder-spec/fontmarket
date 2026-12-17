@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Config;
+
+/**
+ * Validation/scanning rule set for the Asset module (STR-004/STR-006).
+ *
+ * Plain module-local config class (NOT a CI4 ConfigNamespaced config() file
+ * — those live in app/Config per the shared-file hard rule). The
+ * BasicAssetValidator and NoopAssetScanner consume this through their
+ * constructors; tests construct ad-hoc rule sets.
+ *
+ * NEEDS_REVIEW (PRD-silent specifics awaiting Product Owner ratification):
+ *   - exact allowed-format list (font formats + image/marketing formats);
+ *   - per-format size ceilings (single global ceiling here);
+ *   - session TTL for incomplete uploads (STR-005 groundwork);
+ *   - the kind allowlist mirrors PRD §6.8's own purpose vocabulary
+ *     (font files / source bundle / readme / license attachment /
+ *     buyer download files / cover / preview image / gallery /
+ *     marketing assets) — taxonomy confirmation pending.
+ *
+ * @covers STR-004 STR-005 STR-006
+ */
+final class AssetRules
+{
+    /**
+     * Global max upload size in bytes (256 MiB default). Per-format
+     * ceilings are PRD-silent — single ceiling until ratified.
+     */
+    public const MAX_UPLOAD_BYTES = 268435456;
+
+    /**
+     * Upload session TTL in seconds (24h default): incomplete sessions
+     * past this age are purge material (STR-005 incomplete-upload
+     * cleanup groundwork; the lifecycle job is owner-deployed).
+     */
+    public const SESSION_TTL_SECONDS = 86400;
+
+    /**
+     * Allowed formats: extension => detection facts.
+     *
+     * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,
+     *              extension allowlist only — flagged in findings);
+     * - 'mime'   : canonical content type persisted on the version row.
+     *
+     * Font binary formats carry the sfnt/wOFF/wOF2 signatures; container
+     * and image formats follow their spec signatures.
+     */
+    public const FORMATS = [
+        // Font binaries (paid master material — STR-001 private class)
+        'otf'   => ['magic' => ['00010000'], 'mime' => 'font/otf'],
+        'ttf'   => ['magic' => ['00010000'], 'mime' => 'font/ttf'],
+        'woff'  => ['magic' => ['774F4646'], 'mime' => 'font/woff'],
+        'woff2' => ['magic' => ['774F3232'], 'mime' => 'font/woff2'],
+        // Packaging / docs
+        'zip'   => ['magic' => ['504B0304'], 'mime' => 'application/zip'],
+        'pdf'   => ['magic' => ['25504446'], 'mime' => 'application/pdf'],
+        'txt'   => ['magic' => [], 'mime' => 'text/plain'],
+        // Public-class preview/marketing images
+        'png'   => ['magic' => ['89504E47'], 'mime' => 'image/png'],
+        'jpg'   => ['magic' => ['FFD8FF'], 'mime' => 'image/jpeg'],
+        'webp'  => ['magic' => ['52494646'], 'mime' => 'image/webp'],
+    ];
+
+    /**
+     * Asset kind vocabulary (PRD §6.8 purposes; display + scoping only).
+     */
+    public const KINDS = [
+        'font-file',
+        'source-bundle',
+        'readme',
+        'license-attachment',
+        'buyer-download',
+        'cover',
+        'preview-image',
+        'gallery-image',
+        'marketing-asset',
+    ];
+
+    /**
+     * @return list<string> allowed extensions
+     */
+    public static function allowedExtensions(): array
+    {
+        return array_keys(self::FORMATS);
+    }
+
+    /**
+     * @return array<string, array{magic: list<string>, mime: string}>
+     */
+    public static function formats(): array
+    {
+        return self::FORMATS;
+    }
+}

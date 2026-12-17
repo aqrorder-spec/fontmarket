@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Infrastructure\Adapters\Storage;
+
+/**
+ * Storage adapter seam (PRD §12.1 ObjectStorageInterface abstraction;
+ * STR-001/STR-002/STR-003/STR-007).
+ *
+ * Object keys are ALWAYS "<visibility-root>/<opaque-id>.<ext>" values
+ * minted server-side via Common\Identity\OpaqueId (STR-002) — adapters
+ * receive keys, they never construct them from client input.
+ *
+ * Implementations:
+ *   - LocalFilesystemAdapter (default; writes under
+ *     writable/uploads/assets/<root>/...) — private-by-construction for
+ *     STR-001 in the dev posture because writable/ is never web-served;
+ *     the production private posture is the S3 adapter's bucket config
+ *     (Block Public Access + IAM least privilege, owner-deployed).
+ *   - S3PresignedAdapterInterface (STR-003 seam — presigned upload/download;
+ *     no AWS SDK dependency in this branch, see the interface docblock).
+ *
+ * @covers STR-001 STR-002 STR-003 STR-007
+ */
+interface StorageAdapterInterface
+{
+    /** Adapter/bucket identifier persisted on asset_versions.storage_bucket. */
+    public function bucketName(): string;
+
+    /**
+     * Write bytes at the object key. NOT idempotent by contract, but a key
+     * written by put() is only ever a quarantine staging key or a fresh
+     * final key — ready-version keys are never re-put (STR-007).
+     */
+    public function put(string $objectKey, string $bytes, string $contentType): void;
+
+    /** Read the bytes at the key (null when missing). */
+    public function get(string $objectKey): ?string;
+
+    public function exists(string $objectKey): bool;
+
+    /** Remove the object (quarantine/cleanup flows; missing keys are OK). */
+    public function delete(string $objectKey): void;
+
+    /**
+     * Copy an object to a NEW key (quarantine -> final promotion, STR-007:
+     * the source stays intact). Adapters SHOULD keep the content type of
+     * the source object.
+     */
+    public function copy(string $sourceKey, string $targetKey): void;
+
+    /**
+     * Materialize the object as a locally readable file and return its
+     * absolute path (validators/scanners read bytes through this seam;
+     * remote adapters download to a temp file — cleanup is the caller's).
+     */
+    public function localReadablePath(string $objectKey): string;
+
+    /**
+     * Presigned short-TTL URL for the key + HTTP method, or NULL when the
+     * adapter cannot presign (LocalFilesystemAdapter — app-mediated/proxied
+     * posture). Presigned URLs are BEARER credentials until expiry — see
+     * EntitlementQueryInterface docblock cautions (PRD §6.8).
+     */
+    public function presign(string $objectKey, string $method, int $ttlSeconds): ?string;
+}
