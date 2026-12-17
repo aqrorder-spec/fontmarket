@@ -46,7 +46,11 @@ final class ActorContextFactory
      */
     private static function resolvePermissions(array $groups): array
     {
-        $matrix = auth_groups()->matrix ?: Permissions::GROUP_MATRIX;
+        // Config\AuthGroups is the single runtime source of the matrix
+        // (auth_groups() helper does not exist in Shield 1.2; config() is
+        // the framework-native accessor for the shared config instance).
+        $authGroups = config(\Config\AuthGroups::class);
+        $matrix = ($authGroups->matrix ?? null) ?: Permissions::GROUP_MATRIX;
 
         $permissions = [];
 
