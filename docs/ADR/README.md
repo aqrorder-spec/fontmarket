@@ -1,0 +1,19 @@
+# ADR Index
+
+| ADR | Decision | Status |
+|---|---|---|
+| [ADR-1](ADR-0001-technology-baseline.md) | PHP 8.4 + CodeIgniter 4.7.x (composer-locked) | PROPOSED |
+| [ADR-2](ADR-0002-database-mysql-84.md) | MySQL 8.4 as primary database | PROPOSED |
+| [ADR-3](ADR-0003-frontend-ci4-views-vite.md) | Server-rendered CI4 views + Vite, progressive enhancement | PROPOSED |
+| [ADR-4](ADR-0004-queue-database-driver.md) | codeigniter4/queue with database driver for MVP | PROPOSED |
+| [ADR-5](ADR-0005-authentication-shield.md) | CodeIgniter Shield for authentication, sessions, groups | PROPOSED |
+| [ADR-6](ADR-0006-payment-gateway-interface-first.md) | PaymentGatewayInterface + fake/sandbox adapters; provider choice remains TBD | PROPOSED |
+| [ADR-7](ADR-0007-object-storage-interface.md) | ObjectStorageInterface: local adapter default; S3 adapter with hand-rolled SigV4 | PROPOSED |
+| [ADR-8](ADR-0008-ids-bigint-opaque-public-refs.md) | BIGINT auto-increment PKs; opaque public references | PROPOSED |
+| [ADR-9](ADR-0009-search-database-fulltext.md) | MySQL FULLTEXT for MVP search behind SearchIndexingPort | PROPOSED |
+| [ADR-10](ADR-0010-money-integer-minor-units.md) | Money as integer minor units + ISO-4217 currency code | PROPOSED |
+| [ADR-11](ADR-0011-outbox-owned-by-notification.md) | outbox_events owned by Notification module; OutboxInterface for appends | PROPOSED |
+| [ADR-12](ADR-0012-audit-owned-by-admin.md) | audit_logs owned by Admin module; AuditWriterInterface for writes | PROPOSED |
+| [ADR-13](ADR-0013-views-centralized-app-views.md) | Views centralized in app/Views/{storefront,account,creator,admin} | PROPOSED |
+| [ADR-14](ADR-0014-vendor-api-drift-install-gate.md) | Vendor API drift risk handled by owner install gate | PROPOSED |
+| [ADR-15](ADR-0015-docs-language-english.md) | Repository docs, ADRs and commit messages in English | PROPOSED |

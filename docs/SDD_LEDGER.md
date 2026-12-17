@@ -1,0 +1,64 @@
+# SDD Ledger — Spec-Driven Development Decision & Status Ledger
+
+> Single running ledger of every engineering decision, deviation, risk, and checkpoint status for FontMarket MVP. Companion to `docs/SPEC.md` + `docs/PLAN.md`. Update rule: no decision is silent; no checkpoint claims `DONE` without evidence (PRD §0.3, §27.8).
+
+## 0. Client-directed waivers (authoritative, 2026-12-18 session)
+
+| ID | Waiver | Consequence |
+|---|---|---|
+| WAV-01 | Test suite is authored but **not executed** in the authoring environment (client: "create all code and test, hanya skip pengujiannya"). | All checkpoints → `NEEDS_REVIEW` (PRD §27.8). CI workflow ships to run suite on owner side. |
+| WAV-02 | Branch-per-module + PR; PRs merged by the agent as progress log. | PR audit trail = progress log; owner can revert/re-review any module independently. |
+
+## 1. Decision log (technical ADRs; business TBDs remain OPEN)
+
+| ADR | Decision | Status | Rationale / risk |
+|---|---|---|---|
+| ADR-0001 | PHP 8.4 + CodeIgniter 4.7.x (composer-locked) | PROPOSED | PRD §23.1 baseline; verify exact 4.7.x at install. |
+| ADR-0002 | MySQL 8.4 primary database | PROPOSED | PRD suggestion; utf8mb4; FULLTEXT for MVP search. |
+| ADR-0003 | CI4 server-rendered views + Vite; progressive enhancement | PROPOSED | PRD DEC-004 suggestion; SEO-first; no SPA in MVP. |
+| ADR-0004 | Queue = codeigniter4/queue, **database driver** for MVP | PROPOSED | Redis deferred (DEC-017); isolated queue later. |
+| ADR-0005 | Shield for auth/session/roles | PROPOSED | PRD AUTH section; no custom password/session code. |
+| ADR-0006 | Payment = `PaymentGatewayInterface` + fake/sandbox adapters; **provider choice stays TBD (DEC-006)** | PROPOSED | No business decision baked; Midtrans/Xendit adapters are config-selectable. |
+| ADR-0007 | Storage = `ObjectStorageInterface`; local adapter default, S3 adapter (SigV4) behind config; provider TBD (DEC-015) | PROPOSED | dev-safe, prod-ready seam. |
+| ADR-0008 | IDs: BIGINT auto-increment PKs; opaque public refs (slug/OpaqueId) | PROPOSED | Simpler joins; PRD §10.6 single-type rule. |
+| ADR-0009 | Search: MySQL FULLTEXT MVP; `SearchIndexingPort` seam | PROPOSED | DEC-018 default; swap later. |
+| ADR-0010 | Money: integer minor units + ISO-4217 code on every record | PROPOSED | PRD §6.9 no-float rule. |
+| ADR-0011 | `outbox_events` owned by **Notification**; cross-module contract `Common\Contracts\OutboxInterface` (kernel) + `NullOutbox` fallback | PROPOSED | Preserves §8.3 table ownership; install-order safe. |
+| ADR-0012 | `audit_logs` owned by **Admin**; cross-module contract `Common\Contracts\AuditWriterInterface` (kernel) + `NullAuditWriter` fallback | PROPOSED | Same. |
+| ADR-0013 | Views centralized in `app/Views/{storefront,account,creator,admin}` per PRD §27.3 (module Presentation keeps controllers only) | PROPOSED | §27.3 explicitly names those paths. |
+| ADR-0014 | Vendor API drift risk: code authored against documented CI4/Shield public APIs + the client-uploaded appstarter v4.7.7 vendor tree as on-disk reference; first owner action = `composer install && php spark list && phpunit` verification gate | ACCEPTED-RISK | Mitigates untestable-authoring environment. |
+| ADR-0015 | English for all repo docs/commits (client choice); PRD source docs kept in Bahasa Indonesia verbatim | ACCEPTED | Client instruction. |
+| ADR-0016 | Platform skeleton based on the REAL appstarter v4.7.7 (client-uploaded zip with vendor/ as reference); stock composer.lock not committed because require adds shield/queue/tasks/settings; phpunit pinned ^10.5.16 | PROPOSED | Eliminates hand-guessed config drift; owner's first `composer install` generates the authoritative lock. |
+
+## 2. Business TBD register (NEVER decided by code)
+
+DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default), DEC-009 (guest checkout — authenticated-only enforced as safe subset), DEC-010 (commission model — rules table empty by default), DEC-011 (payout schedule/minimum/hold), DEC-012 (refund & revocation policy), DEC-013 (license taxonomy — templates data-driven, no invented terms), DEC-014 (KYC), DEC-019 (preview policy — conservative default: image/derivative only).
+
+## 3. Checkpoint status (summary; details in CHECKPOINTS.md)
+
+| Checkpoint | Status | Note |
+|---|---|---|
+| Phase 0 foundation docs | NEEDS_REVIEW | WAV-01 |
+| Phase 1 platform skeleton | NEEDS_REVIEW | WAV-01 |
+| Phase 2 creator & catalog | NEEDS_REVIEW | WAV-01 |
+| Phase 3 asset & delivery | NEEDS_REVIEW | WAV-01 |
+| Phase 4 commerce & payment | NEEDS_REVIEW | WAV-01 |
+| Phase 5 finance & admin | NEEDS_REVIEW | WAV-01 |
+| Phase 6 hardening | DEFERRED (post-MVP session) | |
+
+## 4. Risk register (live)
+
+| Risk | Sev | Mitigation | Owner step |
+|---|---|---|---|
+| Authored-not-run code defects | High | owner runs phpunit on receipt; CI workflow; NEEDS_REVIEW statuses | README §Verification |
+| CI4 4.7/Shield API drift | Med | ADR-0014 install gate; on-disk v4.7.7 vendor reference; adapters thin | first composer install |
+| SigV4 signer correctness | Med | unit tests + local adapter default in dev | owner test run |
+| FK ordering across separately-merged migrations | Med | fixed timestamp prefixes per PLAN §3 | migrate run |
+| Guest-checkout ambiguity (DEC-009) | Low | authenticated-only enforced; explicit TBD note in checkout module | PO decision |
+| Scope creep toward post-MVP | Med | Promotion/Engagement remain inert stubs | reviewer |
+
+## 5. Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-18 | Ledger created; waivers WAV-01/02 recorded; ADR-0001..0016 proposed; phases mapped per PLAN. |
