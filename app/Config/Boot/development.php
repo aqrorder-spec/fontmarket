@@ -30,7 +30,7 @@ if (! defined('SHOW_DEBUG_BACKTRACE')) {
  | DEBUG MODE
  |--------------------------------------------------------------------------
  | Debug mode is an experimental flag that can allow changes throughout
- | the system. It will control whether Kint is loaded, and a few other
+ | the system. This will control whether Kint is loaded, and a few other
  | items. It can always be used within your own application too.
  */
 if (! defined('CI_DEBUG')) {

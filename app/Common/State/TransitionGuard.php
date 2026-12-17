@@ -18,6 +18,7 @@ final class TransitionGuard
 {
     /**
      * @param array<string, list<string>> $allowedMap from-status => [to-status]
+     * @phpstan-param array<string, list<string>> $allowedMap
      * @param Stringable|string|null $context label for error messages
      */
     public static function assert(

@@ -18,7 +18,6 @@ class App extends BaseConfig
 
     /**
      * Allowed Hostnames in the Site URL other than the hostname in the baseURL.
-     * If you want to accept multiple Hostnames, set this.
      *
      * @var list<string>
      */

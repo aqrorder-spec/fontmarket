@@ -1,31 +1,123 @@
-# Composer / PHP
-vendor/
-.phpunit.result.cache
-.phpunit.cache/
-.php-cs-fixer.cache
-# note: composer.lock is NOT ignored — commit it after the first `composer install`
+#-------------------------
+# Operating Specific Junk Files
+#-------------------------
 
-# Node / Vite
+# OS X
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows image file caches
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Windows Installer files
+*.cab
+*.msi
+*.msm
+*.msp
+
+# Windows shortcuts
+*.lnk
+
+# Linux
+*~
+.Trash-*
+
+#-------------------------
+# Environment Files
+#-------------------------
+# These should never be under version control,
+# as it poses a security risk.
+.env
+
+#-------------------------
+# Local Configuration
+#-------------------------
+.phpenv
+.php-version
+
+#-------------------------
+# Temporary Files
+#-------------------------
+/writable/cache/*
+!/writable/cache/index.html
+
+/writable/logs/*
+!/writable/logs/index.html
+
+/writable/session/*
+!/writable/session/index.html
+
+/writable/uploads/*
+!/writable/uploads/index.html
+
+/writable/debugbar/*
+!/writable/debugbar/index.html
+
+# FontMarket local (private) storage adapter root
+/writable/storage/*
+
+php_errors.log
+
+#-------------------------
+# Build Output
+#-------------------------
+# Test coverage
+/build/
+
+# phpDocumentor
+/api/
+
+#-------------------------
+# Composer
+#-------------------------
+vendor/
+# note: composer.lock is NOT ignored — commit it after the first `composer install`
+# (the stock appstarter lock is not committed because FontMarket adds
+#  shield/queue/tasks/settings to the require list; the owner's first
+#  `composer install` generates the authoritative lockfile.)
+
+#-------------------------
+# Node / Vite (FontMarket)
+#-------------------------
 node_modules/
 public/build/
 npm-debug.log*
 
-# Runtime
-.env
-writable/cache/
-writable/logs/
-writable/session/
-writable/uploads/
-writable/storage/
-writable/debugbar/
-writable/queue/
-
-# IDE / OS
-.idea/
-.vscode/
-.DS_Store
-Thumbs.db
-
+#-------------------------
 # Test artifacts
+#-------------------------
 .phpunit.result.cache
+.phpunit.cache/
 tests/.phpunit.cache/
+.php-cs-fixer.cache
+
+#-------------------------
+# IDE / Development Files
+#-------------------------
+
+# Jetbrains editors (PHPStorm, etc)
+.idea/
+*.iml
+
+# NetBeans
+/nbproject/
+/nbbuild/
+/nbdist/
+/nbactions.xml
+/nb-configuration.xml
+/.nb-gradle/
+
+# Sublime Text
+*.tmlanguage.cache
+*.tmPreferences.cache
+*.stTheme.cache
+*.sublime-workspace
+*.sublime-project
+.phpintel
+
+# Visual Studio Code
+.vscode/

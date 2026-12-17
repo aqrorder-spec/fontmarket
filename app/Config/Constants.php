@@ -30,9 +30,9 @@ if (! defined('COMPOSER_PATH')) {
 }
 
 /*
- | --------------------------------------------------------------------------
+ |--------------------------------------------------------------------------
  | Timing Constants
- | --------------------------------------------------------------------------
+ |--------------------------------------------------------------------------
  |
  | Provide simple ways to work with the myriad of PHP functions that
  | require information to be in seconds.
@@ -84,7 +84,7 @@ if (! defined('DECADE')) {
  |    BSD sysexits.h:
  |       http://www.gsp.com/cgi-bin/man.cgi?section=3&topic=sysexits
  |    Bash scripting:
- |       http://tldp.org/LDP-Bash-Beginners-Guide/Content/exitcodes.html
+ |       http://tldp.org/LDP/abs/html/exitcodes.html
  |
  */
 if (! defined('EXIT_SUCCESS')) {
