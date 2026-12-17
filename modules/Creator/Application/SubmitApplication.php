@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Creator\Application;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\OutboxInterface;
+use Common\Time\Clock;
+use Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface;
+use Modules\Creator\Domain\Entities\CreatorApplication;
+use Modules\Creator\Domain\Enums\ApplicationStatus;
+use Modules\Creator\Domain\Events\CreatorApplicationSubmitted;
+use RuntimeException;
+
+/**
+ * Submit a creator application (CRT-001).
+ *
+ * Ownership is implicit: the applicant IS the actor, so the use case only
+ * needs the authenticated actor context (PRD invariant 2: creator mutates
+ * own resources). Persists the application, then appends the
+ * creator.application_submitted event and the audit record inside the SAME
+ * database transaction (invariant 15, PRD §8.4).
+ *
+ * @covers CRT-001
+ */
+final class SubmitApplication
+{
+    public function __construct(
+        private readonly CreatorApplicationRepositoryInterface $applications,
+        private readonly OutboxInterface $outbox,
+        private readonly AuditWriterInterface $audit,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException when the actor is a guest
+     * @throws RuntimeException              when an application is already in flight
+     */
+    public function handle(
+        ActorContext $actor,
+        string $displayName,
+        ?string $portfolioUrl = null,
+        ?string $motivation = null,
+    ): CreatorApplication {
+        $userId = $actor->userId;
+
+        if ($userId === null) {
+            throw AuthorizationDeniedException::forResource(null);
+        }
+
+        $authorizer = Authorizer::forActor($actor);
+
+        // The applicant must be the authenticated user (guests cannot apply).
+        $authorizer->requireOwnership($userId);
+
+        // Minimal duplicate policy (PRD silent on re-application rules):
+        // block only while an application is pending/in review or already
+        // approved; rejected applicants may submit a new application row
+        // (decision history preserved as separate rows).
+        $latest = $this->applications->findLatestByUserId($userId);
+
+        if ($latest !== null && $latest->blocksNewSubmission()) {
+            throw new RuntimeException('A creator application is already pending or already approved for this account.');
+        }
+
+        $application = new CreatorApplication(
+            id: null,
+            userId: $userId,
+            displayName: $displayName,
+            portfolioUrl: $portfolioUrl !== '' ? $portfolioUrl : null,
+            motivation: $motivation !== '' ? $motivation : null,
+            status: ApplicationStatus::SUBMITTED,
+            submittedAt: $this->clock->nowString(),
+            decidedBy: null,
+            decidedAt: null,
+            decisionNote: null,
+            createdAt: null,
+            updatedAt: null,
+        );
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $stored = $this->applications->insert($application);
+
+            // Outbox event + audit row share the submission transaction (invariant 15).
+            $this->outbox->append(new CreatorApplicationSubmitted(
+                $stored->id ?? 0,
+                $stored->userId,
+            ));
+
+            $this->audit->record(
+                'creator.application_submitted',
+                'creator_application',
+                $stored->id,
+                [
+                    'user_id'        => $stored->userId,
+                    'application_id' => $stored->id,
+                    'correlation_id' => $actor->correlationId,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $stored;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}
