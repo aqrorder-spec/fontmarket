@@ -25,6 +25,28 @@ class Autoload extends AutoloadConfig
         APP_NAMESPACE => APPPATH,
         'Common'      => __DIR__ . '/../Common',
         'Modules'     => __DIR__ . '/../../modules',
+
+        // Per-module prefixes (PRD §9.1 module roots). Required for
+        // `spark migrate --all` discovery: MigrationRunner iterates the
+        // autoloader namespace prefixes and scans each prefix path for
+        // Database/Migrations — the umbrella 'Modules' prefix alone would
+        // only ever scan modules/Database/Migrations, which does not exist.
+        'Modules\\Identity\\'      => __DIR__ . '/../../modules/Identity',
+        'Modules\\Creator\\'       => __DIR__ . '/../../modules/Creator',
+        'Modules\\License\\'       => __DIR__ . '/../../modules/License',
+        'Modules\\Catalog\\'        => __DIR__ . '/../../modules/Catalog',
+        'Modules\\Asset\\'         => __DIR__ . '/../../modules/Asset',
+        'Modules\\Search\\'        => __DIR__ . '/../../modules/Search',
+        'Modules\\Cart\\'          => __DIR__ . '/../../modules/Cart',
+        'Modules\\Order\\'         => __DIR__ . '/../../modules/Order',
+        'Modules\\Checkout\\'      => __DIR__ . '/../../modules/Checkout',
+        'Modules\\Payment\\'       => __DIR__ . '/../../modules/Payment',
+        'Modules\\Delivery\\'     => __DIR__ . '/../../modules/Delivery',
+        'Modules\\Finance\\'       => __DIR__ . '/../../modules/Finance',
+        'Modules\\Notification\\' => __DIR__ . '/../../modules/Notification',
+        'Modules\\Analytics\\'    => __DIR__ . '/../../modules/Analytics',
+        'Modules\\Admin\\'        => __DIR__ . '/../../modules/Admin',
+        'Modules\\Settings\\'     => __DIR__ . '/../../modules/Settings',
     ];
 
     /**
