@@ -1,0 +1,31 @@
+# Composer / PHP
+vendor/
+.phpunit.result.cache
+.phpunit.cache/
+.php-cs-fixer.cache
+# note: composer.lock is NOT ignored — commit it after the first `composer install`
+
+# Node / Vite
+node_modules/
+public/build/
+npm-debug.log*
+
+# Runtime
+.env
+writable/cache/
+writable/logs/
+writable/session/
+writable/uploads/
+writable/storage/
+writable/debugbar/
+writable/queue/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+.phpunit.result.cache
+tests/.phpunit.cache/
