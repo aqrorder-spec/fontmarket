@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Common\Authorization;
+
+/**
+ * Single source of truth for permission keys and default role grants
+ * (mirrors docs/permission-matrix.md, PRD §3.3).
+ *
+ * Deny-by-default: a permission not granted to the actor's groups is denied.
+ * Used by: Identity seeds, Authorizer, UI capability flags.
+ */
+final class Permissions
+{
+    // ---- Public storefront -------------------------------------------------
+    public const CATALOG_PUBLIC_READ = 'catalog.public.read';
+
+    // ---- Catalog ------------------------------------------------------------
+    public const CATALOG_PRODUCTS_MANAGE = 'catalog.products.manage';
+    public const CATALOG_PRODUCTS_VIEW_OWN = 'catalog.products.view-own';
+    public const CATALOG_TAXONOMY_MANAGE = 'catalog.taxonomy.manage';
+
+    // ---- Moderation ---------------------------------------------------------
+    public const MODERATION_PRODUCTS_DECIDE = 'moderation.products.decide';
+    public const MODERATION_PRODUCTS_SUSPEND = 'moderation.products.suspend';
+
+    // ---- Creator ------------------------------------------------------------
+    public const CREATOR_APPLICATIONS_DECIDE = 'creator.applications.decide';
+    public const CREATOR_SELF_READ = 'creator.self.read';
+
+    // ---- Commerce -----------------------------------------------------------
+    public const ORDERS_SELF_READ = 'orders.self.read';
+    public const ORDERS_ANY_READ = 'orders.any.read';
+    public const CHECKOUT_EXECUTE = 'checkout.execute';
+    public const ENTITLEMENTS_SELF_READ = 'entitlements.self.read';
+    public const DOWNLOADS_REQUEST = 'downloads.request';
+
+    // ---- Finance ------------------------------------------------------------
+    public const FINANCE_LEDGER_READ = 'finance.ledger.read';
+    public const FINANCE_PAYOUTS_REQUEST = 'finance.payouts.request';
+    public const FINANCE_PAYOUTS_APPROVE = 'finance.payouts.approve';
+    public const FINANCE_REFUNDS_PROCESS = 'finance.refunds.process';
+
+    // ---- Admin --------------------------------------------------------------
+    public const ADMIN_USERS_MANAGE = 'admin.users.manage';
+    public const ADMIN_SETTINGS_MANAGE = 'admin.settings.manage';
+    public const ADMIN_AUDIT_READ = 'admin.audit.read';
+    public const ANALYTICS_READ = 'analytics.read';
+
+    // ---- Assets -------------------------------------------------------------
+    public const ASSETS_UPLOAD = 'assets.upload';
+    public const NOTIFICATION_TEMPLATES_MANAGE = 'notification.templates.manage';
+
+    /** All permission keys (validation surface for seeds/registrars). */
+    public const ALL = [
+        self::CATALOG_PUBLIC_READ,
+        self::CATALOG_PRODUCTS_MANAGE,
+        self::CATALOG_PRODUCTS_VIEW_OWN,
+        self::CATALOG_TAXONOMY_MANAGE,
+        self::MODERATION_PRODUCTS_DECIDE,
+        self::MODERATION_PRODUCTS_SUSPEND,
+        self::CREATOR_APPLICATIONS_DECIDE,
+        self::CREATOR_SELF_READ,
+        self::ORDERS_SELF_READ,
+        self::ORDERS_ANY_READ,
+        self::CHECKOUT_EXECUTE,
+        self::ENTITLEMENTS_SELF_READ,
+        self::DOWNLOADS_REQUEST,
+        self::FINANCE_LEDGER_READ,
+        self::FINANCE_PAYOUTS_REQUEST,
+        self::FINANCE_PAYOUTS_APPROVE,
+        self::FINANCE_REFUNDS_PROCESS,
+        self::ADMIN_USERS_MANAGE,
+        self::ADMIN_SETTINGS_MANAGE,
+        self::ADMIN_AUDIT_READ,
+        self::ANALYTICS_READ,
+        self::ASSETS_UPLOAD,
+        self::NOTIFICATION_TEMPLATES_MANAGE,
+    ];
+
+    /**
+     * Default group grants (mirrors docs/permission-matrix.md).
+     * The '*' wildcard inside a group's array grants everything (admin only).
+     */
+    public const GROUP_MATRIX = [
+        'buyer' => [
+            self::CATALOG_PUBLIC_READ,
+            self::ORDERS_SELF_READ,
+            self::CHECKOUT_EXECUTE,
+            self::ENTITLEMENTS_SELF_READ,
+            self::DOWNLOADS_REQUEST,
+        ],
+        'creator' => [
+            self::CATALOG_PUBLIC_READ,
+            self::CATALOG_PRODUCTS_MANAGE,
+            self::CATALOG_PRODUCTS_VIEW_OWN,
+            self::CREATOR_SELF_READ,
+            self::ASSETS_UPLOAD,
+            self::FINANCE_PAYOUTS_REQUEST,
+            self::ORDERS_SELF_READ,
+            self::CHECKOUT_EXECUTE,
+            self::ENTITLEMENTS_SELF_READ,
+            self::DOWNLOADS_REQUEST,
+        ],
+        'moderator' => [
+            self::CATALOG_PUBLIC_READ,
+            self::MODERATION_PRODUCTS_DECIDE,
+            self::MODERATION_PRODUCTS_SUSPEND,
+            self::CREATOR_APPLICATIONS_DECIDE,
+            self::CATALOG_TAXONOMY_MANAGE,
+        ],
+        'finance' => [
+            self::CATALOG_PUBLIC_READ,
+            self::ORDERS_ANY_READ,
+            self::FINANCE_LEDGER_READ,
+            self::FINANCE_REFUNDS_PROCESS,
+            self::FINANCE_PAYOUTS_APPROVE,
+            self::ADMIN_AUDIT_READ,
+            self::ANALYTICS_READ,
+        ],
+        'admin' => ['*'],
+    ];
+}

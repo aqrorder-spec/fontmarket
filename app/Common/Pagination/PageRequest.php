@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Common\Pagination;
+
+use InvalidArgumentException;
+
+/**
+ * Server-side pagination request with bounded page size and sort allowlist
+ * (PRD §27.2 rules 6-7, PERF-DATA-01).
+ */
+final class PageRequest
+{
+    public const MAX_PER_PAGE = 100;
+    public const DEFAULT_PER_PAGE = 24;
+
+    private function __construct(
+        public readonly int $page,
+        public readonly int $perPage,
+        public readonly string $sort,
+    ) {
+    }
+
+    /**
+     * @param array{page?: mixed, perPage?: mixed, sort?: mixed} $query
+     * @param list<string> $sortAllowlist
+     */
+    public static function fromQuery(array $query, array $sortAllowlist, string $defaultSort): self
+    {
+        $page    = (int) ($query['page'] ?? 1);
+        $perPage = (int) ($query['perPage'] ?? self::DEFAULT_PER_PAGE);
+        $sort    = (string) ($query['sort'] ?? $defaultSort);
+
+        if ($page < 1) {
+            $page = 1;
+        }
+        if ($perPage < 1) {
+            $perPage = self::DEFAULT_PER_PAGE;
+        }
+        if ($perPage > self::MAX_PER_PAGE) {
+            $perPage = self::MAX_PER_PAGE;
+        }
+        if ($sortAllowlist !== [] && ! in_array($sort, $sortAllowlist, true)) {
+            throw new InvalidArgumentException(sprintf('Sort "%s" is not allowed.', $sort));
+        }
+
+        return new self($page, $perPage, $sort);
+    }
+
+    public function offset(): int
+    {
+        return ($this->page - 1) * $this->perPage;
+    }
+}
