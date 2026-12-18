@@ -19,11 +19,11 @@ Multi-vendor digital font marketplace — **modular monolith on CodeIgniter 4** 
 ```bash
 composer install            # installs CI4 4.7.x, Shield, queue, tasks, settings
 cp env.example .env         # fill DB/SMTP credentials (no secrets are committed)
-php spark migrate --all     # runs Shield + settings/queue + all module migrations in FK-safe order
-php spark db:seed All      # roles/permissions + neutral demo taxonomy
-php vendor/bin/phpunit      # runs the authored suite (upgrades checkpoints)
+php spark migrate --all    # runs Shield + settings/queue + all module migrations in FK-safe order
+php spark db:seed All        # roles/permissions + neutral demo taxonomy
+php vendor/bin/phpunit       # runs the authored suite (upgrades checkpoints)
 npm install && npm run build # Vite assets to public/build
-php spark serve             # dev server
+php spark serve              # dev server
 ```
 
 GitHub Actions CI (`.github/workflows/ci.yml`) mirrors the install → migrate → phpunit sequence.
