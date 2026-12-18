@@ -16,7 +16,8 @@ use Common\Log\CorrelationId;
  */
 final class ActorContextFilter implements FilterInterface
 {
-    public function before(RequestInterface $request, ?array $arguments = null)
+    /** @param RequestInterface $request @param array|null $arguments */
+    public function before(RequestInterface $request, $arguments = null)
     {
         CorrelationId::clear();
 
@@ -30,7 +31,8 @@ final class ActorContextFilter implements FilterInterface
         return null;
     }
 
-    public function after(RequestInterface $request, ResponseInterface $response, ?array $arguments = null)
+    /** @param RequestInterface $request @param ResponseInterface $response @param array|null $arguments */
+    public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
     {
         return $response;
     }
