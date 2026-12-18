@@ -25,4 +25,9 @@ final class FixedClock implements Clock
     {
         return $this->now;
     }
+
+    public function nowString(): string
+    {
+        return $this->now->format('Y-m-d H:i:s');
+    }
 }
