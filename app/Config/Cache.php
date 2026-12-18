@@ -65,4 +65,20 @@ class Cache extends BaseConfig
         'timeout'  => 0,
         'database' => 0,
     ];
+
+    /**
+     * Web Page Caching: whether the URL query string participates in the
+     * output-cache key. false = disabled (framework default).
+     *
+     * @var bool|list<string>
+     */
+    public $cacheQueryString = false;
+
+    /**
+     * HTTP status codes allowed into the page cache (PageCache filter).
+     * [] = framework default (cache all status codes).
+     *
+     * @var list<int>
+     */
+    public array $cacheStatusCodes = [];
 }
