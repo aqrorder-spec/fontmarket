@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Infrastructure\Repositories;
+
+use Common\Pagination\PageRequest;
+use Common\Pagination\PageResult;
+use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Product;
+use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Infrastructure\Models\ProductsModel;
+
+/**
+ * CI4 implementation of the product repository (CAT-001..009).
+ *
+ * Every read uses an EXPLICIT column projection (PRD §27.2 rule 3 — no
+ * SELECT * on known read paths) with deterministic id tie-breakers;
+ * listing projections join font_families so family identity travels with
+ * the product rows. Writes go through the model's allowed-field protection
+ * + timestamps.
+ *
+ * Public reads (listPublished / findPublishedBySlug) are status-gated to
+ * `published` (CAT-007 / REA-MAP invariant 1); no caller can opt out.
+ *
+ * @covers CAT-001 CAT-003 CAT-007
+ */
+final class ProductRepository implements ProductRepositoryInterface
+{
+    /** Joined projection used by every listing/detail read path. */
+    private const PROJECTION = 'products.id, products.creator_id, products.font_family_id, '
+        . 'products.slug, products.display_name, products.short_description, products.full_description, '
+        . 'products.design_story, products.usage_notes, products.price_amount_minor, products.currency, '
+        . 'products.status, products.version, products.published_at, products.archived_at, '
+        . 'products.created_at, products.updated_at, '
+        . 'font_families.family_name, font_families.foundry';
+
+    /** Sort allowlist -> column map (validated upstream by PageRequest). */
+    private const SORT_COLUMNS = [
+        'newest' => 'products.published_at',
+        'name'   => 'products.display_name',
+        'id'     => 'products.id',
+        'updated' => 'products.updated_at',
+    ];
+
+    public function __construct(private readonly ProductsModel $model)
+    {
+    }
+
+    public function insert(Product $product): int
+    {
+        $this->model->insert($product->toRow() + [
+            'creator_id'     => $product->creatorId,
+            'font_family_id' => $product->fontFamilyId,
+        ]);
+
+        return (int) $this->model->getInsertID();
+    }
+
+    public function update(Product $product): void
+    {
+        $id = $product->id ?? throw new \InvalidArgumentException('Cannot update a product without an id.');
+
+        $this->model->update($id, $product->toRow());
+    }
+
+    public function findById(int $id): ?Product
+    {
+        /** @var Product|null $product entity via model returnType + reconstruct() seam */
+        $product = $this->model->find($id);
+
+        return $product instanceof Product ? $product : null;
+    }
+
+    public function findBySlug(string $slug): ?Product
+    {
+        $row = $this->builder()
+            ->select(self::PROJECTION)
+            ->join('font_families', 'font_families.id = products.font_family_id', 'left')
+            ->where('products.slug', $slug)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : Product::fromRow($row);
+    }
+
+    public function slugExists(string $slug, ?int $ignoreId = null): bool
+    {
+        $builder = $this->model->builder();
+        $builder->where('slug', $slug);
+
+        if ($ignoreId !== null) {
+            $builder->where('id !=', $ignoreId);
+        }
+
+        return $builder->limit(1)->countAllResults() > 0;
+    }
+
+    public function listPublished(array $filters, PageRequest $page): PageResult
+    {
+        $where = ['products.status' => ProductStatus::PUBLISHED->value];
+
+        // CAT-003 filters: category/tag slugs validated through the map
+        // tables; q is a LIKE fallback until the Search module lands (the
+        // builder escapes the term, including wildcards, per CI4 semantics).
+        if (! empty($filters['categorySlug'])) {
+            $where['categories.slug'] = (string) $filters['categorySlug'];
+        }
+
+        if (! empty($filters['tagSlug'])) {
+            $where['tags.slug'] = (string) $filters['tagSlug'];
+        }
+
+        $total = $this->countJoined($where, $filters);
+
+        $builder = $this->listBuilder($filters);
+        $this->applyWhere($builder, $where, $filters);
+
+        $sort = self::SORT_COLUMNS[$page->sort] ?? self::SORT_COLUMNS['newest'];
+
+        $rows = $builder
+            ->orderBy($sort, $page->sort === 'name' ? 'ASC' : 'DESC')
+            ->orderBy('products.id', 'ASC')
+            ->limit($page->perPage, $page->offset())
+            ->get()
+            ->getResultArray();
+
+        return new PageResult($rows, $page->page, $page->perPage, $total);
+    }
+
+    public function findPublishedBySlug(string $slug): ?array
+    {
+        $row = $this->listBuilder([])
+            ->where('products.slug', $slug)
+            ->where('products.status', ProductStatus::PUBLISHED->value)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row;
+    }
+
+    public function listByCreator(int $creatorUserId, PageRequest $page, ?array $statuses = null): PageResult
+    {
+        $countBuilder = $this->model->builder()->where('products.creator_id', $creatorUserId);
+
+        if ($statuses !== null) {
+            $countBuilder->whereIn('products.status', $statuses);
+        }
+
+        $total = $countBuilder->countAllResults();
+
+        $builder = $this->builder()
+            ->select(self::PROJECTION)
+            ->join('font_families', 'font_families.id = products.font_family_id', 'left')
+            ->where('products.creator_id', $creatorUserId);
+
+        if ($statuses !== null) {
+            $builder->whereIn('products.status', $statuses);
+        }
+
+        $rows = $builder
+            ->orderBy('products.updated_at', 'DESC')
+            ->orderBy('products.id', 'DESC')
+            ->limit($page->perPage, $page->offset())
+            ->get()
+            ->getResultArray();
+
+        return new PageResult($rows, $page->page, $page->perPage, $total);
+    }
+
+    public function listForModeration(array $statuses, PageRequest $page): PageResult
+    {
+        $total = $this->builder()
+            ->whereIn('products.status', $statuses)
+            ->countAllResults();
+
+        $rows = $this->builder()
+            ->select(self::PROJECTION)
+            ->join('font_families', 'font_families.id = products.font_family_id', 'left')
+            ->whereIn('products.status', $statuses)
+            ->orderBy('products.updated_at', 'ASC')
+            ->orderBy('products.id', 'ASC')
+            ->limit($page->perPage, $page->offset())
+            ->get()
+            ->getResultArray();
+
+        return new PageResult($rows, $page->page, $page->perPage, $total);
+    }
+
+    // ------------------------------------------------------------------
+    // Shared query helpers
+    // ------------------------------------------------------------------
+
+    /**
+     * Listing/detail base builder with the taxonomy joins for CAT-003
+     * filtering. Fresh builder per call (no shared state).
+     */
+    private function listBuilder(array $filters): \CodeIgniter\Database\BaseBuilder
+    {
+        $builder = $this->builder()
+            ->select(self::PROJECTION)
+            ->join('font_families', 'font_families.id = products.font_family_id', 'left');
+
+        if (! empty($filters['categorySlug'])) {
+            $builder->join('product_category_map', 'product_category_map.product_id = products.id', 'inner')
+                ->join('categories', 'categories.id = product_category_map.category_id', 'inner');
+        }
+
+        if (! empty($filters['tagSlug'])) {
+            $builder->join('product_tag_map', 'product_tag_map.product_id = products.id', 'inner')
+                ->join('tags', 'tags.id = product_tag_map.tag_id', 'inner');
+        }
+
+        return $builder;
+    }
+
+    /**
+     * @param array<string, string>  $where
+     * @param array<string, string> $filters
+     */
+    private function applyWhere(\CodeIgniter\Database\BaseBuilder $builder, array $where, array $filters): void
+    {
+        foreach ($where as $column => $value) {
+            $builder->where($column, $value);
+        }
+
+        if (! empty($filters['q'])) {
+            $term = (string) $filters['q'];
+
+            $builder
+                ->groupStart()
+                ->like('products.display_name', $term)
+                ->orLike('font_families.family_name', $term)
+                ->groupEnd();
+        }
+    }
+
+    /**
+     * @param array<string, string> $where
+     * @param array<string, string> $filters
+     */
+    private function countJoined(array $where, array $filters): int
+    {
+        $builder = $this->listBuilder($filters);
+        $this->applyWhere($builder, $where, $filters);
+
+        return $builder->countAllResults();
+    }
+
+    private function builder(): \CodeIgniter\Database\BaseBuilder
+    {
+        return $this->model->builder();
+    }
+}

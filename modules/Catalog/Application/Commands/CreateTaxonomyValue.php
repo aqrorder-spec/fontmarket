@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Category;
+use Modules\Catalog\Domain\Enums\TaxonomyType;
+use Modules\Catalog\Domain\Exceptions\InvalidTaxonomyValue;
+
+/**
+ * Create a taxonomy value — category or tag (CAT-003: taxonomy managed by
+ * admins through CATALOG_TAXONOMY_MANAGE per docs/permission-matrix.md).
+ *
+ * Slug uniqueness is enforced per kind (category/tag slugs are independent
+ * namespaces, mirroring the two lookup tables).
+ *
+ * @covers CAT-003
+ */
+final class CreateTaxonomyValue
+{
+    public function __construct(
+        private readonly TaxonomyRepositoryInterface $taxonomy,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException missing CATALOG_TAXONOMY_MANAGE
+     * @throws InvalidTaxonomyValue        slug already used by this kind
+     * @throws \InvalidArgumentException   invalid name/slug
+     *
+     * @return int created value id
+     */
+    public function handle(ActorContext $actor, TaxonomyType $type, string $name, string $slug, bool $isActive = true): int
+    {
+        Authorizer::forActor($actor)->requirePermission(Permissions::CATALOG_TAXONOMY_MANAGE);
+
+        if ($this->taxonomy->slugExists($type, $slug)) {
+            throw InvalidTaxonomyValue::slugTaken($type, $slug);
+        }
+
+        $value = Category::draft(name: $name, slug: $slug, isActive: $isActive);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $id = $this->taxonomy->insert($type, $value);
+
+            $this->audit->record(
+                'catalog.taxonomy_created',
+                $type->label(),
+                $id,
+                [
+                    'name'          => $name,
+                    'slug'          => $slug,
+                    'is_active'     => $isActive,
+                    'correlation_id' => $actor->correlationId,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $id;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}
