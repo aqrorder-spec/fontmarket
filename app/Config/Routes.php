@@ -47,7 +47,7 @@ foreach ($moduleRoutes as $module) {
 // --------------------------------------------------------------------
 // Fallback 404 (no auto-routing)
 // --------------------------------------------------------------------
-$routes->set404(static function () {
+$routes->set404Override(static function () {
     return service('response')->setStatusCode(404)
         ->setBody(view('storefront/pages/404', ['title' => 'Not found']));
 });
