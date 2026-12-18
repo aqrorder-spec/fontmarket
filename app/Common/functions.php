@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
-namespace Common;
-
 /**
  * Shared presentation helpers (loaded via Config\Autoload::$files).
  * Presentation-only: no business rules, no queries, no permission logic.
+ *
+ * NOTE: deliberately NO namespace — these are GLOBAL helpers (asset(),
+ * money_fmt(), db(), forge()). A namespaced declaration would define
+ * Common\db etc. and PHP's unqualified-call global fallback would still
+ * miss it (CI 4.7 Common.php defines db_connect(), not db()).
  */
 
 if (! function_exists('db')) {

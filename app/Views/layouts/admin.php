@@ -26,7 +26,7 @@ $title = $title ?? 'Admin';
             <a href="/admin/creators/applications">Creator applications</a>
             <a href="/">View storefront</a>
         </nav>
-        <?php if (auth()->check()): ?>
+        <?php if (auth()->loggedIn()): ?>
             <span class="fm-muted"><?= esc(auth()->user()->email) ?></span>
         <?php endif; ?>
     </div>

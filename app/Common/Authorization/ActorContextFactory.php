@@ -18,7 +18,9 @@ final class ActorContextFactory
     {
         $correlationId = CorrelationId::current();
 
-        if (! function_exists('auth') || ! auth()->check()) {
+        // Shield 1.5 Auth::check() requires an argument; loggedIn() is the
+        // stable argless API across Shield 1.x for "is there a session user".
+        if (! function_exists('auth') || ! auth()->loggedIn()) {
             return new ActorContext(null, '', [], [], $correlationId);
         }
 

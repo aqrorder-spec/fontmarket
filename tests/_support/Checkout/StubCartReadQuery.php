@@ -22,11 +22,20 @@ final class StubCartReadQuery implements CartReadQueryInterface
 
     /**
      * Convenience fixture builder: a two-line cart (2500 x1 + 1000 x2,
-     * subtotal 4500) with per-line inactive control.
+     * subtotal 4500) with per-line inactive control. Returns a STUB
+     * (self-wrapped) so it can be passed straight into the test helper.
      *
      * @param array{firstInactive?: bool, secondInactive?: bool, empty?: bool} $flags
      */
-    public static function cart(array $flags = []): CartView
+    public static function cart(array $flags = []): self
+    {
+        return new self(self::view($flags));
+    }
+
+    /**
+     * @param array{firstInactive?: bool, secondInactive?: bool, empty?: bool} $flags
+     */
+    private static function view(array $flags): CartView
     {
         if (! empty($flags['empty'])) {
             return CartView::empty();

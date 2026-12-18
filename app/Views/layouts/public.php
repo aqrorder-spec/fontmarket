@@ -33,7 +33,7 @@ $nav         = $nav ?? null;
             <a href="/account/library">Library</a>
             <a href="/cart">Cart</a>
         </nav>
-        <?php if (auth()->check()): ?>
+        <?php if (auth()->loggedIn()): ?>
             <span class="fm-muted"><?= esc(auth()->user()->email) ?></span>
             <form method="post" action="/logout" class="fm-inline-form">
                 <?= csrf_input() ?>
