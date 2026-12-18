@@ -7,6 +7,7 @@ namespace Tests\Unit\Modules\Checkout;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
+use Tests\Support\TestCase;
 
 /**
  * Checkout session state machine (CHK-001..004; PRD §6.5): the MAP is the
