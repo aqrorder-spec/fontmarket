@@ -24,13 +24,13 @@ use Tests\Support\TestCase;
 final class UserProfileMigrationTest extends TestCase
 {
     private Forge $forge;
-    private BaseConnection $db;
+    private BaseConnection $conn;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->db    = \Config\Database::connect();
+        $this->conn = \Config\Database::connect();
         $this->forge = \Config\Database::forge();
 
         // Minimal users stub: the FK target (real shape comes from
@@ -56,9 +56,9 @@ final class UserProfileMigrationTest extends TestCase
 
     public function testMigrationCreatesTableWithExpectedColumns(): void
     {
-        $this->assertTrue($this->db->tableExists('user_profiles'));
+        $this->assertTrue($this->conn->tableExists('user_profiles'));
 
-        $columns = $this->db->getFieldNames('user_profiles');
+        $columns = $this->conn->getFieldNames('user_profiles');
 
         $this->assertContains('id', $columns, 'user_profiles.id');
         $this->assertContains('user_id', $columns, 'user_profiles.user_id');
@@ -130,6 +130,6 @@ final class UserProfileMigrationTest extends TestCase
      */
     private function insertRow(string $table, array $row): void
     {
-        $this->db->table($table)->insert($row);
+        $this->conn->table($table)->insert($row);
     }
 }
