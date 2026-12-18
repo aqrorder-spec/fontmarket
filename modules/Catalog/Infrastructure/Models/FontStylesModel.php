@@ -44,7 +44,7 @@ final class FontStylesModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'font_family_id' => 'integer',
         'sort_order'     => 'integer',
     ];

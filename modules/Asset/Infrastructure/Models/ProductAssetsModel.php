@@ -39,7 +39,7 @@ final class ProductAssetsModel extends Model
     ];
 
     /** @var array<string, string> */
-    protected $casts = [
+    protected array $casts = [
         'product_id'       => 'integer',
         'asset_id'         => 'integer',
         'asset_version_id' => 'integer',

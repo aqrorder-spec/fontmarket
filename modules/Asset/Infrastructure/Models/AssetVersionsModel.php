@@ -45,7 +45,7 @@ final class AssetVersionsModel extends Model
     ];
 
     /** @var array<string, string> */
-    protected $casts = [
+    protected array $casts = [
         'version_no' => 'integer',
         'size_bytes' => '?integer',
         'uploaded_by' => 'integer',

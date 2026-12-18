@@ -54,7 +54,7 @@ final class CartItemModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'cart_id'            => 'integer',
         'product_id'         => 'integer',
         'license_option_id'  => 'integer',

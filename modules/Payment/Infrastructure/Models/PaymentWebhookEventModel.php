@@ -44,7 +44,7 @@ final class PaymentWebhookEventModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'signature_valid' => 'int',
     ];
 }

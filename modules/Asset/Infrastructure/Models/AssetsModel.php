@@ -45,7 +45,7 @@ final class AssetsModel extends Model
     ];
 
     /** @var array<string, string> */
-    protected $casts = [
+    protected array $casts = [
         'current_version_id' => '?integer',
     ];
 }

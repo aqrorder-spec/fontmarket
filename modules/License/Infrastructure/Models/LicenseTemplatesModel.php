@@ -61,7 +61,7 @@ final class LicenseTemplatesModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'is_active'      => 'int-bool',
         'desktop_limit'  => '?integer',
         'webfont_limit'  => '?integer',

@@ -42,7 +42,7 @@ final class AssetScanResultsModel extends Model
     ];
 
     /** @var array<string, string> */
-    protected $casts = [
+    protected array $casts = [
         'asset_version_id' => 'integer',
     ];
 }

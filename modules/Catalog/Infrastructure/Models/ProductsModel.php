@@ -61,7 +61,7 @@ final class ProductsModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'creator_id'        => 'integer',
         'font_family_id'    => 'integer',
         'price_amount_minor' => '?integer',

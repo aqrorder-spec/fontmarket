@@ -49,7 +49,7 @@ final class CartModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'user_id' => 'integer',
     ];
 }

@@ -49,7 +49,7 @@ final class RefundModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'payment_transaction_id' => 'integer',
         'order_id'               => 'integer',
         'amount_minor'           => 'integer',

@@ -53,7 +53,7 @@ final class LicenseSnapshotsModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'order_item_id'       => '?integer',
         'license_option_id'   => '?integer',
         'license_template_id' => '?integer',

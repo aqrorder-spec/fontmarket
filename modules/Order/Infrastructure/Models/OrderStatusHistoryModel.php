@@ -42,7 +42,7 @@ final class OrderStatusHistoryModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'order_id' => 'integer',
         'actor_id' => '?integer',
     ];

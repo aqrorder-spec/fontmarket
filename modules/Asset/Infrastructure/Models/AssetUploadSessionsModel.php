@@ -47,7 +47,7 @@ final class AssetUploadSessionsModel extends Model
     ];
 
     /** @var array<string, string> */
-    protected $casts = [
+    protected array $casts = [
         'declared_size_bytes' => '?integer',
         'product_id'      => '?integer',
         'asset_id'        => '?integer',

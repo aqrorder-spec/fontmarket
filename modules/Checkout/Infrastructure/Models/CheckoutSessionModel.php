@@ -65,7 +65,7 @@ final class CheckoutSessionModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'buyer_id'       => 'integer',
         'subtotal_minor' => 'integer',
         'discount_minor' => 'integer',

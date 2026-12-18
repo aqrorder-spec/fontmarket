@@ -51,7 +51,7 @@ final class OrderItemModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'order_id'        => 'integer',
         'product_id'      => 'integer',
         'creator_id'      => 'integer',

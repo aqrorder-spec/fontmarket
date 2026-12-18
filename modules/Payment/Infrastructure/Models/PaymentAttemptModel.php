@@ -53,7 +53,7 @@ final class PaymentAttemptModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'order_id'     => 'integer',
         'amount_minor' => 'integer',
     ];

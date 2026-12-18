@@ -43,7 +43,7 @@ final class CreatorApplicationsModel extends Model
     /**
      * @var array<string, string> entity hydration casts for find() paths
      */
-    protected $casts = [
+    protected array $casts = [
         'id'         => 'int',
         'user_id'    => 'int',
         'decided_by' => '?int',

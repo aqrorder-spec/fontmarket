@@ -39,7 +39,7 @@ final class TagsModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'is_active' => 'int-bool',
     ];
 }

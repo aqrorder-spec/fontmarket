@@ -42,7 +42,7 @@ final class ProductLicenseOptionsModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'product_id'         => 'integer',
         'license_template_id' => 'integer',
         'price_override'     => '?integer',

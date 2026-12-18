@@ -54,7 +54,7 @@ final class EntitlementsModel extends Model
      *
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'buyer_id'            => '?integer',
         'order_id'            => '?integer',
         'order_item_id'      => '?integer',

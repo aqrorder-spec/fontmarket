@@ -42,7 +42,7 @@ final class ProductVersionsModel extends Model
     /**
      * @var array<string, string>
      */
-    protected $casts = [
+    protected array $casts = [
         'product_id' => 'integer',
         'version'    => 'integer',
         'changed_by' => '?integer',
