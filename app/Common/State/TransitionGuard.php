@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Common\State;
 
+use BackedEnum;
 use InvalidArgumentException;
 use Stringable;
+use UnitEnum;
 
 /**
  * Enum-driven state transition guard (PRD §6.3: every transition runs through
@@ -19,16 +21,16 @@ final class TransitionGuard
     /**
      * @param array<string, list<string>> $allowedMap from-status => [to-status]
      * @phpstan-param array<string, list<string>> $allowedMap
-     * @param Stringable|string|null $context label for error messages
+     * @param Stringable|string|UnitEnum|null $context label for error messages
      */
     public static function assert(
-        Stringable|string $from,
-        Stringable|string $to,
+        Stringable|string|UnitEnum $from,
+        Stringable|string|UnitEnum $to,
         array $allowedMap,
-        Stringable|string|null $context = null,
+        Stringable|string|UnitEnum|null $context = null,
     ): void {
-        $fromKey  = is_string($from) ? $from : (string) $from;
-        $toKey    = is_string($to) ? $to : (string) $to;
+        $fromKey  = self::keyOf($from);
+        $toKey    = self::keyOf($to);
 
         $targets = $allowedMap[$fromKey] ?? null;
 
@@ -48,7 +50,7 @@ final class TransitionGuard
     /**
      * @param array<string, list<string>> $allowedMap
      */
-    public static function canTransition(Stringable|string $from, Stringable|string $to, array $allowedMap): bool
+    public static function canTransition(Stringable|string|UnitEnum $from, Stringable|string|UnitEnum $to, array $allowedMap): bool
     {
         try {
             self::assert($from, $to, $allowedMap);
@@ -57,6 +59,20 @@ final class TransitionGuard
         }
 
         return true;
+    }
+
+    /**
+     * Normalizes a state value to its map key: string as-is; string-backed
+     * enum -> ->value; pure enum -> ->name; Stringable -> __toString().
+     */
+    private static function keyOf(Stringable|string|UnitEnum $state): string
+    {
+        return match (true) {
+            is_string($state) => $state,
+            $state instanceof BackedEnum => (string) $state->value,
+            $state instanceof UnitEnum => $state->name,
+            $state instanceof Stringable => (string) $state,
+        };
     }
 
     /**

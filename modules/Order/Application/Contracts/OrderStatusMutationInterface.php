@@ -23,7 +23,8 @@ use DateTimeImmutable;
  * Common\State\InvalidTransitionException; unknown orders throw the
  * module's OrderNotFound domain exception.
  *
- * Consumers: Payment (markPaid/markPaymentFailed/markRefund*/markDisputed),
+ * Consumers: Payment (markPaid, markPaymentFailed, markRefundPartial/Full,
+ * markDisputed),
  * License part 3 (markFulfilled after entitlement issuance), Checkout/
  * buyer self-cancel (markCancelled), scheduler expiry job (markExpired),
  * Admin (manual completion).

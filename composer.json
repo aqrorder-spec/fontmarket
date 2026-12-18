@@ -27,9 +27,7 @@
             "Common\\": "app/Common/",
             "Modules\\": "modules/"
         },
-        "exclude-from-classmap": [
-            "**/Database/Migrations/**"
-        ]
+        "exclude-from-classmap": []
     },
     "autoload-dev": {
         "psr-4": {

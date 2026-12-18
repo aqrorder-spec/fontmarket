@@ -15,7 +15,7 @@ class Security extends BaseConfig
      *
      * @var string 'cookie' or 'session'
      */
-    public string $csrfProtection = 'cookie';
+    public string $csrfProtection = 'session'; // Shield requirement: 'cookie' mode triggers SecurityException (same-site bypass); deviation from stock appstarter recorded (ADR-0014 spirit)
 
     /**
      * --------------------------------------------------------------------------

@@ -43,7 +43,7 @@ use Throwable;
  *
  * Actor permission checks for the edges belong to the CALLING modules
  * (frozen-seam contract): Payment gates markPaid/markPaymentFailed/
- * markRefund*/markDisputed; License part 3 gates markFulfilled; Checkout/
+ * markRefundPartial/Full/markDisputed; License part 3 gates markFulfilled; Checkout/
  * buyer self-cancel gates markCancelled; the scheduler owns markExpired;
  * Admin gates markCompleted. The state machine itself is guarded here.
  *

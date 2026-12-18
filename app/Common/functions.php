@@ -9,6 +9,29 @@ namespace Common;
  * Presentation-only: no business rules, no queries, no permission logic.
  */
 
+if (! function_exists('db')) {
+    /**
+     * Database connection helper — CI4 4.7 Common.php defines db_connect()
+     * only; the platform tests/_support lanes call db() (PRD conventions).
+     * NEEDS_REVIEW: convenience shim; replace with \Config\Database::connect()
+     * if it collides with future framework helper naming.
+     */
+    function db(string $group = 'default')
+    {
+        return \Config\Database::connect($group);
+    }
+}
+
+if (! function_exists('forge')) {
+    /**
+     * Database forge helper (db() companion; tests/_support lanes).
+     */
+    function forge(string $group = 'default')
+    {
+        return \Config\Database::forge($group);
+    }
+}
+
 if (! function_exists('asset')) {
     /**
      * Vite manifest asset URL (ADR-0003). Falls back to /resources path

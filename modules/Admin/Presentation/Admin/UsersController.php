@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Admin\Presentation\Admin;
 
+use CodeIgniter\Controller;
+
 use Common\Authorization\Permissions;
 use Common\Pagination\PageRequest;
 use Modules\Admin\Config\Services;
