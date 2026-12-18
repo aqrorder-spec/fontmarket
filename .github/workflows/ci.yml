@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    name: PHP ${{ matrix.php }} / CI4 ${{ matrix.ci }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4']
+        ci: ['4.7']
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: fontmarket_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      CI_ENVIRONMENT: testing
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, sqlite3, pdo_sqlite
+          coverage: none
+
+      - name: Get composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ matrix.php }}-${{ hashFiles('composer.json') }}
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Verify install gate (ADR-0014)
+        run: php spark list
+
+      - name: Write test .env (dot-notation env vars are invalid as process env)
+        run: |
+          printf 'CI_ENVIRONMENT=testing\n' > .env
+          printf 'database.default.hostname=127.0.0.1\n' >> .env
+          printf 'database.default.database=fontmarket_ci\n' >> .env
+          printf 'database.default.username=root\n' >> .env
+          printf 'database.default.password=root\n' >> .env
+
+      - name: Run migrations (all namespaces: modules + Shield/Settings/Queue)
+        run: php spark migrate --all
+
+      - name: Run tests
+        run: php vendor/bin/phpunit
+
+      - name: Frontend build
+        run: |
+          npm install
+          npm run build
