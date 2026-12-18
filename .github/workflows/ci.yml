@@ -48,16 +48,16 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
 
-      - name: Verify install gate (ADR-0014)
-        run: php spark list
-
-      - name: "Write app .env (migrations run under development, NOT testing — spark boot path never defines SUPPORTPATH and fatals when CI_ENVIRONMENT=testing; phpunit.xml sets testing for the test step via its own <server> entry)"
+      - name: "Write app .env BEFORE the install gate — spark must boot under development so any boot exception renders verbose instead of being swallowed by the production error handler"
         run: |
           printf 'CI_ENVIRONMENT=development\n' > .env
           printf 'database.default.hostname=127.0.0.1\n' >> .env
           printf 'database.default.database=fontmarket_ci\n' >> .env
           printf 'database.default.username=root\n' >> .env
           printf 'database.default.password=root\n' >> .env
+
+      - name: Verify install gate (ADR-0014)
+        run: php spark list
 
       - name: "Run migrations --all (modules + Shield/Settings/Queue)"
         run: php spark migrate --all
