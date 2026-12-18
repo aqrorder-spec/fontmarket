@@ -25,9 +25,6 @@ jobs:
           - 3306:3306
         options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
 
-    env:
-      CI_ENVIRONMENT: testing
-
     steps:
       - uses: actions/checkout@v4
 
@@ -54,9 +51,9 @@ jobs:
       - name: Verify install gate (ADR-0014)
         run: php spark list
 
-      - name: Write test .env (dot-notation env vars are invalid as process env)
+      - name: "Write app .env (migrations run under development, NOT testing — spark boot path never defines SUPPORTPATH and fatals when CI_ENVIRONMENT=testing; phpunit.xml sets testing for the test step via its own <server> entry)"
         run: |
-          printf 'CI_ENVIRONMENT=testing\n' > .env
+          printf 'CI_ENVIRONMENT=development\n' > .env
           printf 'database.default.hostname=127.0.0.1\n' >> .env
           printf 'database.default.database=fontmarket_ci\n' >> .env
           printf 'database.default.username=root\n' >> .env
