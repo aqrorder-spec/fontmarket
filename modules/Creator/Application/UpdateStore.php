@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Creator\Application;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Contracts\AuditWriterInterface;
+use Modules\Creator\Domain\Contracts\CreatorStoreRepositoryInterface;
+use Modules\Creator\Domain\Entities\CreatorStore;
+use Modules\Creator\Domain\Exceptions\StoreSlugTaken;
+
+/**
+ * Create or update the actor's own creator store profile (CRT-002 + CRT-004).
+ *
+ * Ownership is re-verified against the requested user id before any read
+ * or write (IDOR): the actor must own the store they are mutating. Slug is
+ * grammar-validated on the entity and uniqueness is checked scoped to the
+ * table; the DB unique index is the authoritative backstop.
+ *
+ * Slug remains editable after publish (owner decision recorded in the task
+ * brief: no immutability rule exists in the PRD).
+ *
+ * @covers CRT-002 CRT-004
+ */
+final class UpdateStore
+{
+    public function __construct(
+        private readonly CreatorStoreRepositoryInterface $stores,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException actor does not own this user's store scope
+     * @throws StoreSlugTaken               slug already used by another creator
+     */
+    public function handle(
+        ActorContext $actor,
+        int $userId,
+        string $slug,
+        string $displayName,
+        ?string $tagline = null,
+        ?string $bio = null,
+    ): CreatorStore {
+        // Object-level ownership guard BEFORE any resource load (RBAC-REQ-04).
+        Authorizer::forActor($actor)->requireOwnership($userId);
+
+        // Grammar guard runs inside the entity constructor (assertValidSlug).
+        if ($this->stores->slugTakenByOther($slug, $userId)) {
+            throw StoreSlugTaken::forSlug($slug);
+        }
+
+        $existing = $this->stores->findByUserId($userId);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            if ($existing === null) {
+                $store = new CreatorStore(
+                    id: null,
+                    userId: $userId,
+                    slug: $slug,
+                    displayName: $displayName,
+                    tagline: $tagline !== '' ? $tagline : null,
+                    bio: $bio !== '' ? $bio : null,
+                    createdAt: null,
+                    updatedAt: null,
+                );
+
+                $stored = $this->stores->insert($store);
+                $action = 'creator.store_created';
+            } else {
+                $stored = $existing->withProfile(
+                    slug: $slug,
+                    displayName: $displayName,
+                    tagline: $tagline !== '' ? $tagline : null,
+                    bio: $bio !== '' ? $bio : null,
+                );
+                $this->stores->update($stored);
+                $action = 'creator.store_updated';
+            }
+
+            // Audit WITHOUT free-text content: identifiers + field names only.
+            $this->audit->record(
+                $action,
+                'creator_store',
+                $stored->id,
+                [
+                    'user_id'        => $userId,
+                    'slug'           => $stored->slug,
+                    'fields'         => ['slug', 'display_name', 'tagline', 'bio'],
+                    'correlation_id' => $actor->correlationId,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $stored;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}
