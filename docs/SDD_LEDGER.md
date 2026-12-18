@@ -23,10 +23,10 @@
 | ADR-0008 | IDs: BIGINT auto-increment PKs; opaque public refs (slug/OpaqueId) | PROPOSED | Simpler joins; PRD §10.6 single-type rule. |
 | ADR-0009 | Search: MySQL FULLTEXT MVP; `SearchIndexingPort` seam | PROPOSED | DEC-018 default; swap later. |
 | ADR-0010 | Money: integer minor units + ISO-4217 code on every record | PROPOSED | PRD §6.9 no-float rule. |
-| ADR-0011 | `outbox_events` owned by **Notification**; cross-module contract `Common\Contracts\OutboxInterface` (kernel) + `NullOutbox` fallback | PROPOSED | Preserves §8.3 table ownership; install-order safe. |
-| ADR-0012 | `audit_logs` owned by **Admin**; cross-module contract `Common\Contracts\AuditWriterInterface` (kernel) + `NullAuditWriter` fallback | PROPOSED | Same. |
+| ADR-0011 | `outbox_events` owned by **Notification**; cross-module appends via `OutboxInterface` contract | PROPOSED | Preserves §8.3 table ownership. |
+| ADR-0012 | `audit_logs` owned by **Admin**; cross-module writes via `AuditWriterInterface` | PROPOSED | Same. |
 | ADR-0013 | Views centralized in `app/Views/{storefront,account,creator,admin}` per PRD §27.3 (module Presentation keeps controllers only) | PROPOSED | §27.3 explicitly names those paths. |
-| ADR-0014 | Vendor API drift risk: code authored against documented CI4/Shield public APIs + the client-uploaded appstarter v4.7.7 vendor tree as on-disk reference; first owner action = `composer install && php spark list && phpunit` verification gate | ACCEPTED-RISK | Mitigates untestable-authoring environment. |
+| ADR-0014 | Vendor API drift risk: code authored from documented CI4/Shield public APIs; first owner action = `composer install && php spark migrate && phpunit` verification gate | ACCEPTED-RISK | Mitigates untestable-authoring environment. |
 | ADR-0015 | English for all repo docs/commits (client choice); PRD source docs kept in Bahasa Indonesia verbatim | ACCEPTED | Client instruction. |
 | ADR-0016 | Platform skeleton based on the REAL appstarter v4.7.7 (client-uploaded zip with vendor/ as reference); stock composer.lock not committed because require adds shield/queue/tasks/settings; phpunit pinned ^10.5.16 | PROPOSED | Eliminates hand-guessed config drift; owner's first `composer install` generates the authoritative lock. |
 
@@ -51,7 +51,7 @@ DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default)
 | Risk | Sev | Mitigation | Owner step |
 |---|---|---|---|
 | Authored-not-run code defects | High | owner runs phpunit on receipt; CI workflow; NEEDS_REVIEW statuses | README §Verification |
-| CI4 4.7/Shield API drift | Med | ADR-0014 install gate; on-disk v4.7.7 vendor reference; adapters thin | first composer install |
+| CI4 4.7/Shield API drift | Med | ADR-0014 install gate; adapters thin | first composer install |
 | SigV4 signer correctness | Med | unit tests + local adapter default in dev | owner test run |
 | FK ordering across separately-merged migrations | Med | fixed timestamp prefixes per PLAN §3 | migrate run |
 | Guest-checkout ambiguity (DEC-009) | Low | authenticated-only enforced; explicit TBD note in checkout module | PO decision |
@@ -61,4 +61,4 @@ DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default)
 
 | Date | Change |
 |---|---|
-| 2026-12-18 | Ledger created; waivers WAV-01/02 recorded; ADR-0001..0016 proposed; phases mapped per PLAN. |
+| 2026-12-18 | Ledger created; waivers WAV-01/02 recorded; ADR-0001..0015 proposed; phases mapped per PLAN. |

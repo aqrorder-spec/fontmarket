@@ -34,7 +34,7 @@ Guest checkout (DEC-009 TBD), real provider credentials, license business terms,
 
 ## 6. Risks
 
-Top risks: untested code shipped (mitigation: owner runs suite; checkpoints NEEDS_REVIEW; CI workflow provided); vendor API drift vs memorized CI4 4.7/Shield APIs (mitigation: ADR-0014 documents verification step `composer install && php spark list` before first run; the client-uploaded appstarter zip (v4.7.7) is used as an on-disk API reference during authoring); S3 SigV4 hand-rolled signer (mitigation: unit tests + local adapter default). Full register in SDD_LEDGER.
+Top risks: untested code shipped (mitigation: owner runs suite; checkpoints NEEDS_REVIEW; CI workflow provided); vendor API drift vs memorized CI4 4.7/Shield APIs (mitigation: ADR-0014 documents verification step `composer install && php spark list` before first run); S3 SigV4 hand-rolled signer (mitigation: unit tests + local adapter default). Full register in SDD_LEDGER.
 
 ## 7. Open questions for Product Owner (non-blocking, defaults parameterized)
 
