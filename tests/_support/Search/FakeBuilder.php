@@ -51,7 +51,7 @@ class FakeBuilder extends BaseBuilder
         return $this;
     }
 
-    public function join(string $table, string $condition, string $type = '', ?bool $escape = null): self
+    public function join(string $table, $condition, string $type = '', ?bool $escape = null): self
     {
         $this->calls[] = ['method' => 'join', 'args' => [$table, $condition, $type]];
 
@@ -65,7 +65,7 @@ class FakeBuilder extends BaseBuilder
         return $this;
     }
 
-    public function limit(int $to, int $offset = 0): self
+    public function limit(?int $to = null, ?int $offset = 0): self
     {
         $this->calls[] = ['method' => 'limit', 'args' => [$to, $offset]];
 
@@ -86,14 +86,14 @@ class FakeBuilder extends BaseBuilder
         return $this;
     }
 
-    public function like($column, $value = null, string $side = 'both', ?bool $escape = null, bool $insensitiveSearch = false): self
+    public function like($column, string $value = '', string $side = 'both', ?bool $escape = null, bool $insensitiveSearch = false): self
     {
         $this->calls[] = ['method' => 'like', 'args' => [$column, $value, $side]];
 
         return $this;
     }
 
-    public function orLike($column, $value = null, string $side = 'both', ?bool $escape = null, bool $insensitiveSearch = false): self
+    public function orLike($column, string $value = '', string $side = 'both', ?bool $escape = null, bool $insensitiveSearch = false): self
     {
         $this->calls[] = ['method' => 'orLike', 'args' => [$column, $value, $side]];
 
