@@ -8,17 +8,18 @@ use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
 use Modules\Order\Domain\Contracts\OrderItemRepositoryInterface;
 use Modules\Order\Domain\Contracts\OrderRepositoryInterface;
-use Modules\Order\Domain\Contracts\OrderStatusHistoryRepositoryInterface;
 use Modules\Order\Domain\Entities\Order;
 use Modules\Order\Domain\Entities\OrderItem;
-use Modules\Order\Domain\Entities\OrderStatusHistory;
 use Modules\Order\Domain\Enums\OrderStatus;
 
 /**
  * In-memory persistence fake for the Order module unit lane (WAV-01:
- * authored, never executed). Implements the full repository surface for
- * orders, items and status histories over three in-memory arrays, so
- * PlaceOrder / MutateOrderStatus / queries can run without a database.
+ * authored, never executed). Implements the repository surface for
+ * orders + items over in-memory arrays, so PlaceOrder / MutateOrderStatus /
+ * queries can run without a database. (History seam lives in its own
+ * class: OrderStatusHistoryRepositoryInterface::listForOrder collides
+ * with OrderItemRepositoryInterface::listForOrder — see
+ * InMemoryOrderStatusHistoryRepository.)
  *
  * Semantics mirrored from the Database implementations:
  *   - insert(): order + items atomically (trivially atomic in memory);
@@ -28,8 +29,7 @@ use Modules\Order\Domain\Enums\OrderStatus;
  */
 final class InMemoryOrderRepository implements
     OrderRepositoryInterface,
-    OrderItemRepositoryInterface,
-    OrderStatusHistoryRepositoryInterface
+    OrderItemRepositoryInterface
 {
     /** @var array<int, array<string, mixed>> order rows */
     public array $orders = [];
@@ -37,14 +37,9 @@ final class InMemoryOrderRepository implements
     /** @var array<int, list<array<string, mixed>>> order_id => item rows */
     public array $items = [];
 
-    /** @var array<int, list<array<string, mixed>>> order_id => history rows */
-    public array $histories = [];
-
     private int $nextOrderId = 1;
 
     private int $nextItemId = 1;
-
-    private int $nextHistoryId = 1;
 
     // ------------------------------------------------------------------
     // OrderRepositoryInterface
@@ -221,32 +216,6 @@ final class InMemoryOrderRepository implements
         }
 
         return $counts;
-    }
-
-    // ------------------------------------------------------------------
-    // OrderStatusHistoryRepositoryInterface
-    // ------------------------------------------------------------------
-
-    public function append(OrderStatusHistory $history): void
-    {
-        $row            = $history->toInsertRow();
-        $row['id']      = $this->nextHistoryId++;
-        $row['order_id'] = $history->orderId;
-        $row['created_at'] = date('Y-m-d H:i:s');
-
-        $this->histories[$history->orderId][] = $row;
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    public function listForOrder(int $orderId): array
-    {
-        $rows = $this->histories[$orderId] ?? [];
-
-        usort($rows, static fn (array $a, array $b): int => $b['created_at'] <=> $a['created_at']);
-
-        return $rows;
     }
 
     // ------------------------------------------------------------------

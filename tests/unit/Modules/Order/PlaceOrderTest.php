@@ -16,6 +16,7 @@ use Modules\Order\Domain\Events\OrderCreated;
 use Modules\Order\Domain\Exceptions\OrderTotalsMismatch;
 use Tests\Support\Order\FixedClock;
 use Tests\Support\Order\InMemoryOrderRepository;
+use Tests\Support\Order\InMemoryOrderStatusHistoryRepository;
 use Tests\Support\Order\SpyAuditWriter;
 use Tests\Support\Order\SpyOutbox;
 use Tests\Support\TestCase;
@@ -36,6 +37,8 @@ final class PlaceOrderTest extends TestCase
 
     private InMemoryOrderRepository $repository;
 
+    private InMemoryOrderStatusHistoryRepository $histories;
+
     private SpyOutbox $outbox;
 
     private SpyAuditWriter $audit;
@@ -47,11 +50,12 @@ final class PlaceOrderTest extends TestCase
         parent::setUp();
 
         $this->repository = new InMemoryOrderRepository();
+        $this->histories  = new InMemoryOrderStatusHistoryRepository();
         $this->outbox     = new SpyOutbox();
         $this->audit     = new SpyAuditWriter();
         $this->placeOrder = new PlaceOrder(
             $this->repository,
-            $this->repository,
+            $this->histories,
             $this->outbox,
             $this->audit,
             new FixedClock(),
@@ -241,7 +245,7 @@ final class PlaceOrderTest extends TestCase
     {
         $result = $this->placeOrder->place($this->request());
 
-        $history = $this->repository->listForOrder($result->orderId);
+        $history = $this->histories->listForOrder($result->orderId);
 
         self::assertCount(1, $history);
         self::assertNull($history[0]['from_status']);
