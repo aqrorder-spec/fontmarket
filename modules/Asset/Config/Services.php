@@ -1,0 +1,233 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Config;
+
+use Modules\Asset\Application\Commands\AttachProductAsset;
+use Modules\Asset\Application\Commands\CompleteUploadSession;
+use Modules\Asset\Application\Commands\InitiateUploadSession;
+use Modules\Asset\Application\Commands\ProcessUploadSession;
+use Modules\Asset\Application\Commands\RequestAssetDownload;
+use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
+use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScannerInterface;
+use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
+use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\ProductAssetRepositoryInterface;
+use Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner;
+use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Asset\Infrastructure\Adapters\Validation\BasicAssetValidator;
+use Modules\Asset\Infrastructure\DatabaseProvider;
+use Modules\Asset\Infrastructure\Services\NullEntitlementQuery;
+
+/**
+ * Asset module service registry (BaseService-style, module-local).
+ *
+ * register() is invoked once at pre_system by app/Config\Services::
+ * registerModules() and may only share services through this registry —
+ * no route side effects, no eager connections, no event subscriptions
+ * (the Asset module has no inbound subscriptions; it only EMITS
+ * asset.uploaded / asset.validation_passed through the shared outbox).
+ *
+ * Adapter bindings (storage/validator/scanner/entitlements) are swappable
+ * seams — tests and owner deployments bind alternatives without code
+ * changes (STR-003/STR-006/STR-008 plug points).
+ *
+ * @covers STR-002 STR-003 STR-004 STR-006 STR-008
+ */
+final class Services
+{
+    /**
+     * Adapter/interface bindings (interface => concrete). Test seam:
+     * bind() swaps before resolving services.
+     *
+     * @var array<class-string, class-string>
+     */
+    private static array $bindings = [
+        StorageAdapterInterface::class            => LocalFilesystemAdapter::class,
+        AssetValidatorInterface::class             => BasicAssetValidator::class,
+        AssetScannerInterface::class               => NoopAssetScanner::class,
+        EntitlementQueryInterface::class           => NullEntitlementQuery::class,
+    ];
+
+    /**
+     * Shared instances keyed by factory method name.
+     *
+     * @var array<string, object>
+     */
+    private static array $instances = [];
+
+    /**
+     * Module registration entry point (app/Config\Services::registerModules()):
+     * re-asserts default bindings only — no side effects on the event
+     * dispatcher, no outbox/audit rebinding (cross-module contracts are
+     * owned by Notification/Admin).
+     */
+    public static function register(): void
+    {
+        self::$bindings = [
+            StorageAdapterInterface::class  => LocalFilesystemAdapter::class,
+            AssetValidatorInterface::class   => BasicAssetValidator::class,
+            AssetScannerInterface::class    => NoopAssetScanner::class,
+            EntitlementQueryInterface::class => NullEntitlementQuery::class,
+        ];
+    }
+
+    /** Swap an adapter binding (test seam / owner deploy seam). */
+    public static function bind(string $interface, string $concrete): void
+    {
+        self::$bindings[$interface] = $concrete;
+    }
+
+    /** Clear shared instances (test seam — cross-test leakage guard). */
+    public static function reset(): void
+    {
+        self::$instances = [];
+    }
+
+    // ------------------------------------------------------------------
+    // Adapter seams (bind-aware: bound classes must be constructible
+    // without arguments; production defaults come from DatabaseProvider)
+    // ------------------------------------------------------------------
+
+    public static function storageAdapter(bool $getShared = true): StorageAdapterInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): StorageAdapterInterface {
+            $class = self::$bindings[StorageAdapterInterface::class];
+
+            return new $class();
+        });
+    }
+
+    public static function assetValidator(bool $getShared = true): AssetValidatorInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): AssetValidatorInterface {
+            $class = self::$bindings[AssetValidatorInterface::class];
+
+            return new $class();
+        });
+    }
+
+    public static function assetScanner(bool $getShared = true): AssetScannerInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): AssetScannerInterface {
+            $class = self::$bindings[AssetScannerInterface::class];
+
+            return new $class();
+        });
+    }
+
+    /**
+     * STR-008 seam (frozen interface): the Delivery module rebinds this
+     * to its entitlement-backed implementation when it lands.
+     */
+    public static function entitlementQuery(bool $getShared = true): EntitlementQueryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): EntitlementQueryInterface {
+            $class = self::$bindings[EntitlementQueryInterface::class];
+
+            return new $class();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Repositories
+    // ------------------------------------------------------------------
+
+    public static function assetRepository(bool $getShared = true): AssetRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetRepositoryInterface
+            => DatabaseProvider::assetRepository());
+    }
+
+    public static function assetVersionRepository(bool $getShared = true): AssetVersionRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetVersionRepositoryInterface
+            => DatabaseProvider::assetVersionRepository());
+    }
+
+    public static function assetUploadSessionRepository(bool $getShared = true): AssetUploadSessionRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetUploadSessionRepositoryInterface
+            => DatabaseProvider::assetUploadSessionRepository());
+    }
+
+    public static function assetScanResultRepository(bool $getShared = true): AssetScanResultRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetScanResultRepositoryInterface
+            => DatabaseProvider::assetScanResultRepository());
+    }
+
+    public static function productAssetRepository(bool $getShared = true): ProductAssetRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ProductAssetRepositoryInterface
+            => DatabaseProvider::productAssetRepository());
+    }
+
+    // ------------------------------------------------------------------
+    // Query service
+    // ------------------------------------------------------------------
+
+    public static function assetQuery(bool $getShared = true): AssetQuery
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetQuery
+            => DatabaseProvider::assetQuery());
+    }
+
+    // ------------------------------------------------------------------
+    // Use cases (commands)
+    // ------------------------------------------------------------------
+
+    public static function initiateUploadSession(bool $getShared = true): InitiateUploadSession
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): InitiateUploadSession
+            => DatabaseProvider::initiateUploadSession());
+    }
+
+    public static function completeUploadSession(bool $getShared = true): CompleteUploadSession
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): CompleteUploadSession
+            => DatabaseProvider::completeUploadSession());
+    }
+
+    public static function processUploadSession(bool $getShared = true): ProcessUploadSession
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ProcessUploadSession
+            => DatabaseProvider::processUploadSession());
+    }
+
+    public static function attachProductAsset(bool $getShared = true): AttachProductAsset
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AttachProductAsset
+            => DatabaseProvider::attachProductAsset());
+    }
+
+    public static function requestAssetDownload(bool $getShared = true): RequestAssetDownload
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): RequestAssetDownload
+            => DatabaseProvider::requestAssetDownload());
+    }
+
+    // ------------------------------------------------------------------
+
+    /**
+     * @template T of object
+     *
+     * @param callable(): T $factory
+     *
+     * @return T
+     */
+    private static function shared(string $key, bool $getShared, callable $factory): object
+    {
+        if (! $getShared) {
+            return $factory();
+        }
+
+        return self::$instances[$key] ??= $factory();
+    }
+}

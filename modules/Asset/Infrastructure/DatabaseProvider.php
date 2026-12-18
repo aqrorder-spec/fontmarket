@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Infrastructure;
+
+use Modules\Asset\Application\Commands\AttachProductAsset;
+use Modules\Asset\Application\Commands\CompleteUploadSession;
+use Modules\Asset\Application\Commands\InitiateUploadSession;
+use Modules\Asset\Application\Commands\ProcessUploadSession;
+use Modules\Asset\Application\Commands\RequestAssetDownload;
+use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
+use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScannerInterface;
+use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
+use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\ProductAssetRepositoryInterface;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Asset\Infrastructure\Repositories\AssetRepository;
+use Modules\Asset\Infrastructure\Repositories\AssetScanResultRepository;
+use Modules\Asset\Infrastructure\Repositories\AssetUploadSessionRepository;
+use Modules\Asset\Infrastructure\Repositories\AssetVersionRepository;
+use Modules\Asset\Infrastructure\Repositories\ProductAssetRepository;
+
+/**
+ * Infrastructure provider for the Asset module's DB/IO-bound services:
+ * models, repositories, adapters, commands, queries.
+ *
+ * Module Config\Services defers to lazy factories here so pre_system
+ * registration stays side-effect light (ARCHITECTURE.md §2). Fresh model
+ * instances per call (CI4 models are stateful; the underlying connection
+ * stays shared through the default group — 'tests' under testing).
+ *
+ * @covers STR-001 STR-002 STR-004 STR-006 STR-008
+ */
+final class DatabaseProvider
+{
+    // ----------------------------------------------------------------
+    // Adapters (seams) — delegated to the bind-aware module registry so
+    // test/owner binding swaps flow into every command built here.
+    // ----------------------------------------------------------------
+
+    public static function storageAdapter(): StorageAdapterInterface
+    {
+        // STR-001 dev posture: local adapter (writable/, never web-served).
+        // Owner deploy swaps the binding to an S3PresignedAdapterInterface
+        // implementation (STR-003) — see Config\Services::storageAdapter.
+        return \Modules\Asset\Config\Services::storageAdapter();
+    }
+
+    public static function assetValidator(): AssetValidatorInterface
+    {
+        return \Modules\Asset\Config\Services::assetValidator();
+    }
+
+    public static function assetScanner(): AssetScannerInterface
+    {
+        // STR-006 NEEDS_REVIEW: Noop default; bind a real AV adapter at
+        // owner deploy time (see NoopAssetScanner docblock).
+        return \Modules\Asset\Config\Services::assetScanner();
+    }
+
+    /**
+     * STR-008 seam placeholder: until the Delivery module lands, download
+     * authorization DENIES everything (fail-closed) — the seam is frozen,
+     * the implementation is deliberately conservative.
+     */
+    public static function entitlementQuery(): EntitlementQueryInterface
+    {
+        return \Modules\Asset\Config\Services::entitlementQuery();
+    }
+
+    // ----------------------------------------------------------------
+    // Repositories
+    // ----------------------------------------------------------------
+
+    public static function assetRepository(): AssetRepositoryInterface
+    {
+        return new AssetRepository(new \Modules\Asset\Infrastructure\Models\AssetsModel());
+    }
+
+    public static function assetVersionRepository(): AssetVersionRepositoryInterface
+    {
+        return new AssetVersionRepository(new \Modules\Asset\Infrastructure\Models\AssetVersionsModel());
+    }
+
+    public static function assetUploadSessionRepository(): AssetUploadSessionRepositoryInterface
+    {
+        return new AssetUploadSessionRepository(new \Modules\Asset\Infrastructure\Models\AssetUploadSessionsModel());
+    }
+
+    public static function assetScanResultRepository(): AssetScanResultRepositoryInterface
+    {
+        return new AssetScanResultRepository(
+            new \Modules\Asset\Infrastructure\Models\AssetScanResultsModel(),
+            service('clock'),
+        );
+    }
+
+    public static function productAssetRepository(): ProductAssetRepositoryInterface
+    {
+        return new ProductAssetRepository(new \Modules\Asset\Infrastructure\Models\ProductAssetsModel());
+    }
+
+    // ----------------------------------------------------------------
+    // Queries
+    // ----------------------------------------------------------------
+
+    public static function assetQuery(): AssetQuery
+    {
+        return new AssetQuery(
+            self::assetRepository(),
+            self::assetVersionRepository(),
+            self::assetUploadSessionRepository(),
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Commands
+    // ----------------------------------------------------------------
+
+    public static function initiateUploadSession(): InitiateUploadSession
+    {
+        return new InitiateUploadSession(
+            self::assetUploadSessionRepository(),
+            service('clock'),
+        );
+    }
+
+    public static function completeUploadSession(): CompleteUploadSession
+    {
+        return new CompleteUploadSession(
+            self::assetUploadSessionRepository(),
+            self::assetRepository(),
+            self::assetVersionRepository(),
+            self::storageAdapter(),
+            self::assetValidator(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function processUploadSession(): ProcessUploadSession
+    {
+        return new ProcessUploadSession(
+            self::assetUploadSessionRepository(),
+            self::assetVersionRepository(),
+            self::assetRepository(),
+            self::assetScanResultRepository(),
+            self::assetScanner(),
+            self::assetValidator(),
+            self::storageAdapter(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function requestAssetDownload(): RequestAssetDownload
+    {
+        return new RequestAssetDownload(
+            self::assetVersionRepository(),
+            self::entitlementQuery(),
+            self::storageAdapter(),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function attachProductAsset(): AttachProductAsset
+    {
+        return new AttachProductAsset(
+            self::assetRepository(),
+            self::assetVersionRepository(),
+            self::productAssetRepository(),
+            service('auditWriter'),
+        );
+    }
+}

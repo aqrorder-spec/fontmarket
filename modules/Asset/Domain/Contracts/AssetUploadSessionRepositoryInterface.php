@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Domain\Contracts;
+
+use Modules\Asset\Domain\Entities\AssetUploadSession;
+
+/**
+ * Repository contract for the `asset_upload_sessions` table (PRD §10.2).
+ *
+ * @covers STR-002 STR-003 STR-005 STR-006
+ */
+interface AssetUploadSessionRepositoryInterface
+{
+    /** Insert a new session row; returns the stored entity (id assigned). */
+    public function insert(AssetUploadSession $session): AssetUploadSession;
+
+    /** Update status/outcome/pointer columns (every machine transition). */
+    public function update(AssetUploadSession $session): void;
+
+    public function findById(int $id): ?AssetUploadSession;
+
+    /**
+     * Ownership-scoped read (IDOR guard anchor for the complete endpoint).
+     */
+    public function findByIdForOwner(int $id, int $userId): ?AssetUploadSession;
+
+    /**
+     * Active (non-terminal) sessions for a user — the "session progress"
+     * surface of the creator upload area.
+     *
+     * @return list<AssetUploadSession>
+     */
+    public function findActiveByUser(int $userId): array;
+
+    /**
+     * STR-005 groundwork: purge sessions whose TTL expired while still in a
+     * pre-completion state (incomplete uploads). Returns the number of
+     * purged rows. The lifecycle/cleanup job owner is a NEEDS_REVIEW item
+     * (real direct-to-storage multipart cleanup lands with the S3 adapter).
+     */
+    public function purgeExpired(string $olderThanDatetime): int;
+}

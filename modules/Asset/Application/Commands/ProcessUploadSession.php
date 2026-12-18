@@ -1,0 +1,319 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\OutboxInterface;
+use Common\Identity\OpaqueId;
+use Common\State\TransitionGuard;
+use Common\Time\Clock;
+use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetScannerInterface;
+use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
+use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Entities\AssetUploadSession;
+use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Entities\AssetScanResult;
+use Modules\Asset\Domain\Enums\UploadStatus;
+use Modules\Asset\Domain\Events\AssetValidationPassed;
+use Modules\Asset\Domain\Exceptions\AssetNotFound;
+use Modules\Asset\Domain\Exceptions\AssetRejected;
+use Modules\Asset\Domain\Exceptions\InvalidUploadState;
+use Modules\Asset\Domain\State\UploadTransitions;
+use Modules\Asset\Domain\ValueObjects\ObjectKey;
+use Modules\Asset\Domain\ValueObjects\ScanSubject;
+use Modules\Asset\Domain\ValueObjects\ValidationInput;
+use Modules\Asset\Domain\ValueObjects\ValidationResult;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+
+/**
+ * Drive the inspection tail of the upload lifecycle (STR-006/STR-007;
+ * PRD §6.8 machine: uploaded -> quarantined -> scanning -> validated -> ready
+ * with fail paths scanning -> rejected and validated -> rejected).
+ *
+ * The command advances ONE session as far as the gates allow and records
+ * every stage transition — that is what makes "asset never `ready` before
+ * scan completes" auditable (STR-006): the ready transition is only written
+ * AFTER a passed asset_scan_results row exists.
+ *
+ * Ordering note (storage vs DB): the promotion COPY of bytes to the final
+ * key happens BEFORE the ready-status transaction. If the DB write then
+ * fails, the orphaned final object is left for cleanup while the DB never
+ * lies about readiness — the version stays `validated` (retryable; a
+ * retry mints a fresh final key, keeping STR-007's no-overwrite property).
+ *
+ * Delivery note: the MVP controller invokes this synchronously after
+ * completion; owner deployments with a real AV should run it from a queue
+ * worker instead (NEEDS_REVIEW — the seam stays identical either way).
+ *
+ * @covers STR-002 STR-004 STR-006 STR-007
+ */
+final class ProcessUploadSession
+{
+    public function __construct(
+        private readonly AssetUploadSessionRepositoryInterface $sessions,
+        private readonly AssetVersionRepositoryInterface $versions,
+        private readonly AssetRepositoryInterface $assets,
+        private readonly AssetScanResultRepositoryInterface $scans,
+        private readonly AssetScannerInterface $scanner,
+        private readonly AssetValidatorInterface $validator,
+        private readonly StorageAdapterInterface $storage,
+        private readonly OutboxInterface $outbox,
+        private readonly AuditWriterInterface $audit,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    /**
+     * Resumable: a run interrupted at any recorded stage is re-runnable —
+     * the command walks the REMAINING machine stages only (queue-worker
+     * friendly for owner deployments with a real AV; see class docblock).
+     *
+     * @throws AuthorizationDeniedException actor lacks assets.upload / IDOR
+     * @throws AssetNotFound                session/version does not exist
+     * @throws InvalidUploadState           session terminal or not processable
+     * @throws AssetRejected                terminal rejection (scan/content)
+     *
+     * @return AssetUploadSession stored session at its reached state
+     */
+    public function handle(ActorContext $actor, int $sessionId): AssetUploadSession
+    {
+        Authorizer::forActor($actor)->requirePermission(Permissions::ASSETS_UPLOAD);
+
+        $session = $this->sessions->findByIdForOwner($sessionId, (int) $actor->userId)
+            ?? throw AssetNotFound::forUploadSession($sessionId);
+
+        // Idempotent tail: already promoted.
+        if ($session->status === UploadStatus::READY) {
+            return $session;
+        }
+
+        if ($session->status->isTerminal()) {
+            throw InvalidUploadState::fromTransitionFailure(
+                new \Common\State\InvalidTransitionException(
+                    $session->status->value,
+                    'ready',
+                    'asset upload session',
+                    'session is terminal (failed/rejected) — start a new upload',
+                ),
+            );
+        }
+
+        $version = $this->versions->findById((int) $session->versionId)
+            ?? throw AssetNotFound::forVersion((int) $session->versionId);
+
+        // ---- uploaded -> quarantined (seal the quarantine window) ----------
+        if ($session->status === UploadStatus::UPLOADED) {
+            $session = $this->advance($session, UploadStatus::QUARANTINED);
+            $version = $this->advanceVersion($version, UploadStatus::QUARANTINED);
+        }
+
+        // ---- quarantined -> scanning (inspection stage begins) ------------
+        if ($session->status === UploadStatus::QUARANTINED) {
+            $session = $this->advance($session, UploadStatus::SCANNING);
+            $version = $this->advanceVersion($version, UploadStatus::SCANNING);
+        }
+
+        // ---- STR-006: run the scanner seam and RECORD the outcome -----------
+        if ($session->status === UploadStatus::SCANNING) {
+            $outcome = $this->scanner->scan(new ScanSubject(
+                stagingPath: $this->storage->localReadablePath($version->objectKey->value),
+                objectKey: $version->objectKey->value,
+                checksumSha256: $version->checksumSha256,
+                sizeBytes: $version->sizeBytes,
+                contentType: $version->contentType,
+            ));
+
+            $this->scans->insert(AssetScanResult::record(
+                assetVersionId: (int) $version->id,
+                scanner: $outcome->scanner,
+                verdict: $outcome->verdict,
+                findings: $outcome->findings,
+                scannedAt: $this->clock->nowString(),
+            ));
+
+            if (! $outcome->passed()) {
+                // PRD fail path: scanning -> rejected.
+                $this->reject($session, $version, $outcome->findings);
+
+                throw AssetRejected::atScan($outcome->findings);
+            }
+
+            // scanning -> validated (inspection passed; facts recorded).
+            $session = $this->advance($session, UploadStatus::VALIDATED);
+            $version = $this->advanceVersion($version, UploadStatus::VALIDATED);
+        }
+
+        // ---- STR-004 validated stage: integrity/metadata gate -------------
+        $bytes = $this->storage->get($version->objectKey->value) ?? '';
+
+        $content = $this->validator->validateContent(new ValidationInput(
+            bytes: $bytes,
+            declaredSizeBytes: $session->declaredSizeBytes,
+            declaredChecksum: $session->declaredChecksum,
+            declaredContentType: null,
+            extension: $version->objectKey->extension(),
+        ));
+
+        if (! $content->passed) {
+            // PRD fail path: validated -> rejected (integrity/metadata check failed).
+            $this->reject($session, $version, implode('; ', $content->violations));
+
+            throw AssetRejected::atContentValidation($content->violations);
+        }
+
+        // ---- validated -> ready: promote to the FINAL immutable key --------
+        return $this->promote($session, $version, $content, $actor->correlationId);
+    }
+
+    /**
+     * Promotion (STR-002/STR-007): mint a fresh server-generated FINAL key,
+     * copy the bytes out of quarantine into it, then commit the ready
+     * transition + event + audit in one DB transaction.
+     */
+    private function promote(
+        AssetUploadSession $session,
+        AssetVersion $version,
+        ValidationResult $content,
+        string $correlationId,
+    ): AssetUploadSession {
+        $asset = $this->assets->findById((int) $version->assetId)
+            ?? throw AssetNotFound::forAsset((int) $version->assetId);
+
+        $finalKey = ObjectKey::forFinal(
+            $asset->assetClass,
+            OpaqueId::generate(),
+            $content->extension ?? $version->objectKey->extension(),
+        );
+
+        // Storage first (see ordering note in the class docblock).
+        $this->storage->copy($version->objectKey->value, $finalKey->value);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            // STR-006 machine backing: assert the passed scan row exists
+            // before the ready status is written.
+            if (! $this->scans->hasPassedScan((int) $version->id)) {
+                throw new \RuntimeException(
+                    'Refusing promotion: no passed inspection record (STR-006).',
+                );
+            }
+
+            $promoted = $version->promoteKey(
+                finalKey: $finalKey,
+                contentType: $content->contentType ?? 'application/octet-stream',
+                checksum: $content->checksumSha256 ?? (string) $version->checksumSha256,
+                sizeBytes: $content->sizeBytes ?? (int) $version->sizeBytes,
+                encryption: null,
+            );
+            $this->versions->update($promoted);
+
+            $this->assets->update($asset->withCurrentVersion((int) $version->id));
+
+            $session = $session->withStatus(UploadStatus::READY);
+            $this->sessions->update($session);
+
+            // Outbox event + audit share the promotion transaction (invariant 15).
+            $this->outbox->append(new AssetValidationPassed(
+                (int) $version->assetId,
+                (int) $version->id,
+                $session->productId,
+            ));
+
+            $this->audit->record(
+                'asset.validation_passed',
+                'asset_version',
+                $version->id,
+                [
+                    'asset_id'        => $version->assetId,
+                    'asset_version_id' => $version->id,
+                    'user_id'         => $session->userId,
+                    'correlation_id'  => $correlationId,
+                ],
+            );
+
+            $db->transCommit();
+
+            return $session;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+
+            // Orphaned final object stays for cleanup; DB never claims ready.
+            throw $exception;
+        }
+    }
+
+    /**
+     * Terminal rejection writer (scanning/validated -> rejected on the
+     * session, mirrored on the version). Recorded — never publishable.
+     */
+    private function reject(AssetUploadSession $session, AssetVersion $version, string $reason): void
+    {
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $this->versions->update($version->withStatus(UploadStatus::REJECTED));
+            $this->sessions->update($session->withStatus(UploadStatus::REJECTED, $reason));
+
+            $this->audit->record(
+                'asset.rejected',
+                'asset_version',
+                $version->id,
+                ['asset_id' => $version->assetId, 'reason' => $reason, 'user_id' => $session->userId],
+            );
+
+            $db->transCommit();
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Guarded session transition (persisted immediately — every machine
+     * stage is durably recorded).
+     */
+    private function advance(AssetUploadSession $session, UploadStatus $to): AssetUploadSession
+    {
+        try {
+            TransitionGuard::assert($session->status, $to, UploadTransitions::MAP, 'asset upload session');
+        } catch (\Common\State\InvalidTransitionException $exception) {
+            throw InvalidUploadState::fromTransitionFailure($exception);
+        }
+
+        $next = $session->withStatus($to);
+        $this->sessions->update($next);
+
+        return $next;
+    }
+
+    /**
+     * Guarded version transition (mirror of the session machine on the
+     * version row from `uploaded` onward).
+     */
+    private function advanceVersion(AssetVersion $version, UploadStatus $to): AssetVersion
+    {
+        try {
+            TransitionGuard::assert($version->status, $to, UploadTransitions::MAP, 'asset version');
+        } catch (\Common\State\InvalidTransitionException $exception) {
+            throw InvalidUploadState::fromTransitionFailure($exception);
+        }
+
+        $next = $version->withStatus($to);
+        $this->versions->update($next);
+
+        return $next;
+    }
+}
