@@ -62,7 +62,7 @@ jobs:
           printf 'database.default.username=root\n' >> .env
           printf 'database.default.password=root\n' >> .env
 
-      - name: Run migrations (all namespaces: modules + Shield/Settings/Queue)
+      - name: "Run migrations --all (modules + Shield/Settings/Queue)"
         run: php spark migrate --all
 
       - name: Run tests
