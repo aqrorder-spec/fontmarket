@@ -16,8 +16,15 @@ use Throwable;
  * Wired in Config\Services::register() with:
  *
  *   service('eventDispatcher')->subscribeToAll(
- *       static fn (DomainEvent $event): void => self::domainEventRecorder()->recordDomainEvent($event),
+ *       static function (DomainEvent $event): void {
+ *           self::domainEventRecorder()->recordDomainEvent($event);
+ *       },
  *   );
+ *
+ * NOTE: the closure body MUST be a statement block — an arrow function
+ * `fn (): void => expr` implicitly returns the expression and fatals with
+ * "A void method must not return a value" (PHP raises it when the closure
+ * is created during boot).
  *
  * Kernel event-base contract (Common\Events\DomainEvent) is
  * eventName() / aggregateId() / payload() / occurredAt() with NO actor or

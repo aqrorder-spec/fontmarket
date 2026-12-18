@@ -79,7 +79,9 @@ final class Services
         // ------------------------------------------------------------
 
         service('eventDispatcher')->subscribeToAll(
-            static fn (DomainEvent $event): void => self::domainEventRecorder()->recordDomainEvent($event),
+            static function (DomainEvent $event): void {
+                self::domainEventRecorder()->recordDomainEvent($event);
+            },
         );
     }
 
