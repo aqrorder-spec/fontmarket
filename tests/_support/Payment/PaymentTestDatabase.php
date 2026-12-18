@@ -1,0 +1,178 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Payment;
+
+use Modules\Payment\Database\Migrations\CreatePaymentTables;
+use Tests\Support\Order\OrderTestDatabase;
+
+/**
+ * Shared Payment feature/integration staging helpers (mirrors
+ * Tests\Support\Order\OrderTestDatabase): the Payment tables reference
+ * orders (and users through refunds.actor_id), so the SQLite test lane
+ * stages the Order tables FIRST (production migration order: 0001
+ * users … 0700 order tables … 0800 payment tables) and reuses the Order
+ * lane's parent/fixture helpers.
+ */
+final class PaymentTestDatabase
+{
+    /**
+     * Full staging: Order lane parents + order tables + payment tables.
+     *
+     * @param list<int> $userIds users to stage (idempotent)
+     */
+    public static function stageAll(array $userIds = []): void
+    {
+        OrderTestDatabase::stageAll($userIds);
+
+        self::ensurePaymentTables();
+    }
+
+    /**
+     * Tear down the full staging (reverse dependency order: payment
+     * tables first, then the Order lane regress).
+     */
+    public static function regressAll(): void
+    {
+        self::regressPaymentTables();
+
+        OrderTestDatabase::regressAll();
+    }
+
+    /**
+     * Stage the Payment module tables (migration 0800).
+     */
+    public static function ensurePaymentTables(): void
+    {
+        if (db()->tableExists('payment_attempts')) {
+            return;
+        }
+
+        (new CreatePaymentTables())->up();
+    }
+
+    /**
+     * Drop the Payment module tables (reverse of up()).
+     */
+    public static function regressPaymentTables(): void
+    {
+        if (
+            db()->tableExists('refunds')
+            || db()->tableExists('payment_webhook_events')
+            || db()->tableExists('payment_transactions')
+            || db()->tableExists('payment_attempts')
+        ) {
+            (new CreatePaymentTables())->down();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Row fixtures (explicit columns; refs unique per call)
+    // ------------------------------------------------------------------
+
+    /**
+     * Payment attempt row fixture.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function attempt(int $orderId, string $idempotencyKey, array $overrides = []): int
+    {
+        db()->table('payment_attempts')->insert(array_merge([
+            'attempt_ref'     => 'PA-' . self::opaque22('attempt' . $idempotencyKey . random_int(0, PHP_INT_MAX)),
+            'order_id'        => $orderId,
+            'provider'        => 'fake',
+            'amount_minor'    => 4500,
+            'currency'        => 'USD',
+            'status'          => 'initiated',
+            'redirect_url'    => '/webhooks/fake/pay-sandbox?ref=fakesn-' . self::opaque22('ref' . $orderId),
+            'return_url'      => '/account/orders',
+            'cancel_url'      => null,
+            'idempotency_key' => $idempotencyKey,
+            'created_at'      => '2026-12-18 12:00:00',
+            'updated_at'      => '2026-12-18 12:00:00',
+            'expires_at'      => '2026-12-19 12:00:00',
+        ], $overrides));
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Payment transaction row fixture.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function transaction(int $attemptId, int $orderId, array $overrides = []): int
+    {
+        db()->table('payment_transactions')->insert(array_merge([
+            'attempt_id'       => $attemptId,
+            'provider_txn_id'  => 'ftxn-' . self::opaque22('txn' . $attemptId . random_int(0, PHP_INT_MAX)),
+            'provider_event_id' => null,
+            'order_id'          => $orderId,
+            'amount_minor'      => 4500,
+            'currency'          => 'USD',
+            'status'            => 'verified',
+            'verified_at'       => '2026-12-18 12:05:00',
+            'created_at'        => '2026-12-18 12:05:00',
+        ], $overrides));
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Webhook event row fixture.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function webhookEvent(string $providerEventId, array $overrides = []): int
+    {
+        db()->table('payment_webhook_events')->insert(array_merge([
+            'provider'         => 'fake',
+            'provider_event_id' => $providerEventId,
+            'event_type'       => 'payment_succeeded',
+            'payload_redacted'  => '{"event_kind":"payment_succeeded"}',
+            'signature_valid'  => 1,
+            'received_at'      => '2026-12-18 12:05:00',
+            'processed_at'     => '2026-12-18 12:05:01',
+        ], $overrides));
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Refund row fixture.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function refund(int $transactionId, int $orderId, array $overrides = []): int
+    {
+        db()->table('refunds')->insert(array_merge([
+            'refund_ref'             => 'RF-' . self::opaque22('refund' . $transactionId . random_int(0, PHP_INT_MAX)),
+            'payment_transaction_id' => $transactionId,
+            'order_id'               => $orderId,
+            'amount_minor'           => 1000,
+            'currency'               => 'USD',
+            'reason'                 => 'test refund',
+            'status'                 => 'requested',
+            'provider_refund_id'    => null,
+            'actor_id'               => null,
+            'created_at'             => '2026-12-18 12:10:00',
+            'updated_at'             => '2026-12-18 12:10:00',
+            'processed_at'           => null,
+        ], $overrides));
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Deterministic 22-char base62 string for fixture refs (md5 hex
+     * digits 0-9a-f are a base62 subset — mirrors OpaqueId's shape
+     * without random state).
+     */
+    private static function opaque22(string $seed): string
+    {
+        $hex = substr(md5($seed), 0, 22);
+
+        return str_pad($hex, 22, '0');
+    }
+}

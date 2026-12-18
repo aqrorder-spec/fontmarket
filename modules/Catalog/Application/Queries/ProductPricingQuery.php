@@ -9,6 +9,7 @@ use Modules\Catalog\Application\DTO\ProductLicenseOptionSummary;
 use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\ProductLicenseOption;
+use Modules\License\Config\Services as LicenseServices;
 
 /**
  * Read side over per-product license options + price configuration
@@ -35,9 +36,11 @@ final class ProductPricingQuery implements ProductPricingQueryInterface
 
         return array_map(
             fn (ProductLicenseOption $option): ProductLicenseOptionSummary
-                => ProductLicenseOptionSummary::fromRow($option->toArray() + [
-                    'product_currency' => $product?->currency,
-                ]),
+                => ProductLicenseOptionSummary::fromRow(
+                    $this->withResolvedTemplateName($option->toArray() + [
+                        'product_currency' => $product?->currency,
+                    ]),
+                ),
             $this->options->listByProduct($productId, true),
         );
     }
@@ -53,7 +56,37 @@ final class ProductPricingQuery implements ProductPricingQueryInterface
         $product = $this->products->findById($productId);
 
         return ProductLicenseOptionSummary::fromRow(
-            $option->toArray() + ['product_currency' => $product?->currency],
+            $this->withResolvedTemplateName(
+                $option->toArray() + ['product_currency' => $product?->currency],
+            ),
         );
+    }
+
+    /**
+     * RECONCILED 2026-12-18: template name via License seam (Cart 7-a flag).
+     *
+     * The option row carries only `license_template_id`; the summary's
+     * templateName was previously always NULL (no join to license_templates
+     * inside Catalog — deliberate boundary). Resolve the display name
+     * through the frozen License read seam
+     * (LicenseOptionQueryInterface::find -> LicenseTemplateSummary::name).
+     * A missing template (deactivated/deleted) stays NULL — this is a
+     * current-configuration read, never a hard failure.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<string, mixed>
+     */
+    private function withResolvedTemplateName(array $row): array
+    {
+        $templateId = (int) ($row['license_template_id'] ?? 0);
+
+        if ($templateId > 0) {
+            $template = LicenseServices::licenseOptionQuery()->find($templateId);
+
+            $row['template_name'] = $template?->name;
+        }
+
+        return $row;
     }
 }

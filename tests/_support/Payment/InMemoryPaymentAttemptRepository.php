@@ -1,0 +1,139 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Payment;
+
+use Common\Pagination\PageRequest;
+use Common\Pagination\PageResult;
+use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
+use Modules\Payment\Domain\Entities\PaymentAttempt;
+use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
+
+/**
+ * In-memory payment attempt repository (Payment module test lanes):
+ * satisfies the domain repository contract with array storage so
+ * command tests never touch a database (unit lane per
+ * CONVENTIONS.md).
+ */
+final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepositoryInterface
+{
+    /** @var array<int, PaymentAttempt> attempt id => stored attempt */
+    public array $rows = [];
+
+    private int $nextId = 1;
+
+    public function insert(PaymentAttempt $attempt): int
+    {
+        $id = $this->nextId++;
+
+        $this->rows[$id] = PaymentAttempt::fromRow(
+            $attempt->toInsertRow() + [
+                'id'         => $id,
+                'created_at' => '2026-12-18 12:00:00',
+                'updated_at' => '2026-12-18 12:00:00',
+            ],
+        );
+
+        return $id;
+    }
+
+    public function find(int $attemptId): ?PaymentAttempt
+    {
+        return $this->rows[$attemptId] ?? null;
+    }
+
+    public function findByReference(string $attemptRef): ?PaymentAttempt
+    {
+        foreach ($this->rows as $attempt) {
+            if ($attempt->attemptRef === $attemptRef) {
+                return $attempt;
+            }
+        }
+
+        return null;
+    }
+
+    public function findByIdempotencyKey(string $idempotencyKey): ?PaymentAttempt
+    {
+        foreach ($this->rows as $attempt) {
+            if ($attempt->idempotencyKey === $idempotencyKey) {
+                return $attempt;
+            }
+        }
+
+        return null;
+    }
+
+    public function latestForOrder(int $orderId): ?PaymentAttempt
+    {
+        $latest = null;
+
+        foreach ($this->rows as $attempt) {
+            if ($attempt->orderId === $orderId && ($latest === null || $attempt->id > $latest->id)) {
+                $latest = $attempt;
+            }
+        }
+
+        return $latest;
+    }
+
+    public function listForOrder(int $orderId): array
+    {
+        $scoped = [];
+
+        foreach ($this->rows as $attempt) {
+            if ($attempt->orderId === $orderId) {
+                $scoped[] = $attempt;
+            }
+        }
+
+        return array_reverse($scoped);
+    }
+
+    public function updateStatus(int $attemptId, PaymentAttemptStatus $to): void
+    {
+        $attempt = $this->rows[$attemptId] ?? null;
+
+        if ($attempt === null) {
+            return;
+        }
+
+        $this->rows[$attemptId] = $attempt->withStatus($to);
+    }
+
+    public function listReconcilableOlderThan(string $cutoffDatetime, int $limit): array
+    {
+        $scoped = array_values(array_filter(
+            $this->rows,
+            static fn (PaymentAttempt $attempt): bool => $attempt->status->isReconcilable()
+                && ($attempt->createdAt ?? '') < $cutoffDatetime,
+        ));
+
+        usort($scoped, static fn (PaymentAttempt $a, PaymentAttempt $b): int => ($a->id ?? 0) <=> ($b->id ?? 0));
+
+        return array_slice($scoped, 0, $limit);
+    }
+
+    public function listAttempts(array $filters, PageRequest $page): PageResult
+    {
+        $scoped = array_values(array_filter(
+            $this->rows,
+            static fn (PaymentAttempt $attempt): bool => (empty($filters['status']) || $attempt->statusValue() === $filters['status'])
+                && (empty($filters['provider']) || $attempt->provider === $filters['provider'])
+                && (empty($filters['orderId']) || $attempt->orderId === (int) $filters['orderId']),
+        ));
+
+        usort($scoped, static fn (PaymentAttempt $a, PaymentAttempt $b): int => ($b->id ?? 0) <=> ($a->id ?? 0));
+
+        $total  = count($scoped);
+        $window = array_slice($scoped, $page->offset(), $page->perPage);
+
+        return new PageResult(
+            array_map(static fn (PaymentAttempt $attempt): array => $attempt->toArray(), $window),
+            $page->page,
+            $page->perPage,
+            $total,
+        );
+    }
+}

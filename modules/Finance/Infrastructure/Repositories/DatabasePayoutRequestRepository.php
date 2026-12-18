@@ -1,0 +1,131 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Finance\Infrastructure\Repositories;
+
+use Common\Pagination\PageRequest;
+use Common\Pagination\PageResult;
+use Common\Time\Clock;
+use Modules\Finance\Domain\Contracts\PayoutRequestRepositoryInterface;
+use Modules\Finance\Domain\Entities\PayoutRequest;
+use Modules\Finance\Infrastructure\Models\PayoutRequestModel;
+
+/**
+ * payout_requests database repository (FIN-004/005). Only updateStatus()
+ * mutates rows — every call site is a guarded use case.
+ *
+ * @covers FIN-004 FIN-005
+ */
+final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryInterface
+{
+    private const COLUMNS = 'id, payout_ref, creator_id, amount_minor, currency, status, requested_by, approved_by, reason, provider_ref, created_at, updated_at, processed_at';
+
+    public function __construct(
+        private readonly PayoutRequestModel $model,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    public function find(int $id): ?PayoutRequest
+    {
+        $row = $this->model->builder()
+            ->select(self::COLUMNS)
+            ->where('id', $id)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        return is_array($row) ? PayoutRequest::fromRow($row) : null;
+    }
+
+    public function findByRef(string $payoutRef): ?PayoutRequest
+    {
+        $row = $this->model->builder()
+            ->select(self::COLUMNS)
+            ->where('payout_ref', $payoutRef)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        return is_array($row) ? PayoutRequest::fromRow($row) : null;
+    }
+
+    public function insert(PayoutRequest $request): int
+    {
+        $now = $this->clock->nowString();
+
+        $builder = $this->model->builder();
+        $builder->insert([
+            'payout_ref'   => $request->payoutRef,
+            'creator_id'   => $request->creatorId,
+            'amount_minor' => $request->amountMinor,
+            'currency'     => $request->currency,
+            'status'       => $request->status,
+            'requested_by' => $request->requestedBy,
+            'approved_by'  => $request->approvedBy,
+            'reason'       => $request->reason,
+            'provider_ref' => $request->providerRef,
+            'created_at'   => $request->createdAt?->format('Y-m-d H:i:s') ?? $now,
+            'updated_at'   => $request->updatedAt?->format('Y-m-d H:i:s') ?? $now,
+            'processed_at' => $request->processedAt?->format('Y-m-d H:i:s'),
+        ]);
+
+        return (int) $builder->insertID();
+    }
+
+    public function updateStatus(PayoutRequest $request): void
+    {
+        $this->model->builder()
+            ->where('id', $request->id)
+            ->update([
+                'status'       => $request->status,
+                'approved_by'  => $request->approvedBy,
+                'provider_ref' => $request->providerRef,
+                'processed_at' => $request->processedAt?->format('Y-m-d H:i:s'),
+                'updated_at'   => $this->clock->nowString(),
+            ]);
+    }
+
+    public function listForCreator(int $creatorId, PageRequest $page): PageResult
+    {
+        $total = $this->model->builder()
+            ->where('creator_id', $creatorId)
+            ->countAllResults(false);
+
+        $rows = $this->model->builder()
+            ->select(self::COLUMNS)
+            ->where('creator_id', $creatorId)
+            ->orderBy('id', 'DESC')
+            ->limit($page->perPage, $page->offset())
+            ->get()
+            ->getResultArray();
+
+        $items = array_map(static fn (array $row): PayoutRequest => PayoutRequest::fromRow($row), $rows);
+
+        return new PageResult($items, $page->page, $page->perPage, $total);
+    }
+
+    public function listByStatus(?string $status, PageRequest $page): PageResult
+    {
+        $where = static function (\CodeIgniter\Database\BaseBuilder $builder) use ($status): void {
+            if ($status !== null && $status !== '') {
+                $builder->where('status', $status);
+            }
+        };
+
+        $total = $this->model->builder()->where($where)->countAllResults(false);
+
+        $rows = $this->model->builder()
+            ->select(self::COLUMNS)
+            ->where($where)
+            ->orderBy('id', 'DESC')
+            ->limit($page->perPage, $page->offset())
+            ->get()
+            ->getResultArray();
+
+        $items = array_map(static fn (array $row): PayoutRequest => PayoutRequest::fromRow($row), $rows);
+
+        return new PageResult($items, $page->page, $page->perPage, $total);
+    }
+}

@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration\Modules\Analytics;
+
+use CodeIgniter\Test\DatabaseTestTrait;
+use DateTimeImmutable;
+use Modules\Analytics\Application\Queries\AnalyticsDashboardQuery;
+use Modules\Analytics\Database\Migrations\CreateAnalyticsTables;
+use Modules\Analytics\Domain\Contracts\AnalyticsEventRepositoryInterface;
+use Modules\Analytics\Domain\Entities\AnalyticsEvent;
+use Modules\Analytics\Infrastructure\DatabaseProvider;
+use Tests\Support\TestCase;
+
+/**
+ * SQLite integration lane for the analytics sink (ANA-003/ANA-004):
+ * the 1300 migration table shape, count/grouped/daily/top-actor queries,
+ * and the portable batched delete. Follows the Catalog/License staging
+ * pattern: the migration runs explicitly (module migration discovery is
+ * an aggregator concern), tables regress per test.
+ *
+ * @covers ANA-003 ANA-004
+ */
+final class AnalyticsRepositoryTest extends TestCase
+{
+    use DatabaseTestTrait;
+
+    /**
+     * @var bool
+     */
+    protected $migrate = false;
+
+    /**
+     * @var bool
+     */
+    protected $refresh = false;
+
+    /**
+     * @var string|null
+     */
+    protected $namespace = null;
+
+    private ?CreateAnalyticsTables $migration = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->migration = new CreateAnalyticsTables();
+        $this->migration->up();
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->migration !== null) {
+            $this->migration->down();
+        }
+
+        parent::tearDown();
+    }
+
+    public function testMigrationShapesAnalyticsEventsTable(): void
+    {
+        $fields = db()->table('analytics_events')->getFieldNames();
+
+        self::assertSame(
+            [
+                'id',
+                'event_name',
+                'source_module',
+                'occurred_at',
+                'actor_id',
+                'correlation_id',
+                'payload',
+                'created_at',
+            ],
+            $fields,
+            'No updated_at: rows are append-only.',
+        );
+    }
+
+    public function testInsertAssignsIdsAndCountByNameHonorsTheSinceBoundary(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        $id = $this->insertEvent($repository, 'payment.succeeded', '2026-11-20 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-05 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2025-12-01 10:00:00', 8); // before the window
+        $this->insertEvent($repository, 'payment.failed', '2026-12-06 10:00:00', null);
+
+        self::assertGreaterThan(0, $id);
+        self::assertSame(3, $repository->countByName('payment.succeeded', new DateTimeImmutable('2026-11-01 00:00:00')));
+        self::assertSame(1, $repository->countByName('payment.failed', new DateTimeImmutable('2026-11-01 00:00:00')));
+        self::assertSame(0, $repository->countByName('order.fulfilled', new DateTimeImmutable('2026-11-01 00:00:00')));
+    }
+
+    public function testCountByNamesTotalsAcrossNames(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-01 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-02 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.failed', '2026-12-03 10:00:00', null);
+        $this->insertEvent($repository, 'order.fulfilled', '2026-12-04 10:00:00', 9);
+
+        $since = new DateTimeImmutable('2026-11-01 00:00:00');
+
+        self::assertSame(3, $repository->countByNames(['payment.succeeded', 'payment.failed'], $since));
+        self::assertSame(4, $repository->countByNames(['payment.succeeded', 'payment.failed', 'order.fulfilled'], $since));
+        self::assertSame(0, $repository->countByNames([], $since));
+    }
+
+    public function testCountsGroupedByNameReturnsOrderedRows(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-01 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-02 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.failed', '2026-12-03 10:00:00', null);
+        $this->insertEvent($repository, 'payment.failed', '2025-12-03 10:00:00', null); // before the window
+
+        $rows = $repository->countsGroupedByName(new DateTimeImmutable('2026-11-01 00:00:00'));
+
+        self::assertCount(2, $rows);
+        self::assertSame('payment.failed', $rows[0]['event_name']);
+        self::assertEquals(1, (int) $rows[0]['total']);
+        self::assertSame('payment.succeeded', $rows[1]['event_name']);
+        self::assertEquals(2, (int) $rows[1]['total']);
+    }
+
+    public function testDeleteOlderThanIsBatchedAndPortable(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        foreach (['2025-01-01', '2025-01-02', '2025-01-03'] as $day) {
+            $this->insertEvent($repository, 'payment.succeeded', $day . ' 10:00:00', 9);
+        }
+
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-01 10:00:00', 9); // kept
+
+        $cutoff = new DateTimeImmutable('2026-01-01 00:00:00');
+
+        self::assertSame(2, $repository->deleteOlderThan($cutoff, 2), 'First batch deletes two old rows.');
+        self::assertSame(1, $repository->deleteOlderThan($cutoff, 2), 'Second batch deletes the remainder.');
+        self::assertSame(0, $repository->deleteOlderThan($cutoff, 2), 'Idempotent: nothing older remains.');
+        self::assertSame(1, $repository->countByName('payment.succeeded', new DateTimeImmutable('2000-01-01 00:00:00')));
+    }
+
+    public function testDashboardQueryAggregatesDailySeriesTopActorsAndCounts(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-16 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-17 10:00:00', 9);
+        $this->insertEvent($repository, 'payment.succeeded', '2026-12-17 11:00:00', 4);
+        $this->insertEvent($repository, 'payment.failed', '2026-12-17 12:00:00', 4);
+
+        $query = new AnalyticsDashboardQuery($repository);
+        $since = new DateTimeImmutable('2026-12-01 00:00:00');
+
+        self::assertSame(
+            ['2026-12-16' => 1, '2026-12-17' => 2],
+            $query->dailySeries('payment.succeeded', $since),
+        );
+
+        self::assertSame(
+            [9 => 2, 4 => 1],
+            $query->topActors('payment.succeeded', 10),
+            'Actor ids only, ordered by total DESC then actor_id ASC.',
+        );
+
+        self::assertSame(
+            ['payment.failed' => 1, 'payment.succeeded' => 3],
+            $query->eventCounts($since),
+        );
+    }
+
+    private function insertEvent(AnalyticsEventRepositoryInterface $repository, string $name, string $occurredAt, ?int $actorId): int
+    {
+        $at = new DateTimeImmutable($occurredAt);
+
+        return $repository->insert(new AnalyticsEvent(
+            null,
+            $name,
+            'Test',
+            $at,
+            $actorId,
+            'req_it',
+            ['order_id' => 1],
+            $at,
+        ));
+    }
+}

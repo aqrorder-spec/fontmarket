@@ -29,6 +29,22 @@ class Tasks extends BaseTasks
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 
+        // Order payment-window expiry (PAY side of PRD §6.6; idempotent —
+        // TransitionGuard rejects already-mutated orders). NEEDS_REVIEW
+        // (ADR-0014): if the installed tasks package lacks everyFiveMinutes,
+        // use ->cron('*/5 * * * *').
+        $scheduler->command('order:expire')->everyFiveMinutes();
+
+        // Checkout session expiry (CHK-004 lifecycle tail; idempotent).
+        // NEEDS_REVIEW: everyFifteenMinutes vs ->cron('*/15 * * * *').
+        $scheduler->command('checkout:expire-sessions')->everyFifteenMinutes();
+
+        // Delivery grant TTL expiry (STR-008 short-TTL hygiene; idempotent).
+        $scheduler->command('delivery:expire-grants')->everyFiveMinutes();
+
+        // Payment reconciliation (PAY-006 SHOULD; idempotent, hourly).
+        $scheduler->command('payment:reconcile')->hourly();
+
         // Retention housekeeping
         $scheduler->command('retention:prune-analytics')->daily('04:00');
     }

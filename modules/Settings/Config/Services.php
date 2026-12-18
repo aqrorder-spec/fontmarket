@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Settings\Config;
+
+use Modules\Settings\Application\Contracts\SettingStoreInterface;
+use Modules\Settings\Application\Contracts\SettingsAdminQueryInterface;
+use Modules\Settings\Application\Contracts\SettingsServiceInterface;
+use Modules\Settings\Application\Queries\SettingsAdminQuery;
+use Modules\Settings\Application\SettingsService;
+use Modules\Settings\Infrastructure\Stores\ArraySettingStore;
+use Modules\Settings\Infrastructure\Stores\VendorSettingStore;
+
+/**
+ * Settings module service registration (PRD §6.14 SET tail, §13.2; REA-MAP
+ * §3 module 18), invoked once at pre_system by app/Config/Services::
+ * registerModules() (same pattern as the Search/Identity modules).
+ *
+ * register() only registers lazy shared factories — there are NO event
+ * subscriptions: NOTIFICATION templates and the ADMIN audit trail consume
+ * nothing from this module (settings are read on demand).
+ *
+ * STORAGE SEAM (interface-first): the default 'settingStore' binding is
+ * resolved GUARDED — VendorSettingStore (codeigniter4/settings package v2,
+ * persistent) when the `setting()` helper exists, ArraySettingStore
+ * (non-persistent, tests/sandbox only) otherwise. NO own settings table
+ * migration: persistence lives in the vendor package table applied at the
+ * owner `spark migrate --all` gate (PLAN §3 note 16).
+ *
+ * DOCUMENTED UPGRADE PATH (no edits made to the Delivery module here):
+ * Delivery's DeliveryRules download TTL/limit constants MAY later read
+ * settingsService() instead of consts — that change belongs to a future
+ * Delivery task, never to this file.
+ */
+final class Services
+{
+    /** @var array<string, \Closure(): object> lazy factories by service name */
+    private static array $factories = [];
+
+    /** @var array<string, object> resolved shared instances */
+    private static array $shared = [];
+
+    public static function register(): void
+    {
+        // Guarded vendor seam (see class docblock): ArraySettingStore is the
+        // sandbox/test fallback ONLY — non-persistent by design.
+        self::factory(
+            'settingStore',
+            static fn (): SettingStoreInterface
+                => function_exists('setting')
+                    ? new VendorSettingStore()
+                    : new ArraySettingStore(),
+        );
+
+        self::factory(
+            'settingsService',
+            static fn (): SettingsServiceInterface
+                => new SettingsService(self::settingStore()),
+        );
+
+        self::factory(
+            'settingsAdminQuery',
+            static fn (): SettingsAdminQueryInterface
+                => new SettingsAdminQuery(self::settingsService()),
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Module services (lazy factories; CI4 'services' alias resolves
+    // service('settingStore') / service('settingsService') /
+    // service('settingsAdminQuery') here)
+    // ----------------------------------------------------------------
+
+    public static function settingStore(bool $fresh = false): SettingStoreInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('settingStore', SettingStoreInterface::class, $fresh);
+    }
+
+    public static function settingsService(bool $fresh = false): SettingsServiceInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('settingsService', SettingsServiceInterface::class, $fresh);
+    }
+
+    /**
+     * Admin settings-form read model (caller gates ADMIN_SETTINGS_MANAGE).
+     */
+    public static function settingsAdminQuery(bool $fresh = false): SettingsAdminQueryInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('settingsAdminQuery', SettingsAdminQueryInterface::class, $fresh);
+    }
+
+    // ----------------------------------------------------------------
+
+    private static function factory(string $name, \Closure $make): void
+    {
+        self::$factories[$name] = $make;
+    }
+
+    /**
+     * Late-boot guard: static accessors may be hit before pre_system in
+     * edge paths (tests) — register() is idempotent.
+     */
+    private static function ensureRegistered(): void
+    {
+        if (self::$factories === []) {
+            self::register();
+        }
+    }
+
+    private static function resolve(string $name, string $expected, bool $fresh): object
+    {
+        if ($fresh) {
+            unset(self::$shared[$name]);
+        }
+
+        if (! isset(self::$shared[$name])) {
+            $make = self::$factories[$name] ?? null;
+
+            if ($make === null) {
+                throw new \RuntimeException(sprintf('Service "%s" is not registered.', $name));
+            }
+
+            self::$shared[$name] = $make();
+        }
+
+        $service = self::$shared[$name];
+
+        if (! $service instanceof $expected) {
+            throw new \RuntimeException(sprintf('Service "%s" does not implement %s.', $name, $expected));
+        }
+
+        return $service;
+    }
+}

@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Checkout\Application\Commands;
+
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\OutboxInterface;
+use Common\Identity\OpaqueId;
+use Common\Money\Money;
+use Common\State\TransitionGuard;
+use Modules\Catalog\Application\Contracts\ProductPricingQueryInterface;
+use Modules\Checkout\Application\DTO\ConfirmCheckoutResult;
+use Modules\Checkout\Config\CheckoutRules;
+use Modules\Checkout\Domain\Contracts\CheckoutAssetVersionResolverInterface;
+use Modules\Checkout\Domain\Contracts\CheckoutProductProjectionInterface;
+use Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface;
+use Modules\Checkout\Domain\Entities\CheckoutSession;
+use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
+use Modules\Checkout\Domain\Events\CheckoutConfirmed;
+use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
+use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
+use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
+use Modules\Order\Application\Contracts\PlaceOrderInterface;
+use Modules\Order\Application\DTO\PlaceOrderItemRequest;
+use Modules\Order\Application\DTO\PlaceOrderRequest;
+use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
+use Modules\Payment\Application\DTO\InitiatePaymentRequest;
+use Throwable;
+
+/**
+ * Checkout confirmation use case (CHK-003/CHK-004; PRD §6.5): place the
+ * order and hand off to payment — the money-critical path of the module.
+ *
+ * Steps (frozen-seam discipline throughout):
+ *   1. Permission gate: CHECKOUT_EXECUTE on the request-scoped actor.
+ *   2. Load the session buyer-scoped (findByRefAndBuyer — IDOR guard: a
+ *      foreign ref is indistinguishable from an unknown one,
+ *      CheckoutSessionNotFound).
+ *   3. State machine: TransitionGuard initiated -> confirmed (an already
+ *      confirmed/terminal session throws InvalidTransitionException —
+ *      CHK-004's session-side double-submit guard; the Order module's
+ *      UNIQUE idempotency key is the second belt beneath it).
+ *   4. LIVE revalidation and re-pricing (CHK-001/CHK-002): every snapshot
+ *      line is re-resolved against the CURRENT catalog — option presence
+ *      through the frozen ProductPricingQuery::findActiveOption seam,
+ *      product row facts (published status, display name, base price,
+ *      currency, creator identity) through the checkout product
+ *      projection. Missing/inactive/unpriced lines are DROPPED and the
+ *      totals are recomputed from the CURRENT live prices — the snapshot
+ *      price is never trusted. A line whose live currency drifted from
+ *      the session currency fails loud (CheckoutCurrencyMismatch) — the
+ *      buyer restarts checkout rather than receiving a mixed-currency
+ *      order.
+ *   5. Per-line license terms snapshot through the frozen License seam
+ *      (LicenseOptionQueryInterface::find) — {template_id,
+ *      template_name, description, usage_limits}; LicenseTemplateSummary
+ *      carries no template version, so none is recorded (TBD DEC-013).
+ *   6. Per-line asset-version pin (CheckoutAssetVersionResolver over the
+ *      frozen Asset repository seams): the product's current READY master
+ *      version, null when none exists yet.
+ *   7. Build the PlaceOrderRequest (buyerId = session buyer, idempotency
+ *      key = the session's initiation key — a replayed confirm returns
+ *      the ORIGINAL order, never a second one) and call the guarded
+ *      Order placement seam.
+ *   8. Call the guarded Payment initiation seam (InitiatePaymentRequest
+ *      with the order's identity + live total; returnUrl/cancelUrl point
+ *      at this module's session pages; a fresh OpaqueId key per attempt
+ *      burst). The Payment module cross-checks the amount against the
+ *      order snapshot itself (PAY-001).
+ *   9. Persist the session move (confirmed + order id + payment attempt
+ *      reference) and append the checkout.confirmed outbox event INSIDE
+ *      one database transaction (invariant 15).
+ *
+ * Parallel-wave note: until the Payment module's registrar merges, step 8
+ * throws the guarded provider's descriptive RuntimeException — the
+ * session stays 'initiated' and the (idempotent) retry succeeds once the
+ * sibling lands.
+ *
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004
+ */
+final class ConfirmCheckout
+{
+    /** Only published products are purchasable (REA-MAP invariant 1). */
+    private const STATUS_PUBLISHED = 'published';
+
+    public function __construct(
+        private readonly CheckoutSessionRepositoryInterface $sessions,
+        private readonly ProductPricingQueryInterface $pricing,
+        private readonly CheckoutProductProjectionInterface $products,
+        private readonly LicenseOptionQueryInterface $licenseTemplates,
+        private readonly CheckoutAssetVersionResolverInterface $assetVersions,
+        private readonly PlaceOrderInterface $placeOrder,
+        private readonly InitiatePaymentInterface $initiatePayment,
+        private readonly Authorizer $authorizer,
+        private readonly OutboxInterface $outbox,
+    ) {
+    }
+
+    /**
+     * @throws \Common\Authorization\AuthorizationDeniedException actor lacks CHECKOUT_EXECUTE
+     * @throws CheckoutSessionNotFound                          session unknown or foreign (IDOR)
+     * @throws \Common\State\InvalidTransitionException          session not in 'initiated'
+     * @throws CartNotCheckable                                 no purchasable line left after revalidation
+     * @throws CheckoutCurrencyMismatch                         live line currency != session currency
+     * @throws \RuntimeException                                guarded seam unavailable / persistence failure
+     */
+    public function handle(int $userId, string $sessionRef): ConfirmCheckoutResult
+    {
+        // (1) Permission floor.
+        $this->authorizer->requirePermission(Permissions::CHECKOUT_EXECUTE);
+
+        // (2) Buyer-scoped load — the IDOR guard.
+        $session = $this->sessions->findByRefAndBuyer($sessionRef, $userId);
+
+        if ($session === null) {
+            throw CheckoutSessionNotFound::forRef($sessionRef);
+        }
+
+        // (3) State machine gate.
+        TransitionGuard::assert(
+            $session->status(),
+            CheckoutSessionStatus::CONFIRMED,
+            CheckoutSessionStatus::MAP,
+            'checkout.confirm',
+        );
+
+        // (4) LIVE revalidation + re-pricing over the initiation snapshot.
+        $orderItems = $this->revalidatedItems($session);
+
+        if ($orderItems === []) {
+            throw CartNotCheckable::noPurchasableLines();
+        }
+
+        // Server-side totals from the CURRENT live prices (CHK-002).
+        $subtotal = 0;
+
+        foreach ($orderItems as $item) {
+            $subtotal += $item->unitPriceMinor * $item->quantity;
+        }
+
+        $discount = CheckoutRules::DISCOUNT_MINOR_DEFAULT;
+        $fee      = CheckoutRules::FEE_MINOR_DEFAULT;
+        $tax      = CheckoutRules::TAX_MINOR_DEFAULT;
+        $total    = $subtotal - $discount + $fee + $tax;
+
+        // Money floor (shared kernel): currency shape + non-negative minors.
+        Money::fromMinor($subtotal, $session->currency);
+        Money::fromMinor($total, $session->currency);
+
+        // (7/8) Guarded placement — idempotency key = the session's
+        // initiation key: a replayed confirm returns the ORIGINAL order.
+        $creation = $this->placeOrder->place(new PlaceOrderRequest(
+            $userId,
+            $session->idempotencyKey,
+            $session->currency,
+            $subtotal,
+            $discount,
+            $fee,
+            $tax,
+            $total,
+            $orderItems,
+        ));
+
+        // (9) Guarded payment initiation — fresh OpaqueId key per attempt
+        // burst; the browser lands back on this session's pages (browser
+        // redirects are NOT proof of payment — PRD §6.6; the landing page
+        // reads the payment-side status through the seam).
+        $instruction = $this->initiatePayment->initiate(new InitiatePaymentRequest(
+            $creation->orderId,
+            $creation->orderNumber,
+            $userId,
+            $total,
+            $session->currency,
+            '/checkout/' . $sessionRef . '/return',
+            '/checkout/' . $sessionRef,
+            OpaqueId::generate()->value,
+        ));
+
+        // (10) Atomic persist + event (invariant 15).
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $this->sessions->updateStatus(
+                (int) $session->id,
+                CheckoutSessionStatus::CONFIRMED,
+                $creation->orderId,
+                $instruction->attemptReference,
+            );
+
+            $this->outbox->append(new CheckoutConfirmed(
+                $sessionRef,
+                $creation->orderId,
+                $total,
+                $session->currency,
+            ));
+
+            $db->transCommit();
+        } catch (Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+
+        return new ConfirmCheckoutResult(
+            orderNumber: $creation->orderNumber,
+            orderId: $creation->orderId,
+            paymentRedirectUrl: $instruction->redirectUrl,
+            status: CheckoutSessionStatus::CONFIRMED->value,
+            orderStatus: $creation->status,
+            replayed: $creation->replayed,
+        );
+    }
+
+    /**
+     * (4)+(5)+(6) Live revalidation: one product-identity read for the
+     * whole batch, one pricing-seam read per line, license terms and the
+     * asset-version pin per surviving line. Dropped lines never reach the
+     * order (CHK-001: server re-prices, never trusts the snapshot).
+     *
+     * @param CheckoutSession $session the initiation snapshot source
+     *
+     * @return list<PlaceOrderItemRequest> the re-priced order lines
+     */
+    private function revalidatedItems(CheckoutSession $session): array
+    {
+        $snapshot = $session->decodedSnapshot();
+        $rows     = is_array($snapshot['items'] ?? null) ? $snapshot['items'] : [];
+
+        $productIds = array_values(array_unique(array_map(
+            static fn (array $row): int => (int) ($row['product_id'] ?? 0),
+            $rows,
+        )));
+
+        $identity = $productIds === [] ? [] : $this->products->identityMap($productIds);
+
+        $orderItems = [];
+
+        foreach ($rows as $row) {
+            $productId = (int) ($row['product_id'] ?? 0);
+            $optionId  = (int) ($row['option_id'] ?? 0);
+            $quantity  = max(1, (int) ($row['quantity'] ?? 1));
+
+            $product = $identity[$productId] ?? null;
+
+            // Product gone from the projection: drop the line, reprice.
+            if ($product === null) {
+                continue;
+            }
+
+            // Unpublished since initiation: drop the line, reprice.
+            if (($product['status'] ?? '') !== self::STATUS_PUBLISHED) {
+                continue;
+            }
+
+            // Option absent/inactive/scoped elsewhere: drop, reprice.
+            $option = $this->pricing->findActiveOption($productId, $optionId);
+
+            if ($option === null) {
+                continue;
+            }
+
+            // CURRENT live unit price: the option override when set, the
+            // product base price otherwise — never the snapshot price.
+            $unitPrice = $option->priceOverrideMinor
+                ?? ($product['price_amount_minor'] ?? null);
+
+            if ($unitPrice === null) {
+                continue;
+            }
+
+            $lineCurrency = (string) ($option->productCurrency
+                ?? $product['currency']
+                ?? $session->currency);
+
+            if ($lineCurrency !== $session->currency) {
+                throw CheckoutCurrencyMismatch::between($session->currency, $lineCurrency);
+            }
+
+            $orderItems[] = new PlaceOrderItemRequest(
+                productId: $productId,
+                productSlug: (string) ($product['slug'] ?? $row['product_slug'] ?? ''),
+                productDisplayName: (string) ($product['display_name'] ?? $row['product_display_name'] ?? ''),
+                creatorId: (int) ($product['creator_id'] ?? 0),
+                creatorDisplayName: (string) ($product['creator_display_name'] ?? ''),
+                licenseOptionId: $optionId,
+                licenseSnapshot: $this->licenseSnapshotFor($option->licenseTemplateId, $option->templateName),
+                assetVersionId: $this->assetVersions->resolveMasterVersionId($productId),
+                unitPriceMinor: (int) $unitPrice,
+                discountMinor: CheckoutRules::DISCOUNT_MINOR_DEFAULT,
+                feeMinor: CheckoutRules::FEE_MINOR_DEFAULT,
+                totalMinor: ((int) $unitPrice - CheckoutRules::DISCOUNT_MINOR_DEFAULT
+                    + CheckoutRules::FEE_MINOR_DEFAULT) * $quantity,
+                quantity: $quantity,
+            );
+        }
+
+        return $orderItems;
+    }
+
+    /**
+     * (5) Immutable license terms snapshot through the frozen License
+     * seam. A missing template falls back to the option-carried name with
+     * empty terms — a purchasable option is never blocked by template
+     * lookup drift (the Catalog module itself resolves names the same
+     * way). No template_version key: LicenseTemplateSummary carries no
+     * version (TBD DEC-013).
+     *
+     * @return array<string, mixed>
+     */
+    private function licenseSnapshotFor(int $templateId, ?string $fallbackName): array
+    {
+        $template = $this->licenseTemplates->find($templateId);
+
+        $usageLimits = [];
+
+        foreach ($template?->usageLimits ?? [] as $limit) {
+            $usageLimits[] = $limit->toArray();
+        }
+
+        return [
+            'template_id'   => $templateId,
+            'template_name' => $template?->name ?? (string) ($fallbackName ?? ''),
+            'description'   => $template?->description ?? '',
+            'usage_limits'  => $usageLimits,
+        ];
+    }
+}

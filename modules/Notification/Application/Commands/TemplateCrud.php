@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Notification\Application\Commands;
+
+use Common\Contracts\AuditWriterInterface;
+use Modules\Notification\Domain\Contracts\NotificationTemplateRepositoryInterface;
+use Modules\Notification\Domain\Entities\NotificationTemplate;
+use Modules\Notification\Domain\Exceptions\TemplateNotFound;
+use RuntimeException;
+
+/**
+ * Admin write-side for notification templates (PRD §6.13).
+ *
+ * Permission gating is the CALLER's job (admin controller checks
+ * NOTIFICATION_TEMPLATES_MANAGE per PRD §27.5 rule 5); this command takes
+ * the acting admin's id solely for the audit trail (ADR-0012, invariant 13).
+ *
+ * Versioning: an upsert of an existing key writes a NEW row with version++
+ * (UNIQUE(template_key, version)) and deactivates the superseded row — the
+ * latest version of a key wins and history is never deleted.
+ */
+final class TemplateCrud
+{
+    public function __construct(
+        private readonly NotificationTemplateRepositoryInterface $templates,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * Create the first version of a key, or a new version of an existing one.
+     *
+     * @return NotificationTemplate the persisted latest row
+     */
+    public function upsert(
+        string $actorId,
+        string $templateKey,
+        string $name,
+        string $subject,
+        string $bodyHtml,
+        bool $isActive = true,
+    ): NotificationTemplate {
+        $latest = $this->templates->findLatest($templateKey);
+
+        if ($latest === null) {
+            $version = 1;
+            $locale  = 'en';
+
+            $this->templates->insert(new NotificationTemplate(
+                id: null,
+                templateKey: $templateKey,
+                name: $name,
+                subject: $subject,
+                bodyHtml: $bodyHtml,
+                version: $version,
+                isActive: $isActive,
+                locale: $locale,
+            ));
+        } else {
+            $version = $latest->version + 1;
+
+            // Superseded version: kept as inactive history (never deleted).
+            $this->templates->deactivate((int) $latest->id);
+
+            $this->templates->insert(new NotificationTemplate(
+                id: null,
+                templateKey: $templateKey,
+                name: $name,
+                subject: $subject,
+                bodyHtml: $bodyHtml,
+                version: $version,
+                isActive: $isActive,
+                locale: $latest->locale,
+            ));
+        }
+
+        $persisted = $this->templates->findLatest($templateKey);
+
+        if ($persisted === null) {
+            throw new RuntimeException(sprintf('Template "%s" disappeared after upsert.', $templateKey));
+        }
+
+        $this->audit->record('notification.template_upserted', 'notification_template', $templateKey, [
+            'actor_id' => $actorId,
+            'version'  => $version,
+        ]);
+
+        return $persisted;
+    }
+
+    /**
+     * Flip the active flag on the LATEST version row of a key.
+     *
+     * @return NotificationTemplate the persisted latest row
+     */
+    public function toggleActive(string $actorId, string $templateKey, bool $active): NotificationTemplate
+    {
+        $latest = $this->templates->findLatest($templateKey);
+
+        if ($latest === null) {
+            throw TemplateNotFound::forKey($templateKey);
+        }
+
+        $this->templates->setActive((int) $latest->id, $active);
+
+        $persisted = $this->templates->findLatest($templateKey);
+
+        if ($persisted === null) {
+            throw new RuntimeException(sprintf('Template "%s" disappeared after toggle.', $templateKey));
+        }
+
+        $this->audit->record('notification.template_toggled', 'notification_template', $templateKey, [
+            'actor_id' => $actorId,
+            'active'   => $active,
+        ]);
+
+        return $persisted;
+    }
+}

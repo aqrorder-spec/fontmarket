@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Finance\Infrastructure\Repositories;
+
+use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
+use Modules\Finance\Domain\Entities\LedgerAccount;
+use Modules\Finance\Infrastructure\Models\LedgerAccountModel;
+use Common\Time\Clock;
+
+/**
+ * ledger_accounts database repository (FIN-002). Creator accounts are
+ * lazily created per (creator, currency); the PLATFORM singleton per
+ * currency is enforced HERE (domain-side) because MySQL UNIQUE indexes
+ * treat NULL creator_id rows as distinct — the index cannot guard it.
+ *
+ * @covers FIN-002
+ */
+final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryInterface
+{
+    public function __construct(
+        private readonly LedgerAccountModel $model,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    public function findOrCreateCreatorAccount(int $creatorId, string $currency): LedgerAccount
+    {
+        $row = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('owner_type', LedgerAccount::OWNER_CREATOR)
+            ->where('creator_id', $creatorId)
+            ->where('currency', $currency)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        if (is_array($row)) {
+            return LedgerAccount::fromRow($row);
+        }
+
+        return $this->insertAccount(LedgerAccount::OWNER_CREATOR, $creatorId, $currency);
+    }
+
+    public function findOrCreatePlatformAccount(string $currency): LedgerAccount
+    {
+        $row = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('owner_type', LedgerAccount::OWNER_PLATFORM)
+            ->where('currency', $currency)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        if (is_array($row)) {
+            return LedgerAccount::fromRow($row);
+        }
+
+        // Domain-side singleton guard (NULL creator_id rows are invisible to
+        // the UNIQUE index; the read-then-insert window stays protected by
+        // the surrounding DB transaction of the settlement append).
+        return $this->insertAccount(LedgerAccount::OWNER_PLATFORM, null, $currency);
+    }
+
+    public function find(int $id): ?LedgerAccount
+    {
+        $row = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('id', $id)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        return is_array($row) ? LedgerAccount::fromRow($row) : null;
+    }
+
+    public function listForCreator(int $creatorId): array
+    {
+        $rows = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('owner_type', LedgerAccount::OWNER_CREATOR)
+            ->where('creator_id', $creatorId)
+            ->orderBy('currency', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        return array_map(static fn (array $row): LedgerAccount => LedgerAccount::fromRow($row), $rows);
+    }
+
+    private function insertAccount(string $ownerType, ?int $creatorId, string $currency): LedgerAccount
+    {
+        $now = $this->clock->nowString();
+
+        $builder = $this->model->builder();
+        $builder->insert([
+            'owner_type' => $ownerType,
+            'creator_id' => $creatorId,
+            'currency'   => $currency,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return new LedgerAccount(
+            (int) $builder->insertID(),
+            $ownerType,
+            $creatorId,
+            $currency,
+            null,
+            null,
+        );
+    }
+}

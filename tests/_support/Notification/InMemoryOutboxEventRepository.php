@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Notification;
+
+use DateTimeImmutable;
+use Modules\Notification\Domain\Contracts\OutboxEventRepositoryInterface;
+use Modules\Notification\Domain\Entities\OutboxEvent;
+use Modules\Notification\Domain\Enums\OutboxStatus;
+use Modules\Notification\Domain\Exceptions\OutboxRowNotFound;
+
+/**
+ * In-memory outbox_events repository (unit lane; mirrors the SQL semantics
+ * of the production repository, including the drain due-window logic).
+ */
+final class InMemoryOutboxEventRepository implements OutboxEventRepositoryInterface
+{
+    /** @var array<int, array<string, mixed>> */
+    private array $rows = [];
+
+    private int $sequence = 0;
+
+    public function insert(OutboxEvent $event): int
+    {
+        $id = ++$this->sequence;
+
+        $row            = $event->toArray();
+        $row['id']      = $id;
+        $row['created_at'] = $row['updated_at'] = '2026-12-18 12:00:00';
+
+        $this->rows[$id] = $row;
+
+        return $id;
+    }
+
+    public function findById(int $id): ?OutboxEvent
+    {
+        return isset($this->rows[$id]) ? OutboxEvent::fromRow($this->rows[$id]) : null;
+    }
+
+    public function findDue(int $limit, DateTimeImmutable $now): array
+    {
+        $nowString = $now->format('Y-m-d H:i:s');
+        $due       = [];
+
+        foreach ($this->rows as $row) {
+            if (! in_array($row['status'], [OutboxStatus::Pending->value, OutboxStatus::Processing->value], true)) {
+                continue;
+            }
+
+            $nextAttemptAt = $row['next_attempt_at'] ?? null;
+
+            if ($nextAttemptAt !== null && (string) $nextAttemptAt > $nowString) {
+                continue;
+            }
+
+            $due[] = OutboxEvent::fromRow($row);
+
+            if (count($due) >= $limit) {
+                break;
+            }
+        }
+
+        return $due;
+    }
+
+    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Processing->value,
+            'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    public function markProcessed(int $id): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Processed->value,
+            'next_attempt_at' => null,
+        ]);
+    }
+
+    public function markFailed(int $id, int $attempts, string $lastError): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Failed->value,
+            'attempts'        => $attempts,
+            'next_attempt_at' => null,
+            'last_error'      => mb_substr($lastError, 0, 500),
+        ]);
+    }
+
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Pending->value,
+            'attempts'        => $attempts,
+            'next_attempt_at' => $nextAttemptAt->format('Y-m-d H:i:s'),
+            'last_error'      => mb_substr($lastError, 0, 500),
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $changes
+     */
+    private function mutate(int $id, array $changes): void
+    {
+        if (! isset($this->rows[$id])) {
+            throw OutboxRowNotFound::forId($id);
+        }
+
+        $this->rows[$id] = array_merge($this->rows[$id], $changes);
+    }
+}

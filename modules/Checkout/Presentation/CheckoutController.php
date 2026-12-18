@@ -1,0 +1,348 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Checkout\Presentation;
+
+use CodeIgniter\Controller;
+use CodeIgniter\Exceptions\PageNotFoundException;
+use CodeIgniter\HTTP\RedirectResponse;
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Money\Money;
+use Common\State\InvalidTransitionException;
+use Modules\Checkout\Application\DTO\CheckoutSessionView;
+use Modules\Checkout\Config\CheckoutRules;
+use Modules\Checkout\Config\Services as CheckoutServices;
+use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
+use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
+use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Throwable;
+
+/**
+ * Checkout surface (CHK-001..004; PRD §6.5) behind the `session` filter:
+ *
+ *   POST /checkout/sessions                 initiate from the cart
+ *   POST /checkout/sessions/{ref}/confirm   place order + payment handoff
+ *   POST /checkout/sessions/{ref}/abandon   buyer-initiated abandon
+ *   GET  /checkout/{ref}                     session landing page
+ *   GET  /checkout/{ref}/return              provider return landing
+ *
+ * Presentation responsibilities only (PRD §27.1/§27.6): validate input,
+ * call exactly ONE application service per action, then redirect or
+ * render ViewModel arrays — no SQL, no state math. The browser may only
+ * send the session ref from the URL — NEVER a price, a total or any
+ * identity beyond the session-scoped actor (CHK-002: everything is
+ * resolved server-side at read/confirm time). CSRF relies on the global
+ * csrf filter (globals on, webhooks excepted) + csrf_input() in the
+ * forms.
+ *
+ * Ownership is inherent: the user id comes from the session-scoped
+ * ActorContext (never from input); the use cases re-verify it and read
+ * buyer-scoped (IDOR floor — foreign refs are 404s, no data leak).
+ *
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004
+ */
+final class CheckoutController extends Controller
+{
+    // ----------------------------------------------------------------
+    // POST /checkout/sessions — initiate (CHK-001/CHK-002)
+    // ----------------------------------------------------------------
+
+    public function start(): RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        try {
+            $view = CheckoutServices::initiateCheckout()->handle($userId);
+        } catch (CartNotCheckable $refused) {
+            // Domain refusal — surface the reason as the flash error state.
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (AuthorizationDeniedException $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (Throwable $failure) {
+            // Infrastructure failure: log internally, generic flash — never
+            // leak SQL/stack to the client (PRD §11.3).
+            log_message('error', '[checkout] initiation failed: {msg}', ['msg' => $failure->getMessage()]);
+
+            return redirect()->to('/cart')->with('error', 'Starting checkout failed. Please try again.');
+        }
+
+        return redirect()->to('/checkout/' . $view->sessionRef)
+            ->with('message', 'Checkout started. Review your order below.');
+    }
+
+    // ----------------------------------------------------------------
+    // POST /checkout/sessions/{ref}/confirm — confirm (CHK-003/CHK-004)
+    // ----------------------------------------------------------------
+
+    public function confirm(string $sessionRef): RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        try {
+            $result = CheckoutServices::confirmCheckout()->handle($userId, $sessionRef);
+        } catch (CheckoutSessionNotFound) {
+            // Unknown or foreign session: indistinguishable 404 (IDOR).
+            throw PageNotFoundException::forPageNotFound();
+        } catch (InvalidTransitionException $refused) {
+            // Already confirmed/terminal — the landing page shows the
+            // placed order's state; CHK-004: no second order was created.
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'This checkout session was already processed.');
+        } catch (CartNotCheckable | CheckoutCurrencyMismatch $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (AuthorizationDeniedException $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] confirmation failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'Confirming your order failed. Please try again.');
+        }
+
+        if ($result->paymentRedirectUrl !== null) {
+            // Hand the browser to the provider-hosted payment page (or the
+            // MVP fake adapter's sandbox page). The browser landing back is
+            // NOT proof of payment — the return page reads the payment-side
+            // status through the seam (PRD §6.6).
+            return redirect()->to($result->paymentRedirectUrl);
+        }
+
+        return redirect()->route('orders-index')
+            ->with('message', sprintf('Order %s placed. Check its payment status in your orders.', $result->orderNumber));
+    }
+
+    // ----------------------------------------------------------------
+    // POST /checkout/sessions/{ref}/abandon — buyer-initiated abandon (CHK-004)
+    // ----------------------------------------------------------------
+
+    public function abandon(string $sessionRef): RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        try {
+            CheckoutServices::abandonCheckout()->handle($userId, $sessionRef);
+        } catch (CheckoutSessionNotFound) {
+            throw PageNotFoundException::forPageNotFound();
+        } catch (InvalidTransitionException $refused) {
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'This checkout session was already processed.');
+        } catch (AuthorizationDeniedException $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] abandon failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'Abandoning this checkout failed. Please try again.');
+        }
+
+        return redirect()->to('/cart')->with('message', 'Checkout session abandoned.');
+    }
+
+    // ----------------------------------------------------------------
+    // GET /checkout/{ref} and GET /checkout/{ref}/return — landing (CHK-003 read side)
+    // ----------------------------------------------------------------
+
+    /**
+     * @throws PageNotFoundException unknown/foreign session ref (404)
+     */
+    public function show(string $sessionRef): string|RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        try {
+            $view = CheckoutServices::checkoutSessionQuery()->findForBuyer($userId, $sessionRef);
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] session lookup failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return view('account/checkout/session', $this->viewModel(null, null,
+                'Your checkout session is temporarily unavailable. Please try again shortly.'));
+        }
+
+        // Unknown or FOREIGN session refs are indistinguishable: 404.
+        if ($view === null) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        return view('account/checkout/session', $this->viewModelFor($view));
+    }
+
+    // ----------------------------------------------------------------
+    // ViewModel helpers (PRD §27.6: explicit view data contracts)
+    // ----------------------------------------------------------------
+
+    /**
+     * Session-ref shape floor (schema bound from CheckoutRules — the
+     * opaque "CO-<22 base62>" refs always fit; malformed refs 404).
+     */
+    private function isValidRef(string $sessionRef): bool
+    {
+        return preg_match('/^[A-Za-z0-9-]{1,' . CheckoutRules::SESSION_REF_MAX_LENGTH . ']+$/', $sessionRef) === 1;
+    }
+
+    /**
+     * @param array<string, mixed>|null $session
+     *
+     * @return array<string, mixed>
+     */
+    private function viewModel(?array $session, ?array $payment, ?string $error): array
+    {
+        return [
+            'title'        => 'Checkout',
+            'session'      => $session,
+            'payment'      => $payment,
+            'sessionError' => $error,
+        ];
+    }
+
+    /**
+     * Session ViewModel: display money strings, item rows with display
+     * prices, payment block, status badge — all presentation mapping
+     * stays OUT of the view (OrdersController pattern).
+     */
+    private function viewModelFor(CheckoutSessionView $view): array
+    {
+        $data = $view->toArray();
+
+        $currency = $view->currency;
+
+        $data['title'] = 'Checkout';
+
+        foreach (['subtotal', 'discount', 'fee', 'tax', 'total'] as $field) {
+            $data[$field . '_display'] = money_fmt(
+                Money::fromMinor((int) $data[$field . '_minor'], $currency),
+            );
+        }
+
+        $items = [];
+
+        foreach ($view->items as $item) {
+            $row = $item;
+
+            if (isset($row['unit_price_minor']) && $row['unit_price_minor'] !== null) {
+                $row['unit_price_display'] = money_fmt(
+                    Money::fromMinor((int) $row['unit_price_minor'], $currency),
+                );
+            } else {
+                $row['unit_price_display'] = null;
+            }
+
+            if (isset($row['line_total_minor']) && $row['line_total_minor'] !== null) {
+                $row['line_total_display'] = money_fmt(
+                    Money::fromMinor((int) $row['line_total_minor'], $currency),
+                );
+            } else {
+                $row['line_total_display'] = null;
+            }
+
+            $items[] = $row;
+        }
+
+        $data['items'] = $items;
+        $data['status_class'] = $this->statusClass($view->status);
+
+        // Confirm button shows only while the session is actionable; the
+        // TTL expiry note replaces it when the window elapsed (the sweep
+        // command stamps the status shortly after).
+        $data['expired'] = $view->expiresAt !== null
+            && strtotime((string) $view->expiresAt) < time();
+        $data['can_confirm'] = $view->status === 'initiated' && ! $data['expired'];
+        $data['can_abandon'] = in_array($view->status, ['initiated', 'confirmed'], true);
+
+        $payment = $view->paymentStatus;
+
+        $paymentBlock = null;
+
+        if ($payment !== null) {
+            $paymentBlock = $payment;
+            $paymentBlock['amount_display'] = money_fmt(
+                Money::fromMinor((int) ($payment['amount_minor'] ?? 0), (string) ($payment['currency'] ?? $currency)),
+            );
+            $paymentBlock['status_class'] = $this->paymentStatusClass((string) ($payment['attempt_status'] ?? ''));
+        }
+
+        return $this->viewModel($data, $paymentBlock, null);
+    }
+
+    /**
+     * Session status -> badge modifier (display only; never logic).
+     */
+    private function statusClass(string $status): string
+    {
+        return match ($status) {
+            'confirmed', 'completed' => 'fm-badge--ok',
+            'initiated'               => 'fm-badge--info',
+            'failed'                  => 'fm-badge--muted',
+            'abandoned'               => 'fm-badge--warn',
+            default                   => 'fm-badge',
+        };
+    }
+
+    /**
+     * Payment attempt status -> badge modifier (display only).
+     */
+    private function paymentStatusClass(string $status): string
+    {
+        return match ($status) {
+            'paid', 'succeeded', 'captured' => 'fm-badge--ok',
+            'pending', 'requires_action'     => 'fm-badge--info',
+            'failed', 'cancelled'           => 'fm-badge--muted',
+            default                          => 'fm-badge',
+        };
+    }
+
+    /**
+     * Session-scoped actor id (built once per request by the
+     * ActorContextFilter — RBAC-REQ-01); null only when the session
+     * filter did not run, treated as guest → login (CartController
+     * pattern).
+     */
+    private function currentUserId(): ?int
+    {
+        $actor = service('actorContext');
+
+        if ($actor instanceof ActorContext && $actor->userId !== null) {
+            return (int) $actor->userId;
+        }
+
+        return null;
+    }
+}

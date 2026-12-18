@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Modules\Payment;
+
+use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Domain\Entities\PaymentAttempt;
+use Modules\Payment\Domain\Entities\PaymentTransaction;
+use Modules\Payment\Domain\Enums\RefundStatus;
+use Modules\Payment\Domain\Exceptions\OrderNotPayable;
+use Modules\Payment\Domain\Exceptions\RefundNotPossible;
+use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use Tests\Support\Payment\FakeOrderSnapshotQuery;
+use Tests\Support\Payment\FixedClock;
+use Tests\Support\Payment\InMemoryPaymentAttemptRepository;
+use Tests\Support\Payment\InMemoryPaymentTransactionRepository;
+use Tests\Support\Payment\InMemoryRefundRepository;
+use Tests\Support\Payment\SpyAuditWriter;
+use Tests\Support\Payment\SpyOrderStatusMutation;
+use Tests\Support\Payment\SpyOutbox;
+use Tests\Support\TestCase;
+
+/**
+ * Refund processing use case (PAY-007; unit lane — frozen Order seam
+ * spies + in-memory repositories + the real fake gateway).
+ *
+ * @covers PAY-007
+ */
+final class ProcessRefundTest extends TestCase
+{
+    private const ORDER_ID = 5;
+
+    private const ORDER_NUMBER = 'FM-PayRefundTest0000001';
+
+    private const TOTAL_MINOR = 4500;
+
+    private FakeOrderSnapshotQuery $orders;
+
+    private SpyOrderStatusMutation $orderStatus;
+
+    private InMemoryPaymentTransactionRepository $transactions;
+
+    private InMemoryRefundRepository $refunds;
+
+    private SpyOutbox $outbox;
+
+    private SpyAuditWriter $audit;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->orders   = new FakeOrderSnapshotQuery();
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'paid', 7, 'USD', self::TOTAL_MINOR);
+
+        $this->orderStatus   = new SpyOrderStatusMutation();
+        $this->transactions = new InMemoryPaymentTransactionRepository();
+        $this->refunds      = new InMemoryRefundRepository();
+        $this->outbox       = new SpyOutbox();
+        $this->audit        = new SpyAuditWriter();
+
+        // The verified transaction the refunds draw against.
+        $attempts = new InMemoryPaymentAttemptRepository();
+        $attemptId = $attempts->insert(PaymentAttempt::initiate(
+            attemptRef: 'PA-0000000000000000000pay1',
+            orderId: self::ORDER_ID,
+            provider: 'fake',
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            redirectUrl: '/webhooks/fake/pay-sandbox?ref=fakesn-x',
+            returnUrl: '/account/orders',
+            cancelUrl: null,
+            idempotencyKey: 'pay-refund-key-1',
+            expiresAt: '2026-12-19 12:00:00',
+        ));
+
+        $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            providerTxnId: 'ftxn-refund-basis',
+            providerEventId: 'evt-refund-basis',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+    }
+
+    private function command(): ProcessRefund
+    {
+        return new ProcessRefund(
+            $this->orders,
+            $this->orderStatus,
+            new FakePaymentGateway(),
+            $this->transactions,
+            $this->refunds,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(),
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Preconditions (PAY-007)
+    // ----------------------------------------------------------------
+
+    public function testRefundWithoutVerifiedTransactionIsRefused(): void
+    {
+        $this->orders->add(6, 'FM-PayRefundTest0000002', 'paid', 7, 'USD', 1000);
+
+        $this->expectException(RefundNotPossible::class);
+
+        $this->command()->handle(9, 6, 1000, 'no transaction');
+    }
+
+    public function testRefundOnNonPaidOrderIsRefused(): void
+    {
+        $this->orders->add(6, 'FM-PayRefundTest0000002', 'pending_payment', 7, 'USD', 1000);
+
+        $this->expectException(RefundNotPossible::class);
+
+        $this->command()->handle(9, 6, 1000, 'not paid');
+    }
+
+    public function testUnknownOrderIsRefused(): void
+    {
+        $this->expectException(OrderNotPayable::class);
+
+        $this->command()->handle(9, 999, 1000, 'missing');
+    }
+
+    public function testOverRefundIsRefused(): void
+    {
+        $this->expectException(RefundNotPossible::class);
+
+        $this->command()->handle(9, self::ORDER_ID, self::TOTAL_MINOR + 1, 'too much');
+    }
+
+    // ----------------------------------------------------------------
+    // The refund as a SEPARATE movement (PAY-007)
+    // ----------------------------------------------------------------
+
+    public function testFullRefundBooksASeparateMovementAndMarksTheOrderRefunded(): void
+    {
+        $view = $this->command()->handle(9, self::ORDER_ID, self::TOTAL_MINOR, 'buyer request');
+
+        $this->assertSame(RefundStatus::PROCESSED->value, $view->status);
+        $this->assertMatchesRegularExpression('/^RF-[0-9A-Za-z]{22}$/', $view->refundRef);
+
+        $this->assertSame([self::ORDER_ID], $this->orderStatus->fullyRefundedOrderIds());
+        $this->assertSame([], $this->orderStatus->partiallyRefundedOrderIds());
+
+        $refund = $this->refunds->find($view->refundId);
+        $this->assertNotNull($refund);
+        $this->assertSame(RefundStatus::PROCESSED, $refund->status);
+        $this->assertSame(9, $refund->actorId, 'The explicit actor id lands on the refund row for the audit trail.');
+        $this->assertSame('buyer request', $refund->reason);
+
+        $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames());
+        $this->assertNotEmpty($this->audit->targetIdsFor('finance.refund_requested'));
+        $this->assertNotEmpty($this->audit->targetIdsFor('finance.refund_processed'));
+    }
+
+    public function testPartialRefundMarksTheOrderPartiallyRefunded(): void
+    {
+        $view = $this->command()->handle(9, self::ORDER_ID, 1000, 'goodwill');
+
+        $this->assertSame('processed', $view->status);
+        $this->assertSame([self::ORDER_ID], $this->orderStatus->partiallyRefundedOrderIds());
+        $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds());
+    }
+
+    public function testTheOriginalVerifiedTransactionStandsUntouched(): void
+    {
+        $this->command()->handle(9, self::ORDER_ID, 1000, 'partial');
+
+        $transaction = $this->transactions->findVerifiedForOrder(self::ORDER_ID);
+
+        $this->assertNotNull($transaction, 'The original verified transaction row is never deleted.');
+        $this->assertSame('ftxn-refund-basis', $transaction->providerTxnId);
+        $this->assertSame(self::TOTAL_MINOR, $transaction->amountMinor, 'The original money row is never rewritten.');
+    }
+}

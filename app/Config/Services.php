@@ -60,9 +60,10 @@ class Services extends BaseService
     }
 
     /**
-     * Transactional outbox (ADR-0011). The Notification module registers its
-     * real implementation here when it lands; until then NullOutbox drops
-     * events after logging.
+     * Transactional outbox (ADR-0011). The Notification module landed
+     * (wave 5) and owns the real outbox_events implementation; resolve it
+     * through the module registrar with a graceful fallback to NullOutbox
+     * if the module tree is absent (e.g. pruned deployments).
      */
     public static function outbox($getShared = true): \Common\Contracts\OutboxInterface
     {
@@ -70,18 +71,29 @@ class Services extends BaseService
             return static::getSharedInstance('outbox');
         }
 
+        if (class_exists(\Modules\Notification\Config\Services::class)
+            && method_exists(\Modules\Notification\Config\Services::class, 'databaseOutbox')) {
+            return \Modules\Notification\Config\Services::databaseOutbox();
+        }
+
         return new \Common\Outbox\NullOutbox();
     }
 
     /**
-     * Audit writer (ADR-0012). The Admin module registers its real
-     * implementation here when it lands; until then NullAuditWriter
-     * no-ops after logging.
+     * Audit writer (ADR-0012). The Admin module landed (wave 6) and owns
+     * the real audit_logs implementation; resolve it through the module
+     * registrar with a graceful fallback to NullAuditWriter if the module
+     * tree is absent.
      */
     public static function auditWriter($getShared = true): \Common\Contracts\AuditWriterInterface
     {
         if ($getShared) {
             return static::getSharedInstance('auditWriter');
+        }
+
+        if (class_exists(\Modules\Admin\Config\Services::class)
+            && method_exists(\Modules\Admin\Config\Services::class, 'auditWriter')) {
+            return \Modules\Admin\Config\Services::auditWriter();
         }
 
         return new \Common\Audit\NullAuditWriter();

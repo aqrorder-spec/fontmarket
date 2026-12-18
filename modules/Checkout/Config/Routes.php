@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Checkout module routes (CHK-001..004; PRD §11.2 authenticated area,
+ * CONVENTIONS.md "lowercase dashed URIs grouped per module").
+ *
+ * Plain file included by the central aggregator app/Config/Routes.php
+ * (explicit wiring — 'Checkout' is already in its module route list, so
+ * no shared-file change is needed).
+ *
+ * Authenticated surface (session filter — Shield session alias, Cart/
+ * Order group pattern; ownership re-verified per use case; guest checkout
+ * is NOT implemented — CHK-005 TBD, DEC-009 deviation: authenticated
+ * only):
+ *
+ *   POST /checkout/sessions                 initiate from the cart   (checkout-start)
+ *   POST /checkout/sessions/{ref}/confirm   place order + pay handoff (checkout-confirm)
+ *   POST /checkout/sessions/{ref}/abandon   buyer-initiated abandon  (checkout-abandon)
+ *   GET  /checkout/{ref}                    session landing page      (checkout-show)
+ *   GET  /checkout/{ref}/return             provider return landing   (checkout-return)
+ *
+ * CSRF posture: the global csrf filter (Config\Filters globals; webhooks
+ * excepted) already covers every POST — forms carry csrf_input() (PRD
+ * §27.4; no extra route-level filter needed).
+ *
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004
+ */
+
+use CodeIgniter\Router\RouteCollection;
+
+/** @var RouteCollection $routes */
+
+$routes->group('checkout', ['filter' => 'session', 'namespace' => 'Modules\Checkout\Presentation'], static function (RouteCollection $routes): void {
+    // POST /checkout/sessions — initiate (PRD §11.2 exact path).
+    $routes->post('sessions', 'CheckoutController::start', ['as' => 'checkout-start']);
+
+    // POST /checkout/sessions/{ref}/confirm — confirm (PRD §11.2 exact path).
+    $routes->post('sessions/(:segment)/confirm', 'CheckoutController::confirm/$1', ['as' => 'checkout-confirm']);
+
+    // POST /checkout/sessions/{ref}/abandon — buyer-initiated abandon
+    // (same /sessions/{ref}/action shape as confirm).
+    $routes->post('sessions/(:segment)/abandon', 'CheckoutController::abandon/$1', ['as' => 'checkout-abandon']);
+
+    // GET /checkout/{ref} — session landing page (return target for the
+    // cart's checkout button and the post-abandon redirect).
+    $routes->get('(:segment)', 'CheckoutController::show/$1', ['as' => 'checkout-show']);
+
+    // GET /checkout/{ref}/return — provider return landing (the payment
+    // returnUrl; browser redirects are NOT proof of payment — the page
+    // reads the payment-side status through the seam, PRD §6.6).
+    $routes->get('(:segment)/return', 'CheckoutController::show/$1', ['as' => 'checkout-return']);
+});

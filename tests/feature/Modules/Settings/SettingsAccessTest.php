@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Modules\Settings;
+
+use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\FeatureTestTrait;
+use Tests\Support\TestCase;
+
+/**
+ * HTTP behavior of the admin settings surface (PRD §6.14 SET tail, §13.2;
+ * feature lane): session gating and the ADMIN_SETTINGS_MANAGE permission
+ * gate (guests → login redirect; buyers → 403 denied state), plus the bulk
+ * update happy path and per-key validation failure.
+ *
+ * There is NO Settings migration in this module (settings persist in the
+ * codeigniter4/settings vendor table, applied at the owner gate) — the
+ * sandbox runs on the ArraySettingStore fallback, so POST assertions check
+ * behavior, not rows.
+ *
+ * Shield API usage (UserModel/User entity/addGroup/login) follows the
+ * documented Shield 1.2 public API — NEEDS_REVIEW at the owner install
+ * gate per ADR-0014 (mirrors the Notification module's feature helper).
+ *
+ * @covers \Modules\Settings\Presentation\Admin\SettingsController
+ */
+final class SettingsAccessTest extends TestCase
+{
+    use FeatureTestTrait;
+    use DatabaseTestTrait;
+
+    /**
+     * Run all discoverable migrations once (Shield users/groups tables for
+     * login) but never regress between tests. Settings needs none of its
+     * own (vendor seam — see class docblock).
+     */
+    protected $migrate     = true;
+    protected $migrateOnce = true;
+    protected $refresh     = false;
+    protected $namespace   = null;
+
+    public function testGuestGetIsRedirectedToLogin(): void
+    {
+        $this->get('admin/settings')->assertRedirect();
+    }
+
+    public function testGuestPostIsRedirectedToLogin(): void
+    {
+        $this->post('admin/settings', $this->withCsrf($this->validPayload()))->assertRedirect();
+    }
+
+    public function testBuyerGetReceivesDeniedState(): void
+    {
+        $this->loginAs('buyer');
+
+        $this->get('admin/settings')
+            ->assertStatus(403)
+            ->assertSee('Permission denied');
+    }
+
+    public function testBuyerPostIsForbidden(): void
+    {
+        $this->loginAs('buyer');
+
+        $this->post('admin/settings', $this->withCsrf($this->validPayload()))
+            ->assertStatus(403)
+            ->assertSee('Permission denied');
+    }
+
+    public function testAdminGetShowsSettingsForm(): void
+    {
+        $this->loginAs('admin');
+
+        $this->get('admin/settings')
+            ->assertStatus(200)
+            ->assertSee('Marketplace settings')
+            ->assertSee('Marketplace.siteName')
+            ->assertSee('Reason (audit trail)');
+    }
+
+    public function testAdminPostBulkUpdateRedirectsWithSuccessFlash(): void
+    {
+        $this->loginAs('admin');
+
+        $this->post('admin/settings', $this->withCsrf($this->validPayload()))->assertRedirect();
+
+        // Next request renders the success flash (PRD §13.2 audited change).
+        $this->get('admin/settings')
+            ->assertStatus(200)
+            ->assertSee('Marketplace settings saved.');
+    }
+
+    public function testAdminPostInvalidCurrencyRedirectsWithErrorFlash(): void
+    {
+        $this->loginAs('admin');
+
+        $payload         = $this->validPayload();
+        $payload['defaultCurrency'] = 'XXX'; // not in the ISO-4217 allow-list
+
+        $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
+
+        $this->get('admin/settings')
+            ->assertStatus(200)
+            ->assertSee('defaultCurrency'); // per-key failure named in the flash
+    }
+
+    public function testAdminPostMissingReasonIsRejected(): void
+    {
+        $this->loginAs('admin');
+
+        $payload = $this->validPayload();
+        unset($payload['reason']);
+
+        $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
+
+        $this->get('admin/settings')
+            ->assertStatus(200)
+            ->assertSee('Reason');
+    }
+
+    // --------------------------------------------------------------------
+    // Helpers
+    // --------------------------------------------------------------------
+
+    /**
+     * @return array<string, string>
+     */
+    private function validPayload(): array
+    {
+        return [
+            'siteName'              => 'FontMarket Test',
+            'platformFeePercent'    => '', // empty = fee off (TBD DEC-010)
+            'downloadAttemptLimit'  => '0', // uncapped
+            'downloadUrlTtlSeconds' => '300',
+            'activePaymentProviders' => 'fake',
+            'defaultCurrency'        => 'USD',
+            'reason'                => 'feature-test baseline',
+        ];
+    }
+
+    /**
+     * CSRF token for POSTing through the global csrf filter.
+     *
+     * @param array<string, mixed> $params
+     *
+     * @return array<string, mixed>
+     */
+    private function withCsrf(array $params): array
+    {
+        $params[csrf_token()] = csrf_hash();
+
+        return $params;
+    }
+
+    /**
+     * @todo NEEDS_REVIEW (ADR-0014): Shield 1.2 public API — UserModel::save,
+     *       User::addGroup, auth()->login. Verify against the installed
+     *       vendor at the owner gate; fixes are mechanical and local to
+     *       this file (mirrors the Notification module's feature helper).
+     */
+    private function loginAs(string $group): void
+    {
+        $suffix = bin2hex(random_bytes(4));
+
+        helper('auth'); // Shield's auth() helper (no-op-safe if absent)
+
+        $users = model(\CodeIgniter\Shield\Models\UserModel::class);
+
+        $user = new \CodeIgniter\Shield\Entities\User();
+        $user->fill([
+            'username' => $group . '_' . $suffix,
+            'email'    => $group . '_' . $suffix . '@example.test',
+            'password' => 'Secret1234!',
+        ]);
+        $users->save($user);
+
+        $user = $users->findById($users->getInsertID());
+        $user->addGroup($group);
+
+        auth()->login($user);
+    }
+}

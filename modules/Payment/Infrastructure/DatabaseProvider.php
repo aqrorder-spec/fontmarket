@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Payment\Infrastructure;
+
+use Modules\Payment\Application\Commands\InitiatePayment;
+use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Application\Commands\ProcessWebhook;
+use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
+use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
+use Modules\Payment\Application\Queries\PaymentAdminQuery;
+use Modules\Payment\Application\Queries\PaymentStatusQuery;
+use Modules\Payment\Config\PaymentRules;
+use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
+use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
+use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
+use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
+use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use Modules\Payment\Infrastructure\Models\PaymentAttemptModel;
+use Modules\Payment\Infrastructure\Models\PaymentTransactionModel;
+use Modules\Payment\Infrastructure\Models\PaymentWebhookEventModel;
+use Modules\Payment\Infrastructure\Models\RefundModel;
+use Modules\Payment\Infrastructure\Repositories\DatabasePaymentAttemptRepository;
+use Modules\Payment\Infrastructure\Repositories\DatabasePaymentTransactionRepository;
+use Modules\Payment\Infrastructure\Repositories\DatabasePaymentWebhookEventRepository;
+use Modules\Payment\Infrastructure\Repositories\DatabaseRefundRepository;
+
+/**
+ * Infrastructure provider for the Payment module's DB-bound services
+ * (PAY-001..PAY-007): models, repositories, gateway adapter, commands,
+ * and queries.
+ *
+ * The module's Config\Services registry defers to this provider through
+ * lazy factories, so no database connection is opened at registration
+ * time (pre_system must stay side-effect light — ARCHITECTURE.md §2).
+ *
+ * Fresh instances per call: CI4 models are stateful (temp overrides,
+ * validation state), while the underlying connection stays shared via
+ * the configured default database group ('tests' under the testing
+ * environment).
+ *
+ * The Order seam is resolved through OrderSeamProvider (guarded
+ * class_exists bridge to the frozen Modules\Order\Config\Services
+ * factories) — commands consume the Order interfaces only.
+ *
+ * @covers PAY-001 PAY-002 PAY-003 PAY-004 PAY-005 PAY-006 PAY-007
+ */
+final class DatabaseProvider
+{
+    // ----------------------------------------------------------------
+    // Gateway adapter selection (PAY-002; DEC-006 TBD)
+    // ----------------------------------------------------------------
+
+    public static function paymentGateway(): PaymentGatewayInterface
+    {
+        $provider = PaymentRules::provider();
+
+        return match ($provider) {
+            FakePaymentGateway::PROVIDER_ID => new FakePaymentGateway(),
+            default => throw GatewayUnavailable::forProvider($provider),
+        };
+    }
+
+    // ----------------------------------------------------------------
+    // Models
+    // ----------------------------------------------------------------
+
+    public static function paymentAttemptModel(): PaymentAttemptModel
+    {
+        return new PaymentAttemptModel();
+    }
+
+    public static function paymentTransactionModel(): PaymentTransactionModel
+    {
+        return new PaymentTransactionModel();
+    }
+
+    public static function paymentWebhookEventModel(): PaymentWebhookEventModel
+    {
+        return new PaymentWebhookEventModel();
+    }
+
+    public static function refundModel(): RefundModel
+    {
+        return new RefundModel();
+    }
+
+    // ----------------------------------------------------------------
+    // Repositories
+    // ----------------------------------------------------------------
+
+    public static function paymentAttemptRepository(): PaymentAttemptRepositoryInterface
+    {
+        return new DatabasePaymentAttemptRepository(self::paymentAttemptModel());
+    }
+
+    public static function paymentTransactionRepository(): PaymentTransactionRepositoryInterface
+    {
+        return new DatabasePaymentTransactionRepository(
+            self::paymentTransactionModel(),
+            service('clock'),
+        );
+    }
+
+    public static function paymentWebhookEventRepository(): PaymentWebhookEventRepositoryInterface
+    {
+        return new DatabasePaymentWebhookEventRepository(
+            self::paymentWebhookEventModel(),
+            service('clock'),
+        );
+    }
+
+    public static function refundRepository(): RefundRepositoryInterface
+    {
+        return new DatabaseRefundRepository(self::refundModel());
+    }
+
+    // ----------------------------------------------------------------
+    // Application commands + queries
+    // ----------------------------------------------------------------
+
+    public static function initiatePayment(): InitiatePayment
+    {
+        return new InitiatePayment(
+            OrderSeamProvider::orderSnapshotQuery(),
+            self::paymentGateway(),
+            self::paymentAttemptRepository(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function processWebhook(): ProcessWebhook
+    {
+        return new ProcessWebhook(
+            self::paymentGateway(),
+            OrderSeamProvider::orderSnapshotQuery(),
+            OrderSeamProvider::orderStatusMutation(),
+            self::paymentAttemptRepository(),
+            self::paymentTransactionRepository(),
+            self::paymentWebhookEventRepository(),
+            self::refundRepository(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function processRefund(): ProcessRefund
+    {
+        return new ProcessRefund(
+            OrderSeamProvider::orderSnapshotQuery(),
+            OrderSeamProvider::orderStatusMutation(),
+            self::paymentGateway(),
+            self::paymentTransactionRepository(),
+            self::refundRepository(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function reconcilePayments(): ReconcilePayments
+    {
+        return new ReconcilePayments(
+            self::paymentGateway(),
+            OrderSeamProvider::orderSnapshotQuery(),
+            OrderSeamProvider::orderStatusMutation(),
+            self::paymentAttemptRepository(),
+            self::paymentTransactionRepository(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function paymentStatusQuery(): PaymentStatusQueryInterface
+    {
+        return new PaymentStatusQuery(
+            self::paymentAttemptRepository(),
+            self::paymentTransactionRepository(),
+        );
+    }
+
+    public static function paymentAdminQuery(): PaymentAdminQueryInterface
+    {
+        return new PaymentAdminQuery(self::paymentAttemptRepository());
+    }
+}

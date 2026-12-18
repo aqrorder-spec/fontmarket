@@ -7,6 +7,8 @@ namespace Modules\Catalog\Presentation;
 use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
 use Common\Pagination\PageRequest;
+use Modules\Analytics\Config\Services as AnalyticsServices;
+use Modules\Catalog\Application\DTO\ProductDetail;
 
 /**
  * Public catalog storefront (CAT-003/005/007; PRD §11.2 /public group):
@@ -78,6 +80,11 @@ final class PublicCatalogController extends Controller
                 ->setBody(view('storefront/pages/404', ['title' => 'Product not found']));
         }
 
+        // Wave-6 sanctioned analytics seam (PRD §6.12 `catalog.product_viewed`):
+        // best-effort note AFTER the published product resolved — never
+        // blocks rendering (see noteProductViewed).
+        $this->noteProductViewed($detail, $slug);
+
         $payload = $detail->toArray();
 
         return view('storefront/catalog/detail', $this->viewModel([
@@ -125,6 +132,35 @@ final class PublicCatalogController extends Controller
         } catch (\InvalidArgumentException) {
             // Unknown sort falls back to the default rather than a 500.
             return PageRequest::fromQuery([], self::SORTS, 'newest');
+        }
+    }
+
+    /**
+     * Best-effort `catalog.product_viewed` note (wave-6 sanctioned seam):
+     * guests record a null actor id; logged-in buyers their user id. Any
+     * failure is logged and swallowed — the storefront page must never
+     * 500 because analytics hiccuped.
+     */
+    private function noteProductViewed(ProductDetail $detail, string $slug): void
+    {
+        try {
+            $productId = (int) ($detail->product['id'] ?? 0);
+
+            if ($productId <= 0) {
+                // Defensive: a detail row without a resolvable id carries no signal.
+                return;
+            }
+
+            $actorId = function_exists('auth') && auth()->loggedIn()
+                ? (int) auth()->id()
+                : null;
+
+            AnalyticsServices::analyticsRecorder()->record('catalog.product_viewed', $actorId, [
+                'product_id' => $productId,
+                'slug'       => $slug,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '[analytics] record failed: ' . $e->getMessage());
         }
     }
 }

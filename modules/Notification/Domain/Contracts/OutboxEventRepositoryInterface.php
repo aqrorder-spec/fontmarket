@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Notification\Domain\Contracts;
+
+use DateTimeImmutable;
+use Modules\Notification\Domain\Entities\OutboxEvent;
+
+/**
+ * Persistence contract for outbox_events rows (PRD §6.13; ADR-0011).
+ *
+ * The transactional append path is DatabaseOutbox (it writes through the
+ * SHARED connection so the insert joins the writer's open transaction);
+ * this repository carries the drain side: selection, marking, and retries.
+ */
+interface OutboxEventRepositoryInterface
+{
+    /** Insert a row; returns the allocated id. */
+    public function insert(OutboxEvent $event): int;
+
+    public function findById(int $id): ?OutboxEvent;
+
+    /**
+     * Rows ready for one drain pass, ordered by id ASC:
+     *   - 'pending' rows with no retry deadline or a deadline that elapsed;
+     *   - 'processing' rows whose lease elapsed (crash recovery).
+     *
+     * @return list<OutboxEvent>
+     */
+    public function findDue(int $limit, DateTimeImmutable $now): array;
+
+    /** Claim a row for this drain pass (lease = crash-recovery deadline). */
+    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void;
+
+    /** Publish succeeded — terminal. */
+    public function markProcessed(int $id): void;
+
+    /** Terminal failure after OUTBOX_MAX_ATTEMPTS delivery tries. */
+    public function markFailed(int $id, int $attempts, string $lastError): void;
+
+    /** Failure retry: back to pending with an exponential-backoff deadline. */
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void;
+}

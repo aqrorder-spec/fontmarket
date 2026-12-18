@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Payment;
+
+use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
+use Modules\Payment\Domain\Entities\Refund;
+use Modules\Payment\Domain\Enums\RefundStatus;
+
+/**
+ * In-memory refund repository (Payment module test lanes): array
+ * storage satisfying the domain repository contract (unit lane).
+ */
+final class InMemoryRefundRepository implements RefundRepositoryInterface
+{
+    /** @var array<int, Refund> refund id => row */
+    public array $rows = [];
+
+    private int $nextId = 1;
+
+    public function insert(Refund $refund): int
+    {
+        $id = $this->nextId++;
+
+        $this->rows[$id] = Refund::fromRow(
+            $refund->toInsertRow() + [
+                'id'         => $id,
+                'created_at' => '2026-12-18 12:00:00',
+                'updated_at' => '2026-12-18 12:00:00',
+            ],
+        );
+
+        return $id;
+    }
+
+    public function find(int $refundId): ?Refund
+    {
+        return $this->rows[$refundId] ?? null;
+    }
+
+    public function findByReference(string $refundRef): ?Refund
+    {
+        foreach ($this->rows as $refund) {
+            if ($refund->refundRef === $refundRef) {
+                return $refund;
+            }
+        }
+
+        return null;
+    }
+
+    public function listForOrder(int $orderId): array
+    {
+        $scoped = [];
+
+        foreach ($this->rows as $refund) {
+            if ($refund->orderId === $orderId) {
+                $scoped[] = $refund;
+            }
+        }
+
+        return array_reverse($scoped);
+    }
+
+    public function updateStatus(
+        int $refundId,
+        RefundStatus $to,
+        ?string $providerRefundId,
+        ?string $processedAt,
+    ): void {
+        $refund = $this->rows[$refundId] ?? null;
+
+        if ($refund === null) {
+            return;
+        }
+
+        $this->rows[$refundId] = $refund->withStatus($to, $providerRefundId, $processedAt);
+    }
+}

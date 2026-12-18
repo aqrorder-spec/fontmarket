@@ -1,0 +1,127 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Notification\Infrastructure\Repositories;
+
+use CodeIgniter\Database\BaseConnection;
+use Common\Time\Clock;
+use DateTimeImmutable;
+use Modules\Notification\Domain\Contracts\OutboxEventRepositoryInterface;
+use Modules\Notification\Domain\Entities\OutboxEvent;
+use Modules\Notification\Domain\Enums\OutboxStatus;
+use Modules\Notification\Domain\Exceptions\OutboxRowNotFound;
+
+/**
+ * Query-Builder repository for outbox_events (SQLite-portable; no Model
+ * conventions — timestamps are explicit 'Y-m-d H:i:s' strings).
+ */
+final class OutboxEventRepository implements OutboxEventRepositoryInterface
+{
+    public function __construct(
+        private readonly BaseConnection $db,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    public function insert(OutboxEvent $event): int
+    {
+        $row = $event->toArray();
+        unset($row['id']);
+
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
+        $row['created_at'] = $now;
+        $row['updated_at'] = $now;
+
+        $this->db->table('outbox_events')->insert($row);
+
+        return (int) $this->db->insertID();
+    }
+
+    public function findById(int $id): ?OutboxEvent
+    {
+        $row = $this->db->table('outbox_events')
+            ->where('id', $id)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : OutboxEvent::fromRow($row);
+    }
+
+    public function findDue(int $limit, DateTimeImmutable $now): array
+    {
+        $nowString = $now->format('Y-m-d H:i:s');
+
+        $rows = $this->db->table('outbox_events')
+            ->whereIn('status', [OutboxStatus::Pending->value, OutboxStatus::Processing->value])
+            ->groupStart()
+                ->where('next_attempt_at', null)
+                ->orWhere('next_attempt_at <=', $nowString)
+            ->groupEnd()
+            ->orderBy('id', 'ASC')
+            ->limit($limit)
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): OutboxEvent => OutboxEvent::fromRow($row),
+            $rows,
+        );
+    }
+
+    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Processing->value,
+            'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    public function markProcessed(int $id): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Processed->value,
+            'next_attempt_at' => null,
+        ]);
+    }
+
+    public function markFailed(int $id, int $attempts, string $lastError): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Failed->value,
+            'attempts'        => $attempts,
+            'next_attempt_at' => null,
+            'last_error'      => mb_substr($lastError, 0, 500),
+        ]);
+    }
+
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    {
+        $this->mutate($id, [
+            'status'          => OutboxStatus::Pending->value,
+            'attempts'        => $attempts,
+            'next_attempt_at' => $nextAttemptAt->format('Y-m-d H:i:s'),
+            'last_error'      => mb_substr($lastError, 0, 500),
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $changes
+     */
+    private function mutate(int $id, array $changes): void
+    {
+        $exists = $this->db->table('outbox_events')
+            ->select('id')
+            ->where('id', $id)
+            ->get()
+            ->getRow();
+
+        if ($exists === null) {
+            throw OutboxRowNotFound::forId($id);
+        }
+
+        $changes['updated_at'] = $this->clock->now()->format('Y-m-d H:i:s');
+
+        $this->db->table('outbox_events')->where('id', $id)->update($changes);
+    }
+}

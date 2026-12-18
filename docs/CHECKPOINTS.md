@@ -1,6 +1,8 @@
 # CHECKPOINTS — Status per PRD §19.1
 
 > Rule: a checkpoint is `DONE` only with passing test evidence. Client waiver WAV-01 (tests authored, not executed) → **all statuses are NEEDS_REVIEW** until the owner runs the suite and upgrades them.
+>
+> Full authoring complete 2026-12-18 (waves 1–6); owner verification protocol = README Quick Start.
 
 | Checkpoint | Req IDs | Implementation | Migrations/Seeds | Tests authored | Status |
 |---|---|---|---|---|---|
@@ -22,6 +24,6 @@
 | CP-15 Analytics | ANA (all) | events, recorder, admin aggregates | analytics_events | unit | NEEDS_REVIEW |
 | CP-16 Admin | ADM/SET | moderation queue, users, orders monitor, audit viewer | — | feature | NEEDS_REVIEW |
 | CP-17 Settings | SET | typed settings + audit on change | settings (package) | unit+integration | NEEDS_REVIEW |
-| CP-18 Integration | — | route aggregation, seeds, stubs, final docs | seed set | E2E scripts authored | NEEDS_REVIEW |
+| CP-18 Integration | — | route aggregation, seeds, `asset:process-queue` command, checkout order FK migration, analytics read-path wiring, Promotion/Engagement stubs, final docs | RolePermissionSeeder + TaxonomyDemoSeeder | E2E scripts authored | NEEDS_REVIEW |
 
 Evidence fields required for `DONE` (owner): test run output, migration OK log, N+1 regression evidence, EXPLAIN plans for listed critical queries (catalog list, product detail, order list, dashboard aggregates).
