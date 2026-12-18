@@ -20,7 +20,7 @@ use Modules\Admin\Config\Services;
  *
  * @covers ADM (users monitor)
  */
-final class UsersController extends CodeIgniter\Controller
+final class UsersController extends Controller
 {
     public function index(): string
     {

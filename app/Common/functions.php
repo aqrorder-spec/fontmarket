@@ -35,6 +35,17 @@ if (! function_exists('forge')) {
     }
 }
 
+if (! function_exists('setting')) {
+    // codeigniter4/settings does NOT composer-autoload its helper
+    // (src/Helpers/setting_helper.php, singular "setting"), but Shield's
+    // internals call setting() — load it once here so every lane (web/CLI/
+    // phpunit) has the global available.
+    $settingHelper = VENDORPATH . 'codeigniter4/settings/src/Helpers/setting_helper.php';
+    if (is_file($settingHelper)) {
+        require_once $settingHelper;
+    }
+}
+
 if (! function_exists('asset')) {
     /**
      * Vite manifest asset URL (ADR-0003). Falls back to /resources path

@@ -21,7 +21,7 @@ use Modules\Admin\Config\Services;
  *
  * @covers ADM (audit viewer)
  */
-final class AuditController extends CodeIgniter\Controller
+final class AuditController extends Controller
 {
     public function index(): string
     {

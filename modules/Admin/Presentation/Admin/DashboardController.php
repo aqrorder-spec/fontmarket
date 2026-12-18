@@ -51,7 +51,7 @@ use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
  *
  * @covers ADM (dashboard)
  */
-final class DashboardController extends CodeIgniter\Controller
+final class DashboardController extends Controller
 {
     /** The dashboard read permissions consulted for tile capability flags. */
     private const TILE_PERMISSIONS = [
