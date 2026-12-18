@@ -34,17 +34,11 @@ enum OrderStatus: string
     /** Entitlements issued (License part 3 called markFulfilled). */
     case FULFILLED = 'fulfilled';
 
-    /** Terminal success: fulfillment lifecycle closed (manual/policy). */
-    case COMPLETED = 'completed';
-
-    /** Some (not all) funds returned; may still complete to refunded. */
-    case PARTIALLY_REFUNDED = 'partially_refunded';
-
     /** Terminal: all funds returned. */
     case REFUNDED = 'refunded';
 
-    /** Chargeback opened; provider-dependent resolution applies. */
-    case DISPUTED = 'disputed';
+    /** Terminal success: fulfillment lifecycle closed (manual/policy). */
+    case COMPLETED = 'completed';
 
     /** Terminal: payment window elapsed without confirmation. */
     case EXPIRED = 'expired';
@@ -54,6 +48,12 @@ enum OrderStatus: string
 
     /** Terminal: the failed attempt ended the order's payment window. */
     case PAYMENT_FAILED = 'payment_failed';
+
+    /** Chargeback opened; provider-dependent resolution applies. */
+    case DISPUTED = 'disputed';
+
+    /** Some (not all) funds returned; may still complete to refunded. */
+    case PARTIALLY_REFUNDED = 'partially_refunded';
 
     /**
      * Allowed-map consumed by TransitionGuard (from-status => [to-status]).
@@ -69,13 +69,13 @@ enum OrderStatus: string
         'pending_payment'    => ['paid', 'expired', 'cancelled', 'payment_failed'],
         'paid'               => ['fulfilled', 'completed', 'partially_refunded', 'refunded', 'disputed'],
         'fulfilled'          => ['completed'],
-        'partially_refunded' => ['refunded'],
         'refunded'           => [],
         'completed'          => [],
         'expired'            => [],
         'cancelled'          => [],
         'payment_failed'     => [],
         'disputed'           => [],
+        'partially_refunded' => ['refunded'],
     ];
 
     /**

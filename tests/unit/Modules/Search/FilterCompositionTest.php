@@ -63,11 +63,11 @@ final class FilterCompositionTest extends TestCase
         // both taxonomy joins' slug predicates + style EXISTS + both price
         // bounds — never a separate query per filter (SRC-002 acceptance).
         $this->assertSame('products.status', $wheres[0]);
-        $this->assertContains('products.classification', $wheres);
+        $this->assertContains('font_metadata.classification', $wheres);
         $this->assertContains('c.slug', $wheres);
         $this->assertContains('t.slug', $wheres);
-        $this->assertContains('products.amount_minor >=', $wheres);
-        $this->assertContains('products.amount_minor <=', $wheres);
+        $this->assertContains('products.price_amount_minor >=', $wheres);
+        $this->assertContains('products.price_amount_minor <=', $wheres);
 
         $exists = array_values(array_filter(
             $wheres,
@@ -87,11 +87,11 @@ final class FilterCompositionTest extends TestCase
         $this->assertContains('tags t', $joins);
 
         // Bound values are passed as bound values, not string-interpolated.
-        $this->assertSame(1000, $this->whereValue($builder, 'products.amount_minor >='));
-        $this->assertSame(5000, $this->whereValue($builder, 'products.amount_minor <='));
+        $this->assertSame(1000, $this->whereValue($builder, 'products.price_amount_minor >='));
+        $this->assertSame(5000, $this->whereValue($builder, 'products.price_amount_minor <='));
         $this->assertSame('display', $this->whereValue($builder, 'c.slug'));
         $this->assertSame('editorial', $this->whereValue($builder, 't.slug'));
-        $this->assertSame('serif', $this->whereValue($builder, 'products.classification'));
+        $this->assertSame('serif', $this->whereValue($builder, 'font_metadata.classification'));
     }
 
     public function testInactiveFiltersComposeNothing(): void
@@ -109,8 +109,8 @@ final class FilterCompositionTest extends TestCase
     public function testSortCompositionIsDeterministicWithIdTieBreakers(): void
     {
         foreach ([
-            'price_asc'  => [['products.amount_minor', 'ASC'], ['products.id', 'ASC']],
-            'price_desc' => [['products.amount_minor', 'DESC'], ['products.id', 'DESC']],
+            'price_asc'  => [['products.price_amount_minor', 'ASC'], ['products.id', 'ASC']],
+            'price_desc' => [['products.price_amount_minor', 'DESC'], ['products.id', 'DESC']],
             'newest'     => [['products.published_at', 'DESC'], ['products.id', 'DESC']],
         ] as $sort => $expectedOrders) {
             $builder = new FakeBuilder();

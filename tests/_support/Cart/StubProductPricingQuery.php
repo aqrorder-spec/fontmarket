@@ -56,7 +56,7 @@ final class StubProductPricingQuery implements ProductPricingQueryInterface
             licenseTemplateId: (int) ($definition['templateId'] ?? 1),
             templateName: array_key_exists('name', $definition) ? $definition['name'] : 'Desktop License',
             priceOverrideMinor: array_key_exists('priceOverride', $definition) ? $definition['priceOverride'] : null,
-            productCurrency: $definition['currency'] ?? 'USD',
+            productCurrency: array_key_exists('currency', $definition) ? $definition['currency'] : 'USD',
             isDefault: (bool) ($definition['isDefault'] ?? false),
             isActive: (bool) ($definition['isActive'] ?? true),
         );

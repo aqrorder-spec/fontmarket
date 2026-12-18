@@ -86,7 +86,7 @@ final class PaymentMachineTest extends TestCase
         // from the order vocabulary must be absent from the attempt cases.
         $overlap = array_intersect($orderVocabulary, PaymentAttemptStatus::caseValues());
 
-        $this->assertSame(['expired'], $overlap);
+        $this->assertSame(['expired'], array_values($overlap));
     }
 
     // ----------------------------------------------------------------

@@ -36,7 +36,9 @@ class Auth extends ShieldAuth
      */
     public array $sessionConfig = [
         'field'              => 'user',
-        'allowRemember'      => true,
+        'allowRemembering'   => true,
+        'rememberCookieName' => 'remember',
+        'rememberLength'     => 30 * DAY,
         'absoluteTimeout'    => 7200,
         'idleTimeout'        => 1800,
         'timeToUpdate'       => 300,

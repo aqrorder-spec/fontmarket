@@ -46,6 +46,16 @@ if (! function_exists('setting')) {
     }
 }
 
+if (! function_exists('auth')) {
+    // Shield does not reliably composer-autoload its auth helper. Filters
+    // and presentation code call auth()/auth('session'), so load it once here
+    // for web, CLI, and PHPUnit bootstraps.
+    $authHelper = VENDORPATH . 'codeigniter4/shield/src/Helpers/auth_helper.php';
+    if (is_file($authHelper)) {
+        require_once $authHelper;
+    }
+}
+
 if (! function_exists('asset')) {
     /**
      * Vite manifest asset URL (ADR-0003). Falls back to /resources path

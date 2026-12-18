@@ -29,10 +29,10 @@ final class PayoutView
     ) {
     }
 
-    public static function fromEntity(PayoutRequest $request): self
+    public static function fromEntity(PayoutRequest $request, ?int $id = null): self
     {
         return new self(
-            $request->id,
+            $id ?? $request->id,
             $request->payoutRef,
             $request->creatorId,
             $request->amountMinor,

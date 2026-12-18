@@ -32,8 +32,8 @@ enum PayoutRequestStatus: string
     public const MAP = [
         'requested' => ['approved', 'rejected'],
         'approved'  => ['processed', 'failed'],
-        'processed' => [],
         'rejected'  => [],
+        'processed' => [],
         'failed'    => [],
     ];
 

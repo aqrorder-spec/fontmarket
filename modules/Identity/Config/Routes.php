@@ -38,7 +38,7 @@ $routes->group('auth', ['filter' => 'noauth'], static function (RouteCollection 
 $routes->get(
     'login',
     static fn (): \CodeIgniter\HTTP\RedirectResponse => redirect()->to('/auth/login'),
-    ['as' => 'login-alias'],
+    ['as' => 'login'],
 );
 
 // --------------------------------------------------------------------

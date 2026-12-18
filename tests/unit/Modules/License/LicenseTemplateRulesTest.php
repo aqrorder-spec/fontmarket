@@ -159,7 +159,7 @@ final class LicenseTemplateRulesTest extends TestCase
 
         (new UpdateTemplate($this->templates))->handle(
             $id,
-            self::validInput() + ['description' => 'Updated description'],
+            array_replace(self::validInput(), ['description' => 'Updated description']),
         );
 
         $template = $this->templates->findById($id);
@@ -178,7 +178,7 @@ final class LicenseTemplateRulesTest extends TestCase
 
         (new UpdateTemplate($this->templates))->handle(
             $id,
-            self::validInput() + ['usageLimits' => ['webfont' => 10]],
+            array_replace(self::validInput(), ['usageLimits' => ['webfont' => 10]]),
         );
 
         $template = $this->templates->findById($id);

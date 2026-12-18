@@ -31,7 +31,13 @@ final class EntitlementAuthorizationQueryTest extends TestCase
 
     public function testNoEntitlementIsDeniedWithoutThrowing(): void
     {
-        $decision = $this->query()->authorizeDownload(self::BUYER, self::ASSET_VERSION);
+        $query = new EntitlementAuthorizationQuery(
+            new FakeLicenseEntitlementQuery([]),
+            new InMemoryDownloadGrantRepository(),
+            new FixedClock(),
+        );
+
+        $decision = $query->authorizeDownload(self::BUYER, self::ASSET_VERSION);
 
         self::assertFalse($decision->allowed);
         self::assertSame('no_entitlement', $decision->reason);

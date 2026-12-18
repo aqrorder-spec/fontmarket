@@ -117,6 +117,6 @@ final class RequestPayout
             ],
         );
 
-        return PayoutView::fromEntity($request);
+        return PayoutView::fromEntity($request, $requestId);
     }
 }

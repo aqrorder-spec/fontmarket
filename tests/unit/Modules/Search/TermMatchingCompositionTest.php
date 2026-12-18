@@ -87,12 +87,14 @@ final class TermMatchingCompositionTest extends TestCase
         $fulltext($fulltextBuilder);
         $like($likeBuilder);
 
-        foreach ([$fulltextBuilder, $likeBuilder] as $builder) {
-            $orWheres = $builder->callsFor('orWhere');
+        $fulltextOrWheres = $fulltextBuilder->callsFor('orWhere');
+        $likeOrWheres = $likeBuilder->callsFor('orWhere');
 
-            $this->assertCount(1, $orWheres, 'Tag match is OR-ed into the term predicate (SRC-001 "by ... tag").');
+        self::assertCount(2, $fulltextOrWheres);
+        self::assertCount(1, $likeOrWheres);
 
-            $tagExpression = (string) $orWheres[0]['args'][0];
+        foreach ([$fulltextOrWheres[count($fulltextOrWheres) - 1], $likeOrWheres[0]] as $tagCall) {
+            $tagExpression = (string) $tagCall['args'][0];
 
             $this->assertStringContainsString('EXISTS', $tagExpression);
             $this->assertStringContainsString('product_tag_map ptm', $tagExpression);

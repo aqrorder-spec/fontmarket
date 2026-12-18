@@ -108,7 +108,7 @@ final class DispatchEmailTest extends TestCase
         $email   = new SpyEmail();
         $handler = $this->handler($email);
 
-        $handler->handle($this->replayed('order.created', ['order_id' => 1001]));
+        $handler->handle($this->replayed('order.created', ['order_id' => 1001, 'buyer_id' => 42]));
 
         $this->assertCount(1, $email->sent);
         $this->assertSame('Notification: order.created', $email->sent[0]['subject']);

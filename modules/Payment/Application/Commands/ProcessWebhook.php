@@ -218,7 +218,11 @@ final class ProcessWebhook
         $expectedMinor = (int) ($order['total_minor'] ?? 0);
         $expectedCurrency = (string) ($order['currency'] ?? '');
 
-        if ($event->amountMinor !== $expectedMinor || $event->currency !== $expectedCurrency) {
+        $amountMatches = $event->eventKind === self::KIND_REFUND_PROCESSED
+            ? ($event->amountMinor > 0 && $event->amountMinor <= $expectedMinor)
+            : $event->amountMinor === $expectedMinor;
+
+        if (! $amountMatches || $event->currency !== $expectedCurrency) {
             log_message(
                 'error',
                 '[payment] webhook amount mismatch for order #{id} (expected {cur} {expected}, reported {rcur} {reported}); recorded only, no state change.',
