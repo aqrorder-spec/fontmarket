@@ -6,30 +6,32 @@ namespace Modules\Cart\Config;
 
 /**
  * Cart module business-rule constants (CHK-003/005/006) — plain final class,
- * injection-free (CONVENTIONS.md). TBD discipline: cart TTL + mixed-currency
- * policy are DEC-008-adjacent product decisions, marked, never invented.
+ * the single source of truth shared by the application commands and the
+ * presentation-layer validation rules so the two can never drift.
+ *
+ * Values marked TBD are DEC-008 discipline: the PRD fixes no business rule
+ * for them, so a conservative default is recorded here and revisited by the
+ * product owner — no rule was invented elsewhere in the module.
  *
  * @covers CHK-003 CHK-005 CHK-006
  */
 final class CartRules
 {
-    /** Minimum per-item quantity (CHK-003). */
+    /** Minimum stored quantity per cart item (update-to-0 deletes). */
     public const QUANTITY_MIN = 1;
 
-    /** Maximum per-item quantity (CHK-003 acceptance). */
+    /** Maximum stored quantity per cart item (upsert saturates at this cap). */
     public const QUANTITY_MAX = 99;
 
-    /** Cart idle TTL in seconds before cleanup eligibility (CHK-006; 30 days — TBD PRD-silent). */
+    /**
+     * Cart TTL in seconds (CHK-006 cleanup cutoff). TBD (PRD-silent):
+     * conservative 30-day default recorded here for the owner to revisit.
+     */
     public const CART_TTL_SECONDS = 2592000;
 
-    /** Cleanup batch size per run (CHK-006 — idempotent, bounded). */
-    public const CLEANUP_BATCH = 100;
-
     /**
-     * Single-currency cart guard (PRD-silent; conservative default).
-     * A cart whose items resolve to a different currency is rejected
-     * (CurrencyMismatch) instead of silently mixing currencies.
-     * Mixed-currency carts = TBD product decision (DEC-008).
+     * Maximum carts deleted per cleanup run (bounded batches; repeated runs
+     * drain the rest). TBD (PRD-silent) operational bound.
      */
-    public const ENFORCE_SINGLE_CURRENCY = true;
+    public const CLEANUP_BATCH = 100;
 }
