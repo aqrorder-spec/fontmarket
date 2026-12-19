@@ -1,7 +1,9 @@
 # CHECKPOINTS — Status per PRD §19.1
 
 > Rule: a checkpoint is `DONE` only with passing test evidence. Evidence tiers: authored → local-passed → **CI-passed** → owner-verified.
-> 2026-12-20 upgrade: the full suite ran GREEN on GitHub Actions (runs 50519341693 / 50519740494 — 897 tests, 0E/0F/0R, MySQL 8.4 migration gate, npm build) → every checkpoint below holds the **CI-GREEN** tier. `DONE` additionally requires owner-side execution (README Quick Start) plus the performance evidence fields below (N+1 regression, EXPLAIN plans — currently open, see docs/ROADMAP.md "External-review backlog").
+> 2026-12-20 upgrade: the full suite ran GREEN on GitHub Actions (runs 50519341693 / 50519740494 — 897 tests, 0E/0F/0R, MySQL 8.4 migration gate, npm build) → every checkpoint below holds the **CI-GREEN** tier. `DONE` additionally requires owner-side execution (README Quick Start) plus the performance evidence fields below (EXPLAIN plans — currently open, see docs/ROADMAP.md "External-review backlog").
+>
+> 2026-12-20 ERN P0 batch: **ERN-1 (AssetQuery N+1 → batch reads) CLOSED with regression test** (AssetQueryBatchReadsTest: 1 latest-read + 1 count-read + zero per-row reads at page sizes 1/10/50/max); **ERN-2 (ActorContext ≤1 build/request) CLOSED** (ActorContextSingleBuildTest); **ERN-3 (migration inventory validator + clean-DB gate) CLOSED** (spark migrations:gate + CI steps + MigrationInventoryTest) — suite grows to 910 tests. The N+1 regression evidence field for the creator asset listing is now produced by the suite itself; EXPLAIN plans remain the owner-side field.
 >
 > Full authoring complete 2026-12-18 (waves 1–6); CI green 2026-12-20 (wave-3 push); owner verification protocol = README Quick Start.
 

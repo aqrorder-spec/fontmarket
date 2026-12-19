@@ -14,17 +14,19 @@ Gate evidence per phase: suite is now **CI-passed** (runs 50519341693 / 50519740
 
 ## External-review backlog (ERN — registered 2026-12-20)
 
-Source: `docs/EXTERNAL-REVIEW-RECONCILIATION.md` (external audit at commit 3aaa521 reconciled against post-wave-3 main; see also `docs/external/`). These are the accepted open work items, ordered by the external audit's priority:
+Source: `docs/EXTERNAL-REVIEW-RECONCILIATION.md` (external audit at commit 3aaa521 reconciled against post-wave-3 main; see also `docs/external/`). These are the accepted open work items, ordered by the external audit's priority.
+
+**P0 executed 2026-12-20 (ERN batch, suite 910/910 green): ERN-1, ERN-2, ERN-3 CLOSED** — implementation + regression tests below; landing commit and CI run recorded in `docs/PROGRESS.md`.
 
 | ID | Item | Exit condition | Priority |
 |---|---|---|---|
-| ERN-1 | `AssetQuery` per-row version reads → batch (`findLatestByAssetIds`/`countByAssetIds`) | Query count bounded at 1/10/50/max page sizes | P0 |
-| ERN-2 | ActorContext factory-invocation-counter test | ≤1 `ActorContextFactory::build()` per request proven | P0 |
-| ERN-3 | Migration inventory validator + clean-DB gate (PRD §29.3): filename/class checks, `migrate:status` no-pending, schema/history assertions | Invalid files fail CI; post-migrate assertions pass | P0 |
+| ERN-1 | `AssetQuery` per-row version reads → batch (`findLatestByAssetIds`/`countByAssetIds`) | Query count bounded at 1/10/50/max page sizes | **CLOSED (2026-12-20)** — batch methods on the repository interface + contract-faithful fakes; `AssetQuery::listByOwner()/recentVersionsByOwner()` batched; regression test `AssetQueryBatchReadsTest` (real SQL repo wrapped in `CountingAssetVersionRepository`) proves 1 latest-read + 1 count-read + ZERO per-row reads at page sizes 1/10/50/max over 55 seeded assets |
+| ERN-2 | ActorContext factory-invocation-counter test | ≤1 `ActorContextFactory::build()` per request proven | **CLOSED (2026-12-20)** — build counter instrumentation on `ActorContextFactory` + feature test `ActorContextSingleBuildTest` (guest page, guest redirect, authenticated creator page, sequential requests: exactly 1 build each; shared-instance check) |
+| ERN-3 | Migration inventory validator + clean-DB gate (PRD §29.3): filename/class checks, `migrate:status` no-pending, schema/history assertions | Invalid files fail CI; post-migrate assertions pass | **CLOSED (2026-12-20)** — `Common\Migrations\MigrationInventory` (runner-faithful discovery + validation) + `spark migrations:gate [inventory|pre|post]` command + CI steps (inventory → pre → migrate --all → post → migrate:status no-pending → evidence artifacts) + phpunit-lane `MigrationInventoryTest` |
 | ERN-4 | `PublicCatalogQuery` license-template batch read + fixed detail query budget | Detail-page query count independent of options/styles | P1 |
 | ERN-5 | Analytics aggregate SQL → Infrastructure read repository; validated limit max | No `db()` call in Application query class | P1 |
 | ERN-6 | Production storage/scanner posture: S3 adapter or explicit deferral; fail-closed scan; startup guard vs unsafe bindings | Unsafe posture cannot ship silently | P1 |
-| ERN-7 | Render-path runtime instrumentation (zero DB/storage/RBAC calls at 1/10/max rows) | Zero calls while rendering critical pages | P1 |
+| ERN-7 | Render-path runtime instrumentation (zero DB/storage/RBAC calls at 1/10/max rows) | Zero calls while rendering critical pages | P1 (partially unblocked: ActorContextFactory build counter from ERN-2 is reusable instrumentation) |
 | ERN-8 | CI workflow: frontend build `if: always()` or separate job | Build runs even when tests fail; overall failure semantics kept | P1 |
 | ERN-9 | Decision: commit `composer.lock` for reproducible builds | Decision recorded with trade-off | P2 |
 | ERN-10 | Requirement-ID traceability matrix (ID → path → test → evidence) | Matrix generated and reviewed | P2 |

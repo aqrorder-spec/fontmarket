@@ -3,7 +3,9 @@
 Multi-vendor digital font marketplace — **modular monolith on CodeIgniter 4** (PHP 8.4, MySQL 8.4, Shield auth, Vite assets, database-driven queue).
 
 > **Status: code + tests authored AND CI-verified; owner execution still pending (WAV-01).**
-> Evidence tiers: authored → local-passed → **CI-passed (current)** → owner-verified. GitHub Actions runs `50519341693` / `50519740494` (main @ ceebfb6 / 03f368d, 2026-12-20): full pipeline green — 897 tests, 0 errors / 0 failures / 0 risky, migrate --all on MySQL 8.4, npm build included. Checkpoints therefore hold the CI-passed tier; `DONE` additionally requires owner-side execution and the performance evidence fields (N+1 regression, EXPLAIN plans — see docs/ROADMAP.md "External-review backlog").
+> Evidence tiers: authored → local-passed → **CI-passed (current)** → owner-verified. GitHub Actions runs `50519341693` / `50519740494` (main @ ceebfb6 / 03f368d, 2026-12-20): full pipeline green — 897 tests, 0 errors / 0 failures / 0 risky, migrate --all on MySQL 8.4, npm build included. Checkpoints therefore hold the CI-passed tier; `DONE` additionally requires owner-side execution and the remaining performance evidence fields (EXPLAIN plans — see docs/ROADMAP.md "External-review backlog").
+>
+> **2026-12-20 ERN P0 batch landed (main @ ec44679; suite grows 897 → 910 tests):** ERN-1 AssetQuery N+1 closed (batched version reads + query-count regression gate at 1/10/50/max page sizes); ERN-2 ActorContext ≤1-build-per-request counter test closed; ERN-3 migration inventory validator + clean-DB gate closed — CI now runs `spark migrations:gate inventory|pre|post` around `migrate --all` plus a `migrate:status` no-pending assertion, with evidence artifacts (PRD §29.3/§29.4). Remaining backlog: ERN-4..ERN-10 (see docs/ROADMAP.md).
 
 ## Source of truth
 
@@ -34,7 +36,7 @@ php spark serve                  # dev server
 
 - `database.*` — MySQL 8.4 connection (the migrations assume utf8mb4 / MySQL).
 - `payment.fakeWebhookSecret`-style entries: the Fake gateway posture in the authored Payment module expects a locally-set webhook secret for signature verification; set it in `.env` before the payment feature tests.
-- CI (`.github/workflows/ci.yml`) runs the full gate on a **MySQL 8.4 service container**: composer install → `php spark list` (ADR-0014 install gate) → `php spark migrate --all` (vendor + all module namespaces) → phpunit (test lane uses the SQLite `tests` group with shared-file schema + per-test row cleanup) → `npm run build`.
+- CI (`.github/workflows/ci.yml`) runs the full gate on a **MySQL 8.4 service container**: composer install → `php spark list` (ADR-0014 install gate) → `php spark migrations:gate inventory` (ERN-3 filename/class/duplicate validation) → `migrations:gate pre` (clean-DB assertion) → `php spark migrate --all` (vendor + all module namespaces) → `migrations:gate post` + `migrate:status` (schema manifest, FK/unique floors, history==inventory, no pending; evidence artifacts uploaded) → phpunit (test lane uses the SQLite `tests` group with shared-file schema + per-test row cleanup) → `npm run build`.
 
 ### Scheduled worker (cron)
 
