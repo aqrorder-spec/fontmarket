@@ -11,11 +11,22 @@ use Common\Log\CorrelationId;
  *
  * Permission snapshot is resolved here (groups -> Permissions::GROUP_MATRIX)
  * so no per-row permission lookup happens later (PRD §27.5 rules 1-3).
+ *
+ * ERN-2 instrumentation: $builds counts build() invocations in this
+ * process. The ActorContextFilter must call build() exactly once per
+ * request and rebind both seams (actorContext + authorizer) so consumers
+ * share that instance; the feature-lane counter test asserts the
+ * invocation bound. Zero behavior change otherwise.
  */
 final class ActorContextFactory
 {
+    /** @var int ERN-2 instrumentation: process-wide build() counter. */
+    private static int $builds = 0;
+
     public static function build(): ActorContext
     {
+        ++self::$builds;
+
         $correlationId = CorrelationId::current();
 
         // Shield 1.5 Auth::check() requires an argument; loggedIn() is the
@@ -40,6 +51,22 @@ final class ActorContextFactory
             $permissions,
             $correlationId,
         );
+    }
+
+    /**
+     * ERN-2 instrumentation: build() invocations in this process so far.
+     */
+    public static function buildCount(): int
+    {
+        return self::$builds;
+    }
+
+    /**
+     * ERN-2 instrumentation: reset the counter (test seams only).
+     */
+    public static function resetBuildCount(): void
+    {
+        self::$builds = 0;
     }
 
     /**
