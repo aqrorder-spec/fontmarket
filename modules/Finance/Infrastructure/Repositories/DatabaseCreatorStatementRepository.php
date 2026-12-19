@@ -83,7 +83,7 @@ final class DatabaseCreatorStatementRepository implements CreatorStatementReposi
     {
         $total = $this->model->builder()
             ->where('creator_id', $creatorId)
-            ->countAllResults(false);
+            ->countAllResults();
 
         $rows = $this->model->builder()
             ->select(self::COLUMNS)

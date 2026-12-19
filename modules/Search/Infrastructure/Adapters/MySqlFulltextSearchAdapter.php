@@ -193,9 +193,19 @@ final class MySqlFulltextSearchAdapter implements SearchAdapterInterface
     {
         $pattern = $this->escapedLikePattern($term);
 
+        // Raw fragment: table names MUST be prefixed manually — raw where()
+        // strings bypass CI4 prefixing (an unprefixed name is "no such
+        // table" on the prefixed SQLite test lane).
+        $tagMap   = $this->connection->prefixTable('product_tag_map');
+        $tags     = $this->connection->prefixTable('tags');
+        $products = $this->connection->prefixTable('products');
+
         return sprintf(
-            'EXISTS (SELECT 1 FROM product_tag_map ptm JOIN tags t ON t.id = ptm.tag_id'
-            . ' WHERE ptm.product_id = products.id AND t.name LIKE %s)',
+            'EXISTS (SELECT 1 FROM %s ptm JOIN %s t ON t.id = ptm.tag_id'
+            . ' WHERE ptm.product_id = %s.id AND t.name LIKE %s)',
+            $tagMap,
+            $tags,
+            $products,
             $pattern,
         );
     }

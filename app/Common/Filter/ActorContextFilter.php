@@ -22,7 +22,15 @@ final class ActorContextFilter implements FilterInterface
         CorrelationId::clear();
 
         // Build once; use cases consume it via service('actorContext').
-        ActorContextFactory::build();
+        // The context is REQUEST-scoped but the service registry is
+        // PROCESS-scoped (shared instances live across requests under the
+        // test runner, and a stale guest snapshot would deny every later
+        // logged-in request). Rebind both seams here so each request —
+        // production FPM request OR phpunit feature call — starts from its
+        // own freshly-built snapshot.
+        $context = ActorContextFactory::build();
+        \Config\Services::injectMock('actorContext', $context);
+        \Config\Services::injectMock('authorizer', \Common\Authorization\Authorizer::forActor($context));
 
         if ($request instanceof \CodeIgniter\HTTP\IncomingRequest) {
             $request->setHeader('X-Request-Id', CorrelationId::current());

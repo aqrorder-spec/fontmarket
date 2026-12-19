@@ -178,10 +178,10 @@ final class SearchController extends Controller
             'price_max' => ['label' => 'Max price', 'rules' => 'permit_empty|is_natural'],
             'page' => ['label' => 'Page', 'rules' => 'permit_empty|is_natural'],
             'perPage' => ['label' => 'Per page', 'rules' => 'permit_empty|is_natural'],
-            'sort' => [
-                'label' => 'Sort',
-                'rules' => 'permit_empty|in_list[' . implode(',', SearchCriteria::SORTS) . ']',
-            ],
+            // 'sort' deliberately NOT validated here: an unknown sort falls
+            // back to the default criteria (the \InvalidArgumentException
+            // catch below) rather than rendering an error state — verified
+            // by testUnknownSortFallsBackToDefaultWithoutError.
         ];
     }
 

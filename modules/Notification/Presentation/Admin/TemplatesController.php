@@ -213,15 +213,19 @@ final class TemplatesController extends \CodeIgniter\Controller
     {
         $this->response->setStatusCode(403);
 
-        return view('admin/notifications/templates', $this->viewModelBase() + [
-            'permissionDenied' => true,
-            'templates'        => [],
-            'preview'          => null,
-            'form'             => [
-                'template_key' => '', 'name' => '', 'subject' => '', 'body_html' => '', 'is_active' => true,
-            ],
-            'errors'           => [],
-        ]);
+        // NOT viewModelBase() + [...]: the array union keeps the LEFT
+        // operand's 'permissionDenied' => false and silently discards the
+        // override (the 2026-12-19 CI audit "denied state never renders").
+        $viewModel = $this->viewModelBase();
+        $viewModel['permissionDenied'] = true;
+        $viewModel['templates'] = [];
+        $viewModel['preview']   = null;
+        $viewModel['form']     = [
+            'template_key' => '', 'name' => '', 'subject' => '', 'body_html' => '', 'is_active' => true,
+        ];
+        $viewModel['errors']   = [];
+
+        return view('admin/notifications/templates', $viewModel);
     }
 
     private function actorId(): string

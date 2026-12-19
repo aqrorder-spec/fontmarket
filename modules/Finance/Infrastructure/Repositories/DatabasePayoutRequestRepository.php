@@ -91,7 +91,7 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
     {
         $total = $this->model->builder()
             ->where('creator_id', $creatorId)
-            ->countAllResults(false);
+            ->countAllResults();
 
         $rows = $this->model->builder()
             ->select(self::COLUMNS)
@@ -108,17 +108,27 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
 
     public function listByStatus(?string $status, PageRequest $page): PageResult
     {
-        $where = static function (\CodeIgniter\Database\BaseBuilder $builder) use ($status): void {
-            if ($status !== null && $status !== '') {
-                $builder->where('status', $status);
-            }
-        };
+        // CI4's where() does NOT accept callables (a Closure key lands in
+        // the where array as an offset -> TypeError). Build the optional
+        // status filter explicitly per query instead.
+        $hasStatus = $status !== null && $status !== '';
 
-        $total = $this->model->builder()->where($where)->countAllResults(false);
+        $countBuilder = $this->model->builder();
 
-        $rows = $this->model->builder()
-            ->select(self::COLUMNS)
-            ->where($where)
+        if ($hasStatus) {
+            $countBuilder->where('status', $status);
+        }
+
+        $total = $countBuilder->countAllResults();
+
+        $rowsBuilder = $this->model->builder()
+            ->select(self::COLUMNS);
+
+        if ($hasStatus) {
+            $rowsBuilder->where('status', $status);
+        }
+
+        $rows = $rowsBuilder
             ->orderBy('id', 'DESC')
             ->limit($page->perPage, $page->offset())
             ->get()

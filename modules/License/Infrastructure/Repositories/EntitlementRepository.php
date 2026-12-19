@@ -83,7 +83,7 @@ final class EntitlementRepository implements EntitlementRepositoryInterface
     {
         $total = $this->model->builder()
             ->where('buyer_id', $buyerId)
-            ->countAllResults(false);
+            ->countAllResults();
 
         $rows = $this->model->builder()
             ->select(self::PROJECTION)

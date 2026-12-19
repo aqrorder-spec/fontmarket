@@ -99,7 +99,7 @@ final class DatabaseDownloadGrantRepository implements DownloadGrantRepositoryIn
             ->where('entitlement_id', $entitlementId)
             ->where('created_at >=', $since->format('Y-m-d H:i:s'))
             ->where('status !=', GrantStatus::REVOKED->value)
-            ->countAllResults(false);
+            ->countAllResults();
     }
 
     public function listExpired(\DateTimeImmutable $at, int $limit): array

@@ -43,7 +43,7 @@ final class AnalyticsDashboardQuery implements AnalyticsDashboardQueryInterface
     {
         $rows = db()->query(
             'SELECT DATE(occurred_at) AS day, COUNT(*) AS total'
-            . ' FROM ' . self::TABLE
+            . ' FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE event_name = ? AND occurred_at >= ?'
             . ' GROUP BY DATE(occurred_at)'
             . ' ORDER BY day ASC',
@@ -65,7 +65,7 @@ final class AnalyticsDashboardQuery implements AnalyticsDashboardQueryInterface
 
         $rows = db()->query(
             'SELECT actor_id, COUNT(*) AS total'
-            . ' FROM ' . self::TABLE
+            . ' FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE event_name = ? AND actor_id IS NOT NULL'
             . ' GROUP BY actor_id'
             . ' ORDER BY total DESC, actor_id ASC'

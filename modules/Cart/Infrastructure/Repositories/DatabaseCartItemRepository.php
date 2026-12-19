@@ -185,9 +185,16 @@ final class DatabaseCartItemRepository implements CartItemRepositoryInterface
                 ->set('updated_at', $now)
                 ->update();
 
+            // Raw subquery: table names MUST be prefixed manually — raw
+            // where() strings bypass CI4's prefixing, and an unprefixed name
+            // ("no such table") fails the statement INSIDE the transaction,
+            // which makes transComplete() roll back the whole delete.
+            $cartItemsTable = $db->prefixTable('cart_items');
+            $cartsTable     = $db->prefixTable('carts');
+
             $db->table('carts')
                 ->where('id', $cartId)
-                ->where('NOT EXISTS (SELECT 1 FROM cart_items WHERE cart_items.cart_id = carts.id)', null, false)
+                ->where("NOT EXISTS (SELECT 1 FROM {$cartItemsTable} WHERE {$cartItemsTable}.cart_id = {$cartsTable}.id)", null, false)
                 ->set('currency', null)
                 ->update();
 

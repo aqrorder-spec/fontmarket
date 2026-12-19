@@ -68,7 +68,7 @@ final class DatabasePayoutReconciliationItemRepository implements PayoutReconcil
 
     public function listAll(PageRequest $page): PageResult
     {
-        $total = $this->model->builder()->countAllResults(false);
+        $total = $this->model->builder()->countAllResults();
 
         $rows = $this->model->builder()
             ->select(self::COLUMNS)

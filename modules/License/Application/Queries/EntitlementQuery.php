@@ -69,7 +69,7 @@ final class EntitlementQuery implements EntitlementQueryInterface
             ->join('order_items', 'order_items.id = entitlements.order_item_id')
             ->join('license_snapshots', 'license_snapshots.id = entitlements.license_snapshot_id')
             ->join('orders', 'orders.id = entitlements.order_id')
-            ->countAllResults(false);
+            ->countAllResults();
 
         $rows = $this->model->builder()
             ->select(self::LIBRARY_PROJECTION)

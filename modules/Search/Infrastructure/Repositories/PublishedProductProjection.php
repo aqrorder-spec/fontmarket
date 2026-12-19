@@ -63,11 +63,11 @@ final class PublishedProductProjection
     private const COL_ID = 'products.id';
     private const COL_DISPLAY_NAME = 'products.display_name';
     private const COL_FONT_FAMILY_ID = 'products.font_family_id';
-    private const COL_FAMILY_NAME = 'font_families.family_name';
-    private const COL_FOUNDRY = 'font_families.foundry';
+    private const COL_FAMILY_NAME = 'ff.family_name';
+    private const COL_FOUNDRY = 'ff.foundry';
     private const COL_SHORT_DESCRIPTION = 'products.short_description';
     private const COL_FULL_DESCRIPTION = 'products.full_description';
-    private const COL_CLASSIFICATION = 'font_metadata.classification';
+    private const COL_CLASSIFICATION = 'fm.classification';
     private const COL_STATUS = 'products.status';
     private const COL_AMOUNT_MINOR = 'products.price_amount_minor';
     private const COL_PUBLISHED_AT = 'products.published_at';
@@ -125,9 +125,14 @@ final class PublishedProductProjection
         $builder->join(self::TABLE_FONT_METADATA . ' fm', 'fm.font_family_id = products.font_family_id', 'LEFT');
     }
 
-    /** Explicit projection — never SELECT * (PRD §27.2 rule 3). */
+    /** Explicit projection — never SELECT * (PRD §27.2 rule 3).
+     *  Column qualifiers MUST use the applyBaseJoins() aliases (ff/fm):
+     *  protecting `font_families.family_name` to `db_font_families` while
+     *  the table is aliased `ff` is a hard "no such column" error on
+     *  SQLite (and invalid ANSI SQL on every engine).
+     */
     private const PROJECTION = 'products.id, products.creator_id, products.slug, products.display_name, '
-        . 'font_families.family_name, font_families.foundry, products.short_description, font_metadata.classification, '
+        . 'ff.family_name, ff.foundry, products.short_description, fm.classification, '
         . 'products.price_amount_minor, products.currency, products.published_at';
 
     public function __construct(
@@ -153,16 +158,14 @@ final class PublishedProductProjection
     {
         $pageRequest = $criteria->page();
 
-        $total = $this->compose(function (BaseBuilder $builder) use ($criteria, $applyTermMatching): int {
+        $total = (int) $this->compose(function (BaseBuilder $builder) use ($criteria, $applyTermMatching): void {
             $this->applyBaseJoins($builder);
             $this->applyFilters($builder, $criteria);
 
             if ($applyTermMatching !== null) {
                 $applyTermMatching($builder);
             }
-
-            return (int) $builder->countAllResults();
-        });
+        })->countAllResults();
 
         $rows = $this->compose(function (BaseBuilder $builder) use ($criteria, $applyTermMatching, $relevanceScoreOrder, $pageRequest): void {
             $this->applyBaseJoins($builder);
@@ -238,9 +241,13 @@ final class PublishedProductProjection
         if ($filters->styleDescriptor !== null) {
             // font_styles are keyed by font_family_id in the Catalog schema
             // (not product_id) — match through the product's family.
+            // Raw fragment: EVERY table reference must be prefixed manually
+            // (raw where() strings bypass CI4 prefixing — "no such table"
+            // / "no such column" on the prefixed SQLite test lane).
             $builder->where(
-                'EXISTS (SELECT 1 FROM ' . self::TABLE_FONT_STYLES
-                . ' fs WHERE fs.font_family_id = products.font_family_id AND fs.style = '
+                'EXISTS (SELECT 1 FROM ' . $this->connection->prefixTable(self::TABLE_FONT_STYLES)
+                . ' fs WHERE fs.font_family_id = ' . $this->connection->prefixTable('products')
+                . '.font_family_id AND fs.style = '
                 . $this->connection->escape($filters->styleDescriptor) . ')',
                 null,
                 false,
@@ -303,17 +310,17 @@ final class PublishedProductProjection
     }
 
     /**
-     * @param callable(BaseBuilder): TReturn $compose
-     *
-     * @phpstan-return TReturn
-     *
-     * @template TReturn
+     * @param callable(BaseBuilder): void $compose
      */
-    private function compose(callable $compose)
+    private function compose(callable $compose): BaseBuilder
     {
         $builder = $this->builder();
+        $compose($builder);
 
-        return $compose($builder);
+        // The builder is returned so the caller chains ->get()/
+        // ->countAllResults() — returning the callback's (void) result made
+        // every chained call hit "Call to a member function get() on null".
+        return $builder;
     }
 
     private function orderNewest(BaseBuilder $builder): void

@@ -77,9 +77,11 @@ final class FontStyleRepository implements FontStyleRepositoryInterface
 
     public function remove(int $styleId): void
     {
+        // id is the primary key — the row is unique by construction. SQLite
+        // rejects DELETE ... LIMIT outright (MySQL-only extension), so the
+        // LIMIT is dropped for cross-engine parity (PRD §27.2 spirit).
         $this->model->builder()
             ->where('id', $styleId)
-            ->limit(1)
             ->delete();
     }
 }

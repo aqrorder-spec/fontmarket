@@ -22,6 +22,7 @@ use Modules\Asset\Domain\Entities\AssetVersion;
 use Modules\Asset\Domain\Enums\UploadStatus;
 use Modules\Asset\Domain\Events\AssetUploaded;
 use Modules\Asset\Domain\Exceptions\AssetNotFound;
+use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
 use Modules\Asset\Domain\State\UploadTransitions;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;

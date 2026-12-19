@@ -158,17 +158,17 @@ final class Services
         return self::resolve('checkoutAssetVersionResolver', CheckoutAssetVersionResolverInterface::class, $fresh);
     }
 
-    public static function initiateCheckout(bool $fresh = false): InitiateCheckout
+    public static function initiateCheckout(bool $fresh = true): InitiateCheckout
     {
         return self::resolve('initiateCheckout', InitiateCheckout::class, $fresh);
     }
 
-    public static function confirmCheckout(bool $fresh = false): ConfirmCheckout
+    public static function confirmCheckout(bool $fresh = true): ConfirmCheckout
     {
         return self::resolve('confirmCheckout', ConfirmCheckout::class, $fresh);
     }
 
-    public static function abandonCheckout(bool $fresh = false): AbandonCheckout
+    public static function abandonCheckout(bool $fresh = true): AbandonCheckout
     {
         return self::resolve('abandonCheckout', AbandonCheckout::class, $fresh);
     }

@@ -143,11 +143,7 @@ $pagination           = $pagination ?? [];
             <?php if ((bool) ($pagination['hasPrevious'] ?? false) && ($pagination['prevUrl'] ?? null) !== null): ?>
                 <a class="fm-btn fm-btn--ghost" href="<?= esc((string) $pagination['prevUrl']) ?>">Previous</a>
             <?php endif; ?>
-            <span class="fm-muted">
-                Page <?= esc((string) ($pagination['page'] ?? 1)) ?>
-                of <?= esc((string) ($pagination['totalPages'] ?? 1)) ?>
-                (<?= esc((string) ($pagination['total'] ?? 0)) ?> products)
-            </span>
+            <span class="fm-muted">Page <?= esc((string) ($pagination['page'] ?? 1)) ?> of <?= esc((string) ($pagination['totalPages'] ?? 1)) ?> (<?= esc((string) ($pagination['total'] ?? 0)) ?> products)</span>
             <?php if ((bool) ($pagination['hasNext'] ?? false) && ($pagination['nextUrl'] ?? null) !== null): ?>
                 <a class="fm-btn fm-btn--ghost" href="<?= esc((string) $pagination['nextUrl']) ?>">Next</a>
             <?php endif; ?>

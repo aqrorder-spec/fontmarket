@@ -144,22 +144,28 @@ final class Services
         return self::resolve('cartReadQuery', CartReadQueryInterface::class, $fresh);
     }
 
-    public static function addItemToCart(bool $fresh = false): AddItemToCart
+    // $fresh defaults TRUE for every use case that captures
+    // service('authorizer') in its factory closure: the authorizer is
+    // REQUEST-scoped (ActorContextFilter rebinds it per request), so a
+    // process-cached use case would keep the FIRST request's actor and
+    // deny every later user (object-level IDOR check names the stale
+    // actor). Stateless deps (repos, queries) stay cached.
+    public static function addItemToCart(bool $fresh = true): AddItemToCart
     {
         return self::resolve('addItemToCart', AddItemToCart::class, $fresh);
     }
 
-    public static function updateItemQuantity(bool $fresh = false): UpdateItemQuantity
+    public static function updateItemQuantity(bool $fresh = true): UpdateItemQuantity
     {
         return self::resolve('updateItemQuantity', UpdateItemQuantity::class, $fresh);
     }
 
-    public static function removeItemFromCart(bool $fresh = false): RemoveItemFromCart
+    public static function removeItemFromCart(bool $fresh = true): RemoveItemFromCart
     {
         return self::resolve('removeItemFromCart', RemoveItemFromCart::class, $fresh);
     }
 
-    public static function clearCart(bool $fresh = false): ClearCart
+    public static function clearCart(bool $fresh = true): ClearCart
     {
         return self::resolve('clearCart', ClearCart::class, $fresh);
     }

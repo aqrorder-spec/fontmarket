@@ -82,7 +82,9 @@ final class DatabaseOrderItemRepository implements OrderItemRepositoryInterface
             ->get()
             ->getResultArray();
 
-        $counts = [];
+        // GROUP BY only yields groups WITH rows — requested ids that have no
+        // item rows must still resolve (callers read per-order counts).
+        $counts = array_fill_keys(array_map(intval(...), $orderIds), 0);
 
         foreach ($rows as $row) {
             $counts[(int) $row['order_id']] = (int) $row['item_count'];

@@ -47,7 +47,11 @@ foreach ($moduleRoutes as $module) {
 // --------------------------------------------------------------------
 // Fallback 404 (no auto-routing)
 // --------------------------------------------------------------------
-$routes->set404Override(static function () {
-    return service('response')->setStatusCode(404)
-        ->setBody(view('storefront/pages/404', ['title' => 'Not found']));
+$routes->set404Override(static function (): string {
+    // The framework echoes the closure return value verbatim into the
+    // already status-coded 404 response (system/CodeIgniter.php display404
+    // does `echo $override(...)`), so this MUST return a string — returning
+    // a Response object here fatals with "Object of class ... could not be
+    // converted to string".
+    return view('storefront/pages/404', ['title' => 'Not found']);
 });

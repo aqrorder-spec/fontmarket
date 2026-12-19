@@ -34,7 +34,7 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
     public function countByName(string $name, DateTimeImmutable $since): int
     {
         $row = db()->query(
-            'SELECT COUNT(*) AS total FROM ' . self::TABLE
+            'SELECT COUNT(*) AS total FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE event_name = ? AND occurred_at >= ?',
             [$name, $since->format('Y-m-d H:i:s')],
         )->getRowArray();
@@ -51,7 +51,7 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
         $placeholders = implode(',', array_fill(0, count($names), '?'));
 
         $row = db()->query(
-            'SELECT COUNT(*) AS total FROM ' . self::TABLE
+            'SELECT COUNT(*) AS total FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE event_name IN (' . $placeholders . ') AND occurred_at >= ?',
             [...$names, $since->format('Y-m-d H:i:s')],
         )->getRowArray();
@@ -62,7 +62,7 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
     public function countsGroupedByName(DateTimeImmutable $since): array
     {
         return db()->query(
-            'SELECT event_name, COUNT(*) AS total FROM ' . self::TABLE
+            'SELECT event_name, COUNT(*) AS total FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE occurred_at >= ?'
             . ' GROUP BY event_name'
             . ' ORDER BY event_name ASC',
@@ -75,10 +75,10 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
         $limit = max(1, $limit);
 
         db()->query(
-            'DELETE FROM ' . self::TABLE
+            'DELETE FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE id IN ('
             . 'SELECT batch_id FROM ('
-            . 'SELECT id AS batch_id FROM ' . self::TABLE
+            . 'SELECT id AS batch_id FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE occurred_at < ?'
             . ' ORDER BY id ASC LIMIT ' . $limit
             . ') AS prune_batch'

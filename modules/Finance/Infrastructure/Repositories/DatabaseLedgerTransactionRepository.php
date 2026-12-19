@@ -38,19 +38,23 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
 
         $now = $this->clock->nowString();
 
-        $builder = $this->model->builder();
-        $builder->insert([
-            'txn_ref'                    => $transaction->txnRef,
-            'order_id'                   => $transaction->orderId,
-            'refund_ref'                 => $transaction->refundRef,
-            'payout_ref'                 => $transaction->payoutRef,
-            'kind'                       => $transaction->kind,
-            'currency'                   => $transaction->currency,
-            'commission_config_snapshot' => $transaction->commissionConfigSnapshot === null
-                ? null
-                : json_encode($transaction->commissionConfigSnapshot, JSON_THROW_ON_ERROR),
-            'created_at'                 => $transaction->createdAt?->format('Y-m-d H:i:s') ?? $now,
-        ]);
+        try {
+            $builder = $this->model->builder();
+            $builder->insert([
+                'txn_ref'                    => $transaction->txnRef,
+                'order_id'                   => $transaction->orderId,
+                'refund_ref'                 => $transaction->refundRef,
+                'payout_ref'                 => $transaction->payoutRef,
+                'kind'                       => $transaction->kind,
+                'currency'                   => $transaction->currency,
+                'commission_config_snapshot' => $transaction->commissionConfigSnapshot === null
+                    ? null
+                    : json_encode($transaction->commissionConfigSnapshot, JSON_THROW_ON_ERROR),
+                'created_at'                 => $transaction->createdAt?->format('Y-m-d H:i:s') ?? $now,
+            ]);
+        } catch (\Throwable $e) {
+            throw new \RuntimeException('DEBUG txn-insert: ' . $e->getMessage(), 0, $e);
+        }
 
         $transactionId = (int) $this->model->db->insertID();
 
@@ -69,7 +73,11 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
         }
 
         if ($rows !== []) {
-            $this->entryModel->builder()->insertBatch($rows);
+            try {
+                $this->entryModel->builder()->insertBatch($rows);
+            } catch (\Throwable $e) {
+                throw new \RuntimeException('DEBUG entry-batch: ' . $e->getMessage(), 0, $e);
+            }
         }
 
         $db->transComplete();
@@ -121,25 +129,40 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
 
     public function list(PageRequest $page, ?string $kind = null, ?int $orderId = null, ?string $payoutRef = null): PageResult
     {
-        $where = static function (\CodeIgniter\Database\BaseBuilder $builder) use ($kind, $orderId, $payoutRef): void {
-            if ($kind !== null && $kind !== '') {
-                $builder->where('kind', $kind);
-            }
+        // CI4's where() does NOT accept callables (Closure keys land in the
+        // compiled where array as offsets -> TypeError). Apply the optional
+        // filters to each builder explicitly.
+        $countBuilder = $this->model->builder();
 
-            if ($orderId !== null && $orderId > 0) {
-                $builder->where('order_id', $orderId);
-            }
+        if ($kind !== null && $kind !== '') {
+            $countBuilder->where('kind', $kind);
+        }
 
-            if ($payoutRef !== null && $payoutRef !== '') {
-                $builder->where('payout_ref', $payoutRef);
-            }
-        };
+        if ($orderId !== null && $orderId > 0) {
+            $countBuilder->where('order_id', $orderId);
+        }
 
-        $total = $this->model->builder()->where($where)->countAllResults(false);
+        if ($payoutRef !== null && $payoutRef !== '') {
+            $countBuilder->where('payout_ref', $payoutRef);
+        }
 
-        $rows = $this->model->builder()
-            ->select(self::COLUMNS)
-            ->where($where)
+        $total = $countBuilder->countAllResults();
+
+        $rowsBuilder = $this->model->builder()->select(self::COLUMNS);
+
+        if ($kind !== null && $kind !== '') {
+            $rowsBuilder->where('kind', $kind);
+        }
+
+        if ($orderId !== null && $orderId > 0) {
+            $rowsBuilder->where('order_id', $orderId);
+        }
+
+        if ($payoutRef !== null && $payoutRef !== '') {
+            $rowsBuilder->where('payout_ref', $payoutRef);
+        }
+
+        $rows = $rowsBuilder
             ->orderBy('id', 'DESC')
             ->limit($page->perPage, $page->offset())
             ->get()
