@@ -53,18 +53,24 @@ final class ProductStatusTransitionsTest extends TestCase
 
     public function testUnderReviewDecidesToRejectedAndChangesRequested(): void
     {
+        $this->expectNotToPerformAssertions();
+
         TransitionGuard::assert('under_review', 'rejected', ProductStatus::TRANSITIONS, 'test');
         TransitionGuard::assert('under_review', 'changes_requested', ProductStatus::TRANSITIONS, 'test');
     }
 
     public function testChangesRequestedReturnsToDraftOrResubmits(): void
     {
+        $this->expectNotToPerformAssertions();
+
         TransitionGuard::assert('changes_requested', 'draft', ProductStatus::TRANSITIONS, 'test');
         TransitionGuard::assert('changes_requested', 'submitted', ProductStatus::TRANSITIONS, 'test');
     }
 
     public function testPublishedSuspendsAndSuspensionResolves(): void
     {
+        $this->expectNotToPerformAssertions();
+
         // published → suspended oleh moderator/admin.
         TransitionGuard::assert('published', 'suspended', ProductStatus::TRANSITIONS, 'test');
 

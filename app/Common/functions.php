@@ -16,10 +16,15 @@ if (! function_exists('db')) {
     /**
      * Database connection helper — CI4 4.7 Common.php defines db_connect()
      * only; the platform tests/_support lanes call db() (PRD conventions).
-     * NEEDS_REVIEW: convenience shim; replace with \Config\Database::connect()
-     * if it collides with future framework helper naming.
+     *
+     * IMPORTANT: the default is NULL, not 'default'. \Config\Database::connect()
+     * resolves null to Config\Database::$defaultGroup, which is 'tests'
+     * (SQLite lane) under ENVIRONMENT=testing and 'default' (MySQL) in
+     * production. Passing the literal group 'default' would FORCE MySQL even
+     * during phpunit (the 2026-12-18 CI audit root cause: staging wrote to
+     * MySQL while guards/forge wrote to SQLite).
      */
-    function db(string $group = 'default')
+    function db(?string $group = null)
     {
         return \Config\Database::connect($group);
     }
@@ -28,8 +33,10 @@ if (! function_exists('db')) {
 if (! function_exists('forge')) {
     /**
      * Database forge helper (db() companion; tests/_support lanes).
+     * NULL default follows Config\Database::$defaultGroup — same rationale
+     * as db(): literal 'default' would force the MySQL lane under phpunit.
      */
-    function forge(string $group = 'default')
+    function forge(?string $group = null)
     {
         return \Config\Database::forge($group);
     }

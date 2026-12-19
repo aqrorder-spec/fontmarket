@@ -52,22 +52,26 @@ final class EntitlementRepositoryTest extends TestCase
         $this->ensureOrderItemsStandIn();
 
         $this->migration = new CreateLicenseSnapshotsEntitlements();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('entitlements')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
 
     public function testBothPartThreeTablesAreCreatedWithExpectedColumns(): void
     {
-        $this->assertTrue(db()->tableExists('license_snapshots'));
-        $this->assertTrue(db()->tableExists('entitlements'));
+        $this->assertTrue(\Tests\Support\Table::exists('license_snapshots'));
+        $this->assertTrue(\Tests\Support\Table::exists('entitlements'));
 
         $snapshotColumns = array_column(db()->getFieldData('license_snapshots'), 'name');
 
@@ -337,7 +341,7 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureUsersStandIn(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -356,7 +360,7 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureProductsStandIn(): void
     {
-        if (db()->tableExists('products')) {
+        if (\Tests\Support\Table::exists('products')) {
             return;
         }
 
@@ -375,7 +379,7 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureAssetVersionsStandIn(): void
     {
-        if (db()->tableExists('asset_versions')) {
+        if (\Tests\Support\Table::exists('asset_versions')) {
             return;
         }
 
@@ -393,7 +397,7 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureLicenseTemplatesStandIn(): void
     {
-        if (db()->tableExists('license_templates')) {
+        if (\Tests\Support\Table::exists('license_templates')) {
             return;
         }
 
@@ -410,7 +414,7 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureProductLicenseOptionsStandIn(): void
     {
-        if (db()->tableExists('product_license_options')) {
+        if (\Tests\Support\Table::exists('product_license_options')) {
             return;
         }
 
@@ -432,7 +436,7 @@ final class EntitlementRepositoryTest extends TestCase
      */
     private function ensureOrdersStandIn(): void
     {
-        if (db()->tableExists('orders')) {
+        if (\Tests\Support\Table::exists('orders')) {
             return;
         }
 
@@ -459,7 +463,7 @@ final class EntitlementRepositoryTest extends TestCase
     /** order_items stand-in mirrors the frozen item-row contract columns. */
     private function ensureOrderItemsStandIn(): void
     {
-        if (db()->tableExists('order_items')) {
+        if (\Tests\Support\Table::exists('order_items')) {
             return;
         }
 
@@ -538,6 +542,8 @@ final class EntitlementRepositoryTest extends TestCase
             'subtotal_minor' => 1250000,
             'discount_minor' => 0,
             'fee_minor'      => 0,
+            'created_at'     => '2026-12-18 10:00:00',
+            'updated_at'     => '2026-12-18 10:00:00',
             'tax_minor'      => 0,
             'total_minor'    => 1250000,
             'idempotency_key' => 'test-' . $orderId,

@@ -199,6 +199,8 @@ final class DatabaseCheckoutSessionRepositoryTest extends TestCase
 
     public function testSessionRefIsPhysicallyUnique(): void
     {
+        $this->expectNotToPerformAssertions();
+
         $this->sessions->insert($this->sessionFixture('CO-DuplicateRef00000001'));
 
         try {
@@ -213,6 +215,8 @@ final class DatabaseCheckoutSessionRepositoryTest extends TestCase
 
     public function testIdempotencyKeyIsPhysicallyUnique(): void
     {
+        $this->expectNotToPerformAssertions();
+
         $this->sessions->insert($this->sessionFixture('CO-IdemRef000000000001'));
 
         try {

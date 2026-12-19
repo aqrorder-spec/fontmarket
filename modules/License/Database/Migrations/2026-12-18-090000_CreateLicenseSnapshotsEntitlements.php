@@ -21,7 +21,7 @@ use CodeIgniter\Database\Migration;
  * license_snapshots.terms_snapshot (JSON TEXT) with the effective price
  * basis at purchase; later template/fee/price edits never mutate it.
  *
- * template_version NEEDS_REVIEW: migration 2026-12-18-0140_CreateLicenseTemplates
+ * template_version NEEDS_REVIEW: migration 2026-12-18-014000_CreateLicenseTemplates
  * was verified to carry NO version column (part 1 predates versioned
  * templates), so template_version is sourced from the frozen order item's
  * license_snapshot payload key 'template_version' when the checkout snapshot

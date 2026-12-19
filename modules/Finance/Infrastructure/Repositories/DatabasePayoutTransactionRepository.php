@@ -41,7 +41,7 @@ final class DatabasePayoutTransactionRepository implements PayoutTransactionRepo
             'updated_at'        => $transaction->updatedAt?->format('Y-m-d H:i:s') ?? $now,
         ]);
 
-        return (int) $builder->insertID();
+        return (int) $this->model->db->insertID();
     }
 
     public function find(int $id): ?PayoutTransaction

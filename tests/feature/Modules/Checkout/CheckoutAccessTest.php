@@ -184,4 +184,15 @@ final class CheckoutAccessTest extends TestCase
         self::assertSame('pending', $payment['attempt_status']);
         self::assertSame('fake', $payment['provider']);
     }
+
+    /**
+     * Adds the CSRF token pair so the global csrf filter (everything except
+     * `webhooks/*`) lets the guest POST reach the route's session filter.
+     */
+    private function withCsrf(array $params): array
+    {
+        $params[csrf_token()] = csrf_hash();
+
+        return $params;
+    }
 }

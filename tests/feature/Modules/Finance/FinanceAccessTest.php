@@ -68,7 +68,10 @@ final class FinanceAccessTest extends TestCase
 
     protected function tearDown(): void
     {
-        DatabaseProvider::regress();
+        // Rows only, FK-safe (Tests\Support\Table::truncateMaster). The
+        // runner-based DatabaseProvider::regress() reverts the WHOLE batch —
+        // it wiped the shared schema for every later test.
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }

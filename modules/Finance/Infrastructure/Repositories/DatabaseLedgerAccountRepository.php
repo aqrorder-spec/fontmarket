@@ -102,7 +102,7 @@ final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryIn
         ]);
 
         return new LedgerAccount(
-            (int) $builder->insertID(),
+            (int) $this->model->db->insertID(),
             $ownerType,
             $creatorId,
             $currency,

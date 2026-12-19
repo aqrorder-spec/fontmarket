@@ -52,7 +52,7 @@ final class PublicCatalogVisibilityTest extends TestCase
 
     public function testPublicListingShowsOnlyPublished(): void
     {
-        $page = $this->publicQuery->listPublished([], new PageRequest(1, 24, 'newest'));
+        $page = $this->publicQuery->listPublished([], PageRequest::of(1, 24, 'newest'));
 
         self::assertSame(1, $page->total);
 
@@ -115,7 +115,7 @@ final class PublicCatalogVisibilityTest extends TestCase
         // published-eligible) second product is not. Filter = CAT-003.
         $page = $this->publicQuery->listPublished(
             ['categorySlug' => 'serif'],
-            new PageRequest(1, 24, 'newest'),
+            PageRequest::of(1, 24, 'newest'),
         );
 
         self::assertSame(1, $page->total);
@@ -123,7 +123,7 @@ final class PublicCatalogVisibilityTest extends TestCase
 
         $empty = $this->publicQuery->listPublished(
             ['categorySlug' => 'sans'],
-            new PageRequest(1, 24, 'newest'),
+            PageRequest::of(1, 24, 'newest'),
         );
 
         self::assertSame(0, $empty->total);
@@ -133,7 +133,7 @@ final class PublicCatalogVisibilityTest extends TestCase
     {
         $page = $this->publicQuery->listPublished(
             ['tagSlug' => 'bestseller'],
-            new PageRequest(1, 24, 'newest'),
+            PageRequest::of(1, 24, 'newest'),
         );
 
         self::assertSame(1, $page->total);
@@ -146,6 +146,10 @@ final class PublicCatalogVisibilityTest extends TestCase
      */
     private function stageProductMatrix(): void
     {
+        // FK parents for the license options below (license templates 21/22).
+        CatalogTestDatabase::licenseTemplate(21);
+        CatalogTestDatabase::licenseTemplate(22);
+
         $statuses = [
             'pub-draft'        => 'draft',
             'pub-submitted'    => 'submitted',

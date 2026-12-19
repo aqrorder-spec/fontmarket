@@ -35,7 +35,7 @@ final class CreatorTestDatabase
 
     public static function ensureUsersTable(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 

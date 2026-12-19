@@ -30,14 +30,18 @@ final class AssetTablesMigrationTest extends TestCase
         $this->ensureProductsStandIn();
 
         $this->migration = new CreateAssetTables();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('assets')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -46,7 +50,7 @@ final class AssetTablesMigrationTest extends TestCase
     {
         foreach (['assets', 'asset_versions', 'asset_upload_sessions', 'asset_scan_results', 'product_assets'] as $table) {
             self::assertTrue(
-                db()->tableExists($table),
+                \Tests\Support\Table::exists($table),
                 sprintf('Table %s must be created by the Asset migration.', $table),
             );
         }
@@ -207,8 +211,8 @@ final class AssetTablesMigrationTest extends TestCase
         // Sanity through the runner path (same staging as CI).
         DatabaseProvider::assetRepository(); // provider constructed without eager DB
 
-        self::assertTrue(db()->tableExists('assets'));
-        self::assertTrue(db()->tableExists('product_assets'));
+        self::assertTrue(\Tests\Support\Table::exists('assets'));
+        self::assertTrue(\Tests\Support\Table::exists('product_assets'));
     }
 
     // ----------------------------------------------------------------
@@ -220,7 +224,7 @@ final class AssetTablesMigrationTest extends TestCase
      */
     private function ensureUsersStandIn(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -247,7 +251,7 @@ final class AssetTablesMigrationTest extends TestCase
      */
     private function ensureProductsStandIn(): void
     {
-        if (db()->tableExists('products')) {
+        if (\Tests\Support\Table::exists('products')) {
             return;
         }
 
@@ -270,6 +274,13 @@ final class AssetTablesMigrationTest extends TestCase
 
     private function insertUser(int $id): void
     {
+        // Idempotent (per-test row cleanup keeps prior rows away only
+        // between tests; guard against Shield leftovers in the same run).
+        $existing = db()->table('users')->select('id')->where('id', $id)->limit(1)->get()->getRowArray();
+        if ($existing !== null) {
+            return;
+        }
+
         db()->table('users')->insert([
             'id'    => $id,
             'email' => sprintf('user-%d@example.test', $id),

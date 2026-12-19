@@ -106,7 +106,7 @@ final class PaymentTablesMigrationTest extends TestCase
         ];
 
         foreach ($expected as $table => $columns) {
-            $this->assertTrue(db()->tableExists($table), $table . ' must be staged by migration 0800.');
+            $this->assertTrue(\Tests\Support\Table::exists($table), $table . ' must be staged by migration 0800.');
 
             $names = array_column(db()->getFieldData($table), 'name');
 

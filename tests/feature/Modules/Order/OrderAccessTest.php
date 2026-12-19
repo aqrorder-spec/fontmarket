@@ -70,9 +70,12 @@ final class OrderAccessTest extends TestCase
 
         // FK parents for the item snapshot lines (products by the creator,
         // a license option each).
-        $familyId    = OrderTestDatabase::family('Idor Family');
-        $productOne = OrderTestDatabase::product(self::BUYER_B, $familyId, 'first-font');
-        $productTwo = OrderTestDatabase::product(self::BUYER_B, $familyId, 'second-font');
+        // products.font_family_id is UNIQUE (1 product wraps 1 family) —
+        // stage one family per product.
+        $familyOne  = OrderTestDatabase::family('Idor Family One');
+        $familyTwo  = OrderTestDatabase::family('Idor Family Two');
+        $productOne = OrderTestDatabase::product(self::BUYER_B, $familyOne, 'first-font');
+        $productTwo = OrderTestDatabase::product(self::BUYER_B, $familyTwo, 'second-font');
         OrderTestDatabase::licenseOption($productOne, 1);
         OrderTestDatabase::licenseOption($productTwo, 2);
 
@@ -134,7 +137,7 @@ final class OrderAccessTest extends TestCase
 
     public function testForeignBuyerSeesNoForeignOrdersInTheListing(): void
     {
-        $page = $this->orderQuery->listForBuyer(self::BUYER_B, new PageRequest(1, 10, 'newest'));
+        $page = $this->orderQuery->listForBuyer(self::BUYER_B, PageRequest::of(1, 10, 'newest'));
 
         self::assertSame(0, $page->total);
         self::assertSame([], $page->items);
@@ -162,7 +165,7 @@ final class OrderAccessTest extends TestCase
 
     public function testOwnerListingShowsTheOrderWithBatchedItemCount(): void
     {
-        $page = $this->orderQuery->listForBuyer(self::BUYER_A, new PageRequest(1, 10, 'newest'));
+        $page = $this->orderQuery->listForBuyer(self::BUYER_A, PageRequest::of(1, 10, 'newest'));
 
         self::assertSame(1, $page->total);
         self::assertCount(1, $page->items);

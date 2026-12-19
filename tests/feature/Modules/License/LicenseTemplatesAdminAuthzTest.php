@@ -46,14 +46,18 @@ final class LicenseTemplatesAdminAuthzTest extends TestCase
         parent::setUp();
 
         $this->migration = new CreateLicenseTemplates();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('license_templates')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -72,33 +76,34 @@ final class LicenseTemplatesAdminAuthzTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('admin/licenses')
-            ->assertStatus(403)
-            ->assertSee('Permission denied');
+        $response = $this->get('admin/licenses');
+        $response->assertStatus(403);
+        $response->assertSee('Permission denied');
     }
 
     public function testNonAdminStoreIsForbidden(): void
     {
         $this->loginAs('buyer');
 
-        $this->post('admin/licenses/store', $this->withCsrf([
+        $response = $this->post('admin/licenses/store', $this->withCsrf([
             'name'   => 'Unauthorized template',
             'slug'   => 'unauthorized-template',
-        ]))->assertStatus(403);
+        ]));
+        $response->assertStatus(403);
     }
 
     public function testAdminStoreWithEmptyInputRendersValidationErrors(): void
     {
         $this->loginAs('admin');
 
-        $this->post('admin/licenses/store', $this->withCsrf([
+        $response = $this->post('admin/licenses/store', $this->withCsrf([
             'name'        => '',
             'slug'        => '',
             'description' => '',
-        ]))
-            ->assertStatus(200)
-            ->assertSee('fm-form__error')
-            ->assertSee('Name');
+        ]));
+        $response->assertStatus(200);
+        $response->assertSee('fm-form__error');
+        $response->assertSee('Name');
     }
 
     public function testAdminStorePersistsTemplateAndRedirects(): void
@@ -131,15 +136,14 @@ final class LicenseTemplatesAdminAuthzTest extends TestCase
 
         $default = $this->get('admin/licenses');
 
-        $default
-            ->assertStatus(200)
-            ->assertSee('Feature active template')
-            ->assertDontSee('Feature inactive template');
+        $default->assertStatus(200);
+        $default->assertSee('Feature active template');
+        $default->assertDontSee('Feature inactive template');
 
-        $this->get('admin/licenses?scope=all')
-            ->assertStatus(200)
-            ->assertSee('Feature active template')
-            ->assertSee('Feature inactive template');
+        $all = $this->get('admin/licenses?scope=all');
+        $all->assertStatus(200);
+        $all->assertSee('Feature active template');
+        $all->assertSee('Feature inactive template');
     }
 
     // --------------------------------------------------------------------

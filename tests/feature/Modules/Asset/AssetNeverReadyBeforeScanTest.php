@@ -62,14 +62,23 @@ final class AssetNeverReadyBeforeScanTest extends TestCase
         $this->baseDir = sys_get_temp_dir() . '/fontmarket-feature-assets-' . bin2hex(random_bytes(3));
         $this->storage = new LocalFilesystemAdapter($this->baseDir);
 
+        // Shared persistent schema: only CREATE when absent (the once-migration
+        // already created the asset tables for the first test).
         $this->migration = new CreateAssetTables();
-        $this->migration->up();
+
+        if (! \Tests\Support\Table::exists('assets')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
+        // Rows only, FK-safe child-first (see Tests\Support\Table::truncateMaster).
+        // Never drop mid-suite: DDL drops with foreign_keys=ON abort partway.
+        foreach (['asset_scan_results', 'asset_upload_sessions', 'asset_versions', 'product_assets', 'assets'] as $table) {
+            if (\Tests\Support\Table::exists($table)) {
+                \Tests\Support\Table::clear($table);
+            }
         }
 
         parent::tearDown();
@@ -252,7 +261,7 @@ final class AssetNeverReadyBeforeScanTest extends TestCase
     {
         $forge = \Config\Database::forge();
 
-        if (! db()->tableExists('users')) {
+        if (! \Tests\Support\Table::exists('users')) {
             $forge->addField([
                 'id' => [
                     'type'           => 'BIGINT',
@@ -269,7 +278,7 @@ final class AssetNeverReadyBeforeScanTest extends TestCase
             $forge->createTable('users', true);
         }
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             $forge->addField([
                 'id' => [
                     'type'           => 'BIGINT',

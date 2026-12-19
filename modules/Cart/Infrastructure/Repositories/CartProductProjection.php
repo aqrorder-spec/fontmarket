@@ -21,7 +21,7 @@ use Modules\Cart\Domain\Contracts\CartProductProjectionInterface;
  *
  * ALL Catalog table/column assumptions live in THIS file as constants — the
  * single reconciliation point with the Catalog module's migrations
- * (RECONCILED 2026-12-18 against 2026-12-18-0200_CreateCatalogTables.php):
+ * (RECONCILED 2026-12-18 against 2026-12-18-020000_CreateCatalogTables.php):
  *   products(id, slug, display_name, status, price_amount_minor, currency)
  *
  * Explicit projection — never SELECT * (PRD §27.2 rule 3). When Catalog

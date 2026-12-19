@@ -48,14 +48,18 @@ final class AnalyticsRepositoryTest extends TestCase
         parent::setUp();
 
         $this->migration = new CreateAnalyticsTables();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('analytics_events')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }

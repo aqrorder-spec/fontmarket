@@ -19,6 +19,29 @@ use Common\Time\SystemClock;
  */
 class Services extends BaseService
 {
+    /**
+     * Migration runner service override (audit instrument + normal path).
+     *
+     * FM_DEBUG_MIGRATE=1 swaps in Tests\Support\DebugMigrationRunner, which
+     * logs every regress() with its calling stack — used to attribute the
+     * mid-suite history wipes during the 2026-12-19 CI audit. Otherwise this
+     * delegates to the stock framework factory with identical behavior.
+     */
+    public static function migrations($config = null, $db = null, bool $getShared = false)
+    {
+        if ($getShared) {
+            return \CodeIgniter\Config\Services::migrations($config, $db, true);
+        }
+
+        if (getenv('FM_DEBUG_MIGRATE') && class_exists(\Tests\Support\DebugMigrationRunner::class)) {
+            $config ??= new \Config\Migrations();
+
+            return new \Tests\Support\DebugMigrationRunner($config, $db);
+        }
+
+        return \CodeIgniter\Config\Services::migrations($config, $db, false);
+    }
+
     public static function clock($getShared = true): \Common\Time\Clock
     {
         if ($getShared) {

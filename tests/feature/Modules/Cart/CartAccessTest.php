@@ -50,28 +50,29 @@ final class CartAccessTest extends TestCase
     {
         parent::setUp();
 
-        if (! db()->tableExists('users')) {
+        if (! \Tests\Support\Table::exists('users')) {
             CatalogTestDatabase::ensureUsersTable(); // stand-in if discovery did not run
         }
-        if (! db()->tableExists('license_templates')) {
+        if (! \Tests\Support\Table::exists('license_templates')) {
             CatalogTestDatabase::ensureLicenseTemplates();
         }
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             (new CreateCatalogTables())->up();
             CatalogTestDatabase::ensureProductLicenseOptions();
         }
 
         CatalogTestDatabase::licenseTemplate(21);
 
-        if (! db()->tableExists('carts')) {
+        if (! \Tests\Support\Table::exists('carts')) {
             (new CreateCartTables())->up();
         }
     }
 
     protected function tearDown(): void
     {
-        if (db()->tableExists('cart_items')) {
-            (new CreateCartTables())->down();
+        if (\Tests\Support\Table::exists('cart_items')) {
+            \Tests\Support\Table::clear('cart_items');
+            \Tests\Support\Table::clear('carts');
         }
 
         parent::tearDown();
@@ -108,9 +109,9 @@ final class CartAccessTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('cart')
-            ->assertStatus(200)
-            ->assertSee('Your cart is empty');
+        $response = $this->get('cart');
+        $response->assertStatus(200);
+        $response->assertSee('Your cart is empty');
     }
 
     public function testBuyerAddsItemAndSeesServerResolvedPriceAndSubtotal(): void
@@ -127,11 +128,11 @@ final class CartAccessTest extends TestCase
 
         // CHK-002: unit price + subtotal are resolved server-side at read
         // time (49.00 USD per unit; 2 × 49.00 = 98.00 USD subtotal).
-        $this->get('cart')
-            ->assertStatus(200)
-            ->assertSee('feature-cart-a Display')
-            ->assertSee('49.00 USD')
-            ->assertSee('98.00 USD');
+        $response = $this->get('cart');
+        $response->assertStatus(200);
+        $response->assertSee('feature-cart-a Display');
+        $response->assertSee('49.00 USD');
+        $response->assertSee('98.00 USD');
 
         self::assertSame(1, $this->cartItemCount($userId), 'One merged cart item row.');
     }

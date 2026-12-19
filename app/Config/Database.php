@@ -66,7 +66,12 @@ class Database extends Config
         'hostname'    => '127.0.0.1',
         'username'    => '',
         'password'    => '',
-        'database'    => ':memory:',
+        // Shared FILE (not ':memory:'): the 'default' group is aliased onto
+        // these exact settings under ENVIRONMENT=testing, and two separate
+        // connection instances ('default' + 'tests') over ':memory:' would
+        // see two DIFFERENT empty databases. A shared file keeps every lane
+        // (db() shim, models, DatabaseTestTrait, forge()) on one database.
+        'database'    => WRITEPATH . 'test-db.sqlite',
         'DBDriver'    => 'SQLite3',
         'DBPrefix'    => 'db_',  // Needed to ensure we're working correctly with prefixes live. DO NOT REMOVE FOR CI DEVS
         'pConnect'    => false,
@@ -98,6 +103,14 @@ class Database extends Config
         // we don't overwrite live data on accident.
         if (ENVIRONMENT === 'testing') {
             $this->defaultGroup = 'tests';
+
+            // Models and legacy helpers resolve the LITERAL group 'default'
+            // (Model::initialize -> Database::connect($this->DBGroup));
+            // connect() only remaps NULL groups. Alias the default group's
+            // settings onto the tests lane so every code path — models,
+            // db(), DatabaseTestTrait, forge() — shares the ONE test
+            // database instead of splitting across MySQL and SQLite.
+            $this->default = $this->tests;
         }
     }
 }

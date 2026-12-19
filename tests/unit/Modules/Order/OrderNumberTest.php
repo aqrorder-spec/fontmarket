@@ -50,6 +50,8 @@ final class OrderNumberTest extends TestCase
 
     public function testFromStringRejectsMalformedReferences(): void
     {
+        $this->expectNotToPerformAssertions();
+
         $malformed = [
             '',
             'FM-',

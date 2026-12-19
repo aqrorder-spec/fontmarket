@@ -33,8 +33,8 @@ final class UserProfileMigrationTest extends TestCase
         $this->conn = \Config\Database::connect();
         $this->forge = \Config\Database::forge();
 
-        // Minimal users stub: the FK target (real shape comes from
-        // Shield's own migrations — see docs/PLAN.md §3 note).
+        // Minimal users stub: no-op while Shield's real users table (from the
+        // once-migration) is present — createTable IF NOT EXISTS.
         $this->forge->addField([
             'id'    => ['type' => 'BIGINT', 'unsigned' => true, 'auto_increment' => true],
             'email' => ['type' => 'VARCHAR', 'constraint' => 254, 'null' => true],
@@ -42,21 +42,28 @@ final class UserProfileMigrationTest extends TestCase
         $this->forge->addPrimaryKey('id');
         $this->forge->createTable('users', true);
 
-        (new CreateUserProfiles())->up();
+        // Guarded: the once-migration already ran this migration for the
+        // first test of the shared persistent schema.
+        if (! \Tests\Support\Table::exists('user_profiles')) {
+            (new CreateUserProfiles())->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        (new CreateUserProfiles())->down();
-
-        $this->forge->dropTable('users', true);
+        // Rows only (Tests\Support\Table). The users table is Shield's REAL
+        // table from the once-migration and must survive: dropping it here
+        // starved every later lane of db_users.
+        if (\Tests\Support\Table::exists('user_profiles')) {
+            \Tests\Support\Table::clear('user_profiles');
+        }
 
         parent::tearDown();
     }
 
     public function testMigrationCreatesTableWithExpectedColumns(): void
     {
-        $this->assertTrue($this->conn->tableExists('user_profiles'));
+        $this->assertTrue(\Tests\Support\Table::exists('user_profiles'));
 
         $columns = $this->conn->getFieldNames('user_profiles');
 

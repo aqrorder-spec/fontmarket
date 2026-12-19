@@ -52,7 +52,7 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
             'created_at'                 => $transaction->createdAt?->format('Y-m-d H:i:s') ?? $now,
         ]);
 
-        $transactionId = (int) $builder->insertID();
+        $transactionId = (int) $this->model->db->insertID();
 
         $rows = [];
 

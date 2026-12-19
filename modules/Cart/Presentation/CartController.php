@@ -197,11 +197,11 @@ final class CartController extends Controller
             ],
             'license_option_id' => [
                 'label' => 'License option',
-                'rules' => 'required|is_natural_not_zero',
+                'rules' => 'required|is_natural_no_zero',
             ],
             'quantity' => [
                 'label' => 'Quantity',
-                'rules' => 'required|is_natural_not_zero|less_than_equal_to[' . CartRules::QUANTITY_MAX . ']',
+                'rules' => 'required|is_natural_no_zero|less_than_equal_to[' . CartRules::QUANTITY_MAX . ']',
             ],
         ];
     }

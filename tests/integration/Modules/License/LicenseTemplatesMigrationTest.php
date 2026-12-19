@@ -30,21 +30,25 @@ final class LicenseTemplatesMigrationTest extends TestCase
         parent::setUp();
 
         $this->migration = new CreateLicenseTemplates();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('license_templates')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
 
     public function testTableIsCreatedWithExpectedColumns(): void
     {
-        $this->assertTrue(db()->tableExists('license_templates'));
+        $this->assertTrue(\Tests\Support\Table::exists('license_templates'));
 
         $columns = array_column(db()->getFieldData('license_templates'), 'name');
 
@@ -166,10 +170,10 @@ final class LicenseTemplatesMigrationTest extends TestCase
         $repository = DatabaseProvider::licenseTemplateRepository();
 
         $activeId = $repository->insert(
-            LicenseTemplate::draft('Stays active', 'stays-active', 'fixture'),
+            LicenseTemplate::draft('Stays active', 'stays-active', 'fixture', []),
         );
         $inactiveId = $repository->insert(
-            LicenseTemplate::draft('To be deactivated', 'to-be-deactivated', 'fixture'),
+            LicenseTemplate::draft('To be deactivated', 'to-be-deactivated', 'fixture', []),
         );
 
         $inactive = $repository->findById($inactiveId);

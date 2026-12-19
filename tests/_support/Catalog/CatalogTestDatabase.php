@@ -44,7 +44,7 @@ final class CatalogTestDatabase
      */
     public static function ensureUsersTable(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -72,7 +72,7 @@ final class CatalogTestDatabase
      */
     public static function ensureLicenseTemplates(): void
     {
-        if (db()->tableExists('license_templates')) {
+        if (\Tests\Support\Table::exists('license_templates')) {
             return;
         }
 
@@ -84,7 +84,7 @@ final class CatalogTestDatabase
      */
     public static function ensureProductLicenseOptions(): void
     {
-        if (db()->tableExists('product_license_options')) {
+        if (\Tests\Support\Table::exists('product_license_options')) {
             return;
         }
 
@@ -94,13 +94,22 @@ final class CatalogTestDatabase
     /**
      * Full catalog staging (users + license_templates + catalog tables +
      * product_license_options) for lanes that do not use DatabaseTestTrait.
+     *
+     * Idempotent: stageAll() runs per test method (setUp) inside one shared
+     * connection, so every migration call MUST be guarded — an unguarded
+     * (new CreateCatalogTables())->up() re-ran CREATE TABLE on every setUp
+     * and exploded with "table `db_categories` already exists" (62x in the
+     * 2026-12-18 CI audit).
      */
     public static function stageAll(array $userIds): void
     {
         self::ensureUsersTable();
         self::ensureLicenseTemplates();
 
-        (new CreateCatalogTables())->up();
+        if (! \Tests\Support\Table::exists('categories')) {
+            (new CreateCatalogTables())->up();
+        }
+
         self::ensureProductLicenseOptions();
 
         self::stage($userIds);
@@ -108,15 +117,13 @@ final class CatalogTestDatabase
 
     /**
      * Tear down the full staging (reverse dependency order).
+     *
+     * Shared persistent schema: rows only, FK-safe order — tables are never
+     * dropped mid-suite (see Tests\Support\Table::truncateMaster()).
      */
     public static function regressAll(): void
     {
-        (new CreateProductLicenseOptions())->down();
-        (new CreateCatalogTables())->down();
-
-        if (db()->tableExists('license_templates')) {
-            (new CreateLicenseTemplates())->down();
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -149,6 +156,15 @@ final class CatalogTestDatabase
      */
     public static function family(string $familyName = 'Interstate Serif', array $overrides = []): int
     {
+        // Idempotent: the shared persistent schema accumulates fixture rows
+        // across tests, so a repeated family name must resolve to the
+        // existing row instead of tripping the unique name constraint.
+        $existing = db()->table('font_families')->select('id')->where('family_name', $familyName)->limit(1)->get()->getRowArray();
+
+        if ($existing !== null) {
+            return (int) $existing['id'];
+        }
+
         $row = array_merge([
             'family_name' => $familyName,
             'foundry'     => 'Ghost Foundry',
@@ -166,6 +182,14 @@ final class CatalogTestDatabase
      */
     public static function product(int $creatorId, int $familyId, string $slug, string $status = 'draft', array $overrides = []): int
     {
+        // Idempotent (slug is unique): the shared persistent schema keeps
+        // rows across tests, so a repeated slug resolves to the existing row.
+        $existing = db()->table('products')->select('id')->where('slug', $slug)->limit(1)->get()->getRowArray();
+
+        if ($existing !== null) {
+            return (int) $existing['id'];
+        }
+
         $row = array_merge([
             'creator_id'     => $creatorId,
             'font_family_id' => $familyId,

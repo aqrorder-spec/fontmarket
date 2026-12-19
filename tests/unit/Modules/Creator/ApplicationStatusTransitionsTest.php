@@ -52,6 +52,8 @@ final class ApplicationStatusTransitionsTest extends TestCase
 
     public function testUnderReviewCanApproveOrReject(): void
     {
+        $this->expectNotToPerformAssertions();
+
         TransitionGuard::assert('under_review', 'approved', ApplicationTransitions::MAP, 'test');
         TransitionGuard::assert('under_review', 'rejected', ApplicationTransitions::MAP, 'test');
     }

@@ -29,19 +29,19 @@ final class OrderTestDatabase
     {
         self::ensureUsersTable();
 
-        if (! db()->tableExists('license_templates')) {
+        if (! \Tests\Support\Table::exists('license_templates')) {
             (new CreateLicenseTemplates())->up();
         }
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             (new CreateCatalogTables())->up();
         }
 
-        if (! db()->tableExists('product_license_options')) {
+        if (! \Tests\Support\Table::exists('product_license_options')) {
             (new CreateProductLicenseOptions())->up();
         }
 
-        if (! db()->tableExists('asset_versions')) {
+        if (! \Tests\Support\Table::exists('asset_versions')) {
             (new CreateAssetTables())->up();
         }
 
@@ -53,29 +53,12 @@ final class OrderTestDatabase
     }
 
     /**
-     * Tear down the full staging (reverse dependency order).
+     * Tear down the full staging: rows only, FK-safe order (see
+     * Tests\Support\Table::truncateMaster()).
      */
     public static function regressAll(): void
     {
-        if (db()->tableExists('order_status_histories') || db()->tableExists('order_items') || db()->tableExists('orders')) {
-            (new CreateOrderTables())->down();
-        }
-
-        if (db()->tableExists('asset_versions')) {
-            (new CreateAssetTables())->down();
-        }
-
-        if (db()->tableExists('product_license_options')) {
-            (new CreateProductLicenseOptions())->down();
-        }
-
-        if (db()->tableExists('products')) {
-            (new CreateCatalogTables())->down();
-        }
-
-        if (db()->tableExists('license_templates')) {
-            (new CreateLicenseTemplates())->down();
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -83,7 +66,7 @@ final class OrderTestDatabase
      */
     public static function ensureUsersTable(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -109,7 +92,7 @@ final class OrderTestDatabase
      */
     public static function ensureOrderTables(): void
     {
-        if (db()->tableExists('orders')) {
+        if (\Tests\Support\Table::exists('orders')) {
             return;
         }
 

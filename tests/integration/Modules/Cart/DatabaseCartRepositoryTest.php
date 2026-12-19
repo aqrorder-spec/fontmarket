@@ -50,13 +50,13 @@ final class DatabaseCartRepositoryTest extends TestCase
     {
         parent::setUp();
 
-        if (! db()->tableExists('users')) {
+        if (! \Tests\Support\Table::exists('users')) {
             CatalogTestDatabase::ensureUsersTable();
         }
-        if (! db()->tableExists('license_templates')) {
+        if (! \Tests\Support\Table::exists('license_templates')) {
             CatalogTestDatabase::ensureLicenseTemplates();
         }
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             (new CreateCatalogTables())->up();
             CatalogTestDatabase::ensureProductLicenseOptions();
         }
@@ -64,7 +64,7 @@ final class DatabaseCartRepositoryTest extends TestCase
         CatalogTestDatabase::stage([7, 9]);
         CatalogTestDatabase::licenseTemplate(21);
 
-        if (! db()->tableExists('carts')) {
+        if (! \Tests\Support\Table::exists('carts')) {
             (new CreateCartTables())->up();
         }
 
@@ -76,8 +76,9 @@ final class DatabaseCartRepositoryTest extends TestCase
 
     protected function tearDown(): void
     {
-        if (db()->tableExists('cart_items')) {
-            (new CreateCartTables())->down();
+        if (\Tests\Support\Table::exists('cart_items')) {
+            \Tests\Support\Table::clear('cart_items');
+            \Tests\Support\Table::clear('carts');
         }
 
         parent::tearDown();

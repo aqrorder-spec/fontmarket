@@ -71,7 +71,7 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
             'processed_at' => $request->processedAt?->format('Y-m-d H:i:s'),
         ]);
 
-        return (int) $builder->insertID();
+        return (int) $this->model->db->insertID();
     }
 
     public function updateStatus(PayoutRequest $request): void

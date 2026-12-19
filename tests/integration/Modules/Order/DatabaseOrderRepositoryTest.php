@@ -62,9 +62,11 @@ final class DatabaseOrderRepositoryTest extends TestCase
         OrderTestDatabase::stageAll([self::BUYER_A, self::BUYER_B]);
 
         // FK parents for the item snapshot lines (products + license options).
-        $familyId     = OrderTestDatabase::family('Order Family');
-        $this->productOne = OrderTestDatabase::product(self::BUYER_B, $familyId, 'first-font');
-        $this->productTwo = OrderTestDatabase::product(self::BUYER_B, $familyId, 'second-font');
+        // products.font_family_id is UNIQUE (1:1) — one family per product.
+        $familyOne    = OrderTestDatabase::family('Order Family One');
+        $familyTwo    = OrderTestDatabase::family('Order Family Two');
+        $this->productOne = OrderTestDatabase::product(self::BUYER_B, $familyOne, 'first-font');
+        $this->productTwo = OrderTestDatabase::product(self::BUYER_B, $familyTwo, 'second-font');
         OrderTestDatabase::licenseOption($this->productOne, 1);
         OrderTestDatabase::licenseOption($this->productTwo, 2);
 
@@ -195,7 +197,7 @@ final class DatabaseOrderRepositoryTest extends TestCase
         $this->orders->insert($this->orderFixture(self::BUYER_A, 'FM-ListCheckTwo0000000002', 'k2'), []);
         $this->orders->insert($this->orderFixture(self::BUYER_B, 'FM-ListCheckThr00000000003', 'k3'), []);
 
-        $page = new PageRequest(1, 10, 'newest');
+        $page = PageRequest::of(1, 10, 'newest');
 
         $result = $this->orders->listForBuyer(self::BUYER_A, $page);
 
@@ -215,21 +217,21 @@ final class DatabaseOrderRepositoryTest extends TestCase
 
         $paid = $this->orders->listAll(
             ['status' => 'pending_payment', 'buyerId' => null, 'q' => null],
-            new PageRequest(1, 10, 'newest'),
+            PageRequest::of(1, 10, 'newest'),
         );
 
         self::assertSame(3, $paid->total);
 
         $prefixed = $this->orders->listAll(
             ['status' => null, 'buyerId' => null, 'q' => 'FM-FilterPaid'],
-            new PageRequest(1, 10, 'newest'),
+            PageRequest::of(1, 10, 'newest'),
         );
 
         self::assertSame(2, $prefixed->total);
 
         $forBuyerB = $this->orders->listAll(
             ['status' => null, 'buyerId' => self::BUYER_B, 'q' => null],
-            new PageRequest(1, 10, 'buyer'),
+            PageRequest::of(1, 10, 'buyer'),
         );
 
         self::assertSame(1, $forBuyerB->total);

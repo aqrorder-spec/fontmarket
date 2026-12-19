@@ -54,29 +54,29 @@ final class SettingsAccessTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('admin/settings')
-            ->assertStatus(403)
-            ->assertSee('Permission denied');
+        $response = $this->get('admin/settings');
+            $response->assertStatus(403);
+            $response->assertSee('Permission denied');
     }
 
     public function testBuyerPostIsForbidden(): void
     {
         $this->loginAs('buyer');
 
-        $this->post('admin/settings', $this->withCsrf($this->validPayload()))
-            ->assertStatus(403)
-            ->assertSee('Permission denied');
+        $response = $this->post('admin/settings', $this->withCsrf($this->validPayload()));
+            $response->assertStatus(403);
+            $response->assertSee('Permission denied');
     }
 
     public function testAdminGetShowsSettingsForm(): void
     {
         $this->loginAs('admin');
 
-        $this->get('admin/settings')
-            ->assertStatus(200)
-            ->assertSee('Marketplace settings')
-            ->assertSee('Marketplace.siteName')
-            ->assertSee('Reason (audit trail)');
+        $response = $this->get('admin/settings');
+        $response->assertStatus(200);
+        $response->assertSee('Marketplace settings');
+        $response->assertSee('Marketplace.siteName');
+        $response->assertSee('Reason (audit trail)');
     }
 
     public function testAdminPostBulkUpdateRedirectsWithSuccessFlash(): void
@@ -86,9 +86,9 @@ final class SettingsAccessTest extends TestCase
         $this->post('admin/settings', $this->withCsrf($this->validPayload()))->assertRedirect();
 
         // Next request renders the success flash (PRD §13.2 audited change).
-        $this->get('admin/settings')
-            ->assertStatus(200)
-            ->assertSee('Marketplace settings saved.');
+        $response = $this->get('admin/settings');
+            $response->assertStatus(200);
+            $response->assertSee('Marketplace settings saved.');
     }
 
     public function testAdminPostInvalidCurrencyRedirectsWithErrorFlash(): void
@@ -100,9 +100,9 @@ final class SettingsAccessTest extends TestCase
 
         $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
 
-        $this->get('admin/settings')
-            ->assertStatus(200)
-            ->assertSee('defaultCurrency'); // per-key failure named in the flash
+        $response = $this->get('admin/settings');
+            $response->assertStatus(200);
+            $response->assertSee('defaultCurrency'); // per-key failure named in the flash
     }
 
     public function testAdminPostMissingReasonIsRejected(): void
@@ -114,9 +114,9 @@ final class SettingsAccessTest extends TestCase
 
         $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
 
-        $this->get('admin/settings')
-            ->assertStatus(200)
-            ->assertSee('Reason');
+        $response = $this->get('admin/settings');
+            $response->assertStatus(200);
+            $response->assertSee('Reason');
     }
 
     // --------------------------------------------------------------------

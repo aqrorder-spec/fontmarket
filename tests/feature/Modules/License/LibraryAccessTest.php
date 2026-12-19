@@ -45,15 +45,22 @@ final class LibraryAccessTest extends TestCase
         parent::setUp();
 
         $this->ensurePartThreeDependencies();
+
+        // Guarded: the once-migration already created the part-3 tables for
+        // the first test; the unguarded up() collided with them.
         $this->migration = new CreateLicenseSnapshotsEntitlements();
-        $this->migration->up();
+
+        if (! \Tests\Support\Table::exists('entitlements')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only, FK-safe child-first. Dropping the tables here starved
+        // every later lane (557 tests hit "no such table: db_entitlements").
+        \Tests\Support\Table::clear('entitlements');
+        \Tests\Support\Table::clear('license_snapshots');
 
         parent::tearDown();
     }
@@ -78,11 +85,11 @@ final class LibraryAccessTest extends TestCase
         $buyerId = $this->loginAs('buyer');
         $entitlementId = $this->seedEntitlementFor($buyerId);
 
-        $this->get('account/library')
-            ->assertStatus(200)
-            ->assertSee('Product 201')
-            ->assertSee('FM-2026-0001')
-            ->assertSee('Active');
+        $response = $this->get('account/library');
+        $response->assertStatus(200);
+        $response->assertSee('Product 201');
+        $response->assertSee('FM-2026-0001');
+        $response->assertSee('Active');
     }
 
     public function testBuyerDetailRendersFrozenLicenseTerms(): void
@@ -90,11 +97,11 @@ final class LibraryAccessTest extends TestCase
         $buyerId = $this->loginAs('buyer');
         $entitlementId = $this->seedEntitlementFor($buyerId);
 
-        $this->get('account/library/' . $entitlementId)
-            ->assertStatus(200)
-            ->assertSee('Desktop Commercial')
-            ->assertSee('Usage limits')
-            ->assertSee('File downloads land with the delivery module', false);
+        $response = $this->get('account/library/' . $entitlementId);
+        $response->assertStatus(200);
+        $response->assertSee('Desktop Commercial');
+        $response->assertSee('Usage limits');
+        $response->assertSee('File downloads land with the delivery module', false);
     }
 
     public function testBuyerReceiptCarriesVerificationHash(): void
@@ -104,11 +111,11 @@ final class LibraryAccessTest extends TestCase
 
         $expectedHash = hash('sha256', implode('|', ['FM-2026-0001', (string) $entitlementId, 'v1', '1250000']));
 
-        $this->get('account/library/' . $entitlementId . '/receipt')
-            ->assertStatus(200)
-            ->assertSee('License receipt')
-            ->assertSee('Verification')
-            ->assertSee($expectedHash);
+        $response = $this->get('account/library/' . $entitlementId . '/receipt');
+        $response->assertStatus(200);
+        $response->assertSee('License receipt');
+        $response->assertSee('Verification');
+        $response->assertSee($expectedHash);
     }
 
     public function testOtherBuyerDetailRenders404(): void
@@ -194,6 +201,8 @@ final class LibraryAccessTest extends TestCase
             'idempotency_key' => 'feature-' . $buyerId,
             'placed_at'      => '2026-12-18 12:00:00',
             'paid_at'        => '2026-12-18 12:05:00',
+            'created_at'     => '2026-12-18 12:00:00',
+            'updated_at'     => '2026-12-18 12:00:00',
         ]);
 
         $orderId = (int) db()->insertID();
@@ -219,6 +228,7 @@ final class LibraryAccessTest extends TestCase
             'fee_minor'          => 0,
             'total_minor'        => 1250000,
             'quantity'           => 1,
+            'created_at'         => '2026-12-18 12:00:00',
         ]);
 
         $orderItemId = (int) db()->insertID();
@@ -237,6 +247,7 @@ final class LibraryAccessTest extends TestCase
             'currency'           => 'USD',
             'price_minor'        => 1250000,
             'template_version'   => 'v1',
+            'created_at'         => '2026-12-18 12:00:00',
         ]);
 
         db()->table('entitlements')->insert([
@@ -263,7 +274,7 @@ final class LibraryAccessTest extends TestCase
     {
         $forge = \Config\Database::forge();
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             $forge->addField([
                 'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
                 'slug' => ['type' => 'VARCHAR', 'constraint' => 191],
@@ -274,7 +285,7 @@ final class LibraryAccessTest extends TestCase
             db()->table('products')->insert(['id' => 201, 'slug' => 'product-201']);
         }
 
-        if (! db()->tableExists('asset_versions')) {
+        if (! \Tests\Support\Table::exists('asset_versions')) {
             $forge->addField([
                 'id' => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
             ]);
@@ -284,7 +295,7 @@ final class LibraryAccessTest extends TestCase
             db()->table('asset_versions')->insert(['id' => 41]);
         }
 
-        if (! db()->tableExists('license_templates')) {
+        if (! \Tests\Support\Table::exists('license_templates')) {
             $forge->addField([
                 'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
                 'name' => ['type' => 'VARCHAR', 'constraint' => 191],
@@ -295,7 +306,7 @@ final class LibraryAccessTest extends TestCase
             db()->table('license_templates')->insert(['id' => 1, 'name' => 'Desktop Commercial']);
         }
 
-        if (! db()->tableExists('product_license_options')) {
+        if (! \Tests\Support\Table::exists('product_license_options')) {
             $forge->addField([
                 'id'                 => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
                 'product_id'         => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
@@ -307,7 +318,7 @@ final class LibraryAccessTest extends TestCase
             db()->table('product_license_options')->insert(['id' => 11, 'product_id' => 201, 'license_template_id' => 1]);
         }
 
-        if (! db()->tableExists('orders')) {
+        if (! \Tests\Support\Table::exists('orders')) {
             $forge->addField([
                 'id'             => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
                 'order_number'   => ['type' => 'VARCHAR', 'constraint' => 50],
@@ -327,7 +338,7 @@ final class LibraryAccessTest extends TestCase
             $forge->createTable('orders', true);
         }
 
-        if (! db()->tableExists('order_items')) {
+        if (! \Tests\Support\Table::exists('order_items')) {
             $forge->addField([
                 'id'                 => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
                 'order_id'           => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],

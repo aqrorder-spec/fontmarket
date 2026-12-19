@@ -38,6 +38,10 @@ final class UploadStatusTransitionsTest extends TestCase
 
     public function testSuccessPathWalksExactlyThePrdLifecycle(): void
     {
+        // TransitionGuard::assert() verifies legality by THROWING (void API);
+        // the expectation below keeps phpunit's risky-test gate satisfied.
+        $this->expectNotToPerformAssertions();
+
         $path = [
             ['initiated', 'uploading'],
             ['uploading', 'uploaded'],
@@ -54,6 +58,8 @@ final class UploadStatusTransitionsTest extends TestCase
 
     public function testPrdFailPathsAreLegal(): void
     {
+        $this->expectNotToPerformAssertions();
+
         // PRD §6.8: uploading -> failed; scanning -> rejected;
         // validated -> rejected (integrity/metadata check failed).
         TransitionGuard::assert('uploading', 'failed', UploadTransitions::MAP, 'test');

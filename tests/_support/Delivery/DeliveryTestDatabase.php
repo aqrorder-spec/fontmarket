@@ -37,23 +37,23 @@ final class DeliveryTestDatabase
     {
         self::ensureUsersTable();
 
-        if (! db()->tableExists('license_templates')) {
+        if (! \Tests\Support\Table::exists('license_templates')) {
             (new CreateLicenseTemplates())->up();
         }
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             (new CreateCatalogTables())->up();
         }
 
-        if (! db()->tableExists('product_license_options')) {
+        if (! \Tests\Support\Table::exists('product_license_options')) {
             (new CreateProductLicenseOptions())->up();
         }
 
-        if (! db()->tableExists('asset_versions')) {
+        if (! \Tests\Support\Table::exists('asset_versions')) {
             (new CreateAssetTables())->up();
         }
 
-        if (! db()->tableExists('entitlements')) {
+        if (! \Tests\Support\Table::exists('entitlements')) {
             // entitlements (+ license_snapshots) exist before the delivery
             // FK DDL references them.
             (new CreateLicenseSnapshotsEntitlements())->up();
@@ -67,33 +67,12 @@ final class DeliveryTestDatabase
     }
 
     /**
-     * Tear down the full staging (reverse dependency order).
+     * Tear down the full staging: rows only, FK-safe order (see
+     * Tests\Support\Table::truncateMaster()).
      */
     public static function regressAll(): void
     {
-        if (db()->tableExists('download_events') || db()->tableExists('download_grants')) {
-            (new CreateDeliveryTables())->down();
-        }
-
-        if (db()->tableExists('entitlements') || db()->tableExists('license_snapshots')) {
-            (new CreateLicenseSnapshotsEntitlements())->down();
-        }
-
-        if (db()->tableExists('asset_versions')) {
-            (new CreateAssetTables())->down();
-        }
-
-        if (db()->tableExists('product_license_options')) {
-            (new CreateProductLicenseOptions())->down();
-        }
-
-        if (db()->tableExists('products')) {
-            (new CreateCatalogTables())->down();
-        }
-
-        if (db()->tableExists('license_templates')) {
-            (new CreateLicenseTemplates())->down();
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -101,7 +80,7 @@ final class DeliveryTestDatabase
      */
     public static function ensureUsersTable(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -127,7 +106,7 @@ final class DeliveryTestDatabase
      */
     public static function ensureDeliveryTables(): void
     {
-        if (db()->tableExists('download_grants')) {
+        if (\Tests\Support\Table::exists('download_grants')) {
             return;
         }
 
@@ -172,7 +151,7 @@ final class DeliveryTestDatabase
         db()->table('asset_versions')->insert([
             'asset_id'    => $assetId,
             'version_no'  => 1,
-            'object_key'  => sprintf('private/m/delivery-%d.otf', $assetId),
+            'object_key'  => sprintf('private/dlv%018d.otf', $assetId % 10**18),
             'status'      => 'ready',
             'uploaded_by' => $uploaderId,
             'created_at'  => '2026-12-18 10:00:00',
@@ -198,7 +177,7 @@ final class DeliveryTestDatabase
             'entitlement_id'  => $entitlementId,
             'buyer_id'        => $buyerId,
             'asset_version_id' => $assetVersionId,
-            'object_key'      => sprintf('private/m/delivery-grant.otf'),
+            'object_key'      => 'private/delivery-grant-00000001.otf',
             'delivery_mode'   => 'proxied',
             'url'             => null,
             'status'          => 'issued',

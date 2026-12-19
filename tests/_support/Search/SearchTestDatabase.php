@@ -14,7 +14,7 @@ namespace Tests\Support\Search;
  * assumptions being tested).
  *
  * The stand-in columns mirror EXACTLY the Catalog migration
- * 2026-12-18-0200_CreateCatalogTables.php (reconciled): products carry
+ * 2026-12-18-020000_CreateCatalogTables.php (reconciled): products carry
  * font_family_id + price_amount_minor; family_name/foundry live in
  * font_families; classification lives in font_metadata (keyed by
  * font_family_id); font_styles are keyed by font_family_id.
@@ -32,7 +32,7 @@ final class SearchTestDatabase
     {
         $forge = \Config\Database::forge();
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             $forge->addField([
                 'id'                 => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'creator_id'         => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
@@ -52,7 +52,7 @@ final class SearchTestDatabase
             $forge->createTable('products', true);
         }
 
-        if (! db()->tableExists('font_families')) {
+        if (! \Tests\Support\Table::exists('font_families')) {
             $forge->addField([
                 'id'          => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'family_name' => ['type' => 'VARCHAR', 'constraint' => 191],
@@ -62,7 +62,7 @@ final class SearchTestDatabase
             $forge->createTable('font_families', true);
         }
 
-        if (! db()->tableExists('font_metadata')) {
+        if (! \Tests\Support\Table::exists('font_metadata')) {
             $forge->addField([
                 'id'             => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'font_family_id' => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
@@ -72,7 +72,7 @@ final class SearchTestDatabase
             $forge->createTable('font_metadata', true);
         }
 
-        if (! db()->tableExists('categories')) {
+        if (! \Tests\Support\Table::exists('categories')) {
             $forge->addField([
                 'id'   => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'slug' => ['type' => 'VARCHAR', 'constraint' => 191],
@@ -82,7 +82,7 @@ final class SearchTestDatabase
             $forge->createTable('categories', true);
         }
 
-        if (! db()->tableExists('product_category_map')) {
+        if (! \Tests\Support\Table::exists('product_category_map')) {
             $forge->addField([
                 'product_id'  => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
                 'category_id' => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
@@ -90,7 +90,7 @@ final class SearchTestDatabase
             $forge->createTable('product_category_map', true);
         }
 
-        if (! db()->tableExists('tags')) {
+        if (! \Tests\Support\Table::exists('tags')) {
             $forge->addField([
                 'id'   => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'slug' => ['type' => 'VARCHAR', 'constraint' => 191],
@@ -100,7 +100,7 @@ final class SearchTestDatabase
             $forge->createTable('tags', true);
         }
 
-        if (! db()->tableExists('product_tag_map')) {
+        if (! \Tests\Support\Table::exists('product_tag_map')) {
             $forge->addField([
                 'product_id' => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
                 'tag_id'     => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
@@ -108,7 +108,7 @@ final class SearchTestDatabase
             $forge->createTable('product_tag_map', true);
         }
 
-        if (! db()->tableExists('font_styles')) {
+        if (! \Tests\Support\Table::exists('font_styles')) {
             $forge->addField([
                 'id'             => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true, 'auto_increment' => true],
                 'font_family_id' => ['type' => 'INT', 'constraint' => 9, 'unsigned' => true],
@@ -120,22 +120,14 @@ final class SearchTestDatabase
     }
 
     /**
-     * Drop the stand-in tables (feature-test teardown).
+     * Clear the staged rows (feature-test teardown). Tables themselves stay:
+     * the shared persistent schema owns them; rows are cleared FK-safe via
+     * Tests\Support\Table::truncateMaster() (a DDL drop here would abort
+     * partway under foreign_keys=ON and strand later lanes without tables).
      */
     public static function dropTables(): void
     {
-        $forge = \Config\Database::forge();
-
-        $tables = [
-            'font_styles', 'product_tag_map', 'tags', 'product_category_map',
-            'categories', 'font_metadata', 'font_families', 'products',
-        ];
-
-        foreach ($tables as $table) {
-            if (db()->tableExists($table)) {
-                $forge->dropTable($table, true);
-            }
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -154,12 +146,14 @@ final class SearchTestDatabase
             'id'          => $familyId,
             'family_name' => sprintf('Family %d', $id),
             'foundry'     => 'Foundry One',
+            'created_at'  => '2026-12-18 10:00:00',
+            'updated_at'  => '2026-12-18 10:00:00',
         ];
 
         $metadataRow = [
-            'id'             => $familyId,
-            'font_family_id' => $familyId,
-            'classification' => null,
+            'id'              => $familyId,
+            'font_family_id'  => $familyId,
+            'classification'  => $overrides['classification'] ?? 'sans',
         ];
 
         $productRow = [
@@ -207,18 +201,24 @@ final class SearchTestDatabase
     public static function category(int $id, string $slug): void
     {
         db()->table('categories')->insert([
-            'id'   => $id,
-            'slug' => $slug,
-            'name' => $slug,
+            'id'         => $id,
+            'slug'       => $slug,
+            'name'       => $slug,
+            'is_active'  => 1,
+            'created_at' => '2026-12-18 10:00:00',
+            'updated_at' => '2026-12-18 10:00:00',
         ]);
     }
 
     public static function tag(int $id, string $slug): void
     {
         db()->table('tags')->insert([
-            'id'   => $id,
-            'slug' => $slug,
-            'name' => $slug,
+            'id'         => $id,
+            'slug'       => $slug,
+            'name'       => $slug,
+            'is_active'  => 1,
+            'created_at' => '2026-12-18 10:00:00',
+            'updated_at' => '2026-12-18 10:00:00',
         ]);
     }
 

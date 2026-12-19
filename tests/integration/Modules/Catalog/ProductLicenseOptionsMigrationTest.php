@@ -29,17 +29,23 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
         CatalogTestDatabase::ensureUsersTable();
         CatalogTestDatabase::ensureLicenseTemplates();
 
-        (new CreateCatalogTables())->up();
+        if (! \Tests\Support\Table::exists('categories')) {
+            (new CreateCatalogTables())->up();
+        }
 
         $this->migration = new CreateProductLicenseOptions();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('product_license_options')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
         if ($this->migration !== null) {
             $this->migration->down();
-            (new CreateCatalogTables())->down();
+            \Tests\Support\Table::truncateMaster();
         }
 
         parent::tearDown();
@@ -47,7 +53,7 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
 
     public function testTableIsCreatedWithExpectedColumns(): void
     {
-        self::assertTrue(db()->tableExists('product_license_options'));
+        self::assertTrue(\Tests\Support\Table::exists('product_license_options'));
 
         $names = array_map(
             static fn (object $field): string => $field->name,

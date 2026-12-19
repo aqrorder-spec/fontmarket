@@ -85,7 +85,7 @@ final class ProductVersionRepositoryTest extends TestCase
             ));
         }
 
-        $page = $this->versions->listByProduct($productId, new PageRequest(1, 2, 'id'));
+        $page = $this->versions->listByProduct($productId, PageRequest::of(1, 2, 'id'));
 
         self::assertSame(5, $page->total);
         self::assertCount(2, $page->items);
@@ -97,7 +97,7 @@ final class ProductVersionRepositoryTest extends TestCase
 
         self::assertSame([5, 4], $versionsListed, 'History is newest-first.');
 
-        $secondPage = $this->versions->listByProduct($productId, new PageRequest(2, 2, 'id'));
+        $secondPage = $this->versions->listByProduct($productId, PageRequest::of(2, 2, 'id'));
 
         self::assertSame([3, 2], array_map(
             static fn (ProductVersion $row): int => $row->version,

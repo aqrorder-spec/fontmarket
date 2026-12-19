@@ -12,8 +12,8 @@ use CodeIgniter\Filters\InvalidChars;
 use CodeIgniter\Filters\PageCache;
 use CodeIgniter\Filters\PerformanceMetrics;
 use CodeIgniter\Filters\SecureHeaders;
-use CodeIgniter\Shield\Filters\NoAuth;
 use CodeIgniter\Shield\Filters\SessionAuth;
+use App\Filters\NoAuth;
 use Common\Filter\ActorContextFilter;
 
 /**

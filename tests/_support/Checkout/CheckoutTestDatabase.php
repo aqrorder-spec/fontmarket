@@ -32,14 +32,13 @@ final class CheckoutTestDatabase
     }
 
     /**
-     * Tear down the staging (checkout_sessions first, then the users
-     * stand-in — other modules' test lanes may still hold rows there).
+     * Tear down the staging: rows only, FK-safe order (see
+     * Tests\Support\Table::truncateMaster() — tables are never dropped
+     * mid-suite under the shared persistent schema).
      */
     public static function regressAll(): void
     {
-        if (db()->tableExists('checkout_sessions')) {
-            (new CreateCheckoutSessions())->down();
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -47,7 +46,7 @@ final class CheckoutTestDatabase
      */
     public static function ensureUsersTable(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 
@@ -73,7 +72,7 @@ final class CheckoutTestDatabase
      */
     public static function ensureCheckoutSessionsTable(): void
     {
-        if (db()->tableExists('checkout_sessions')) {
+        if (\Tests\Support\Table::exists('checkout_sessions')) {
             return;
         }
 

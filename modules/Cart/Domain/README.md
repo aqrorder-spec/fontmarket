@@ -3,7 +3,7 @@
 ## Tables owned (CHK-001..006; PRD §6.5)
 
 Two tables, created by `modules/Cart/Database/Migrations/
-2026-12-18-0500_CreateCartTables.php` (fixed PLAN.md §3 order — after
+2026-12-18-050000_CreateCartTables.php` (fixed PLAN.md §3 order — after
 products/product_license_options so the FK targets exist):
 
 - `carts` — one row per user (UNIQUE `user_id`), plus the currency resolved

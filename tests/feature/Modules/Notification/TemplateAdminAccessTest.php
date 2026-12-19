@@ -43,14 +43,18 @@ final class TemplateAdminAccessTest extends TestCase
         parent::setUp();
 
         $this->migration = new CreateNotificationTables();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('notification_attempts')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -69,9 +73,9 @@ final class TemplateAdminAccessTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('admin/notifications/templates')
-            ->assertStatus(403)
-            ->assertSee('Permission denied');
+        $response = $this->get('admin/notifications/templates');
+            $response->assertStatus(403);
+            $response->assertSee('Permission denied');
     }
 
     public function testBuyerUpsertIsForbidden(): void
@@ -93,9 +97,9 @@ final class TemplateAdminAccessTest extends TestCase
     {
         $this->loginAs('admin');
 
-        $this->get('admin/notifications/templates')
-            ->assertStatus(200)
-            ->assertSee('Notification templates');
+        $response = $this->get('admin/notifications/templates');
+            $response->assertStatus(200);
+            $response->assertSee('Notification templates');
     }
 
     public function testAdminUpsertPersistsTemplateAndRedirects(): void

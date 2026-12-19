@@ -59,7 +59,10 @@ final class FinanceRepositoryTest extends TestCase
 
     protected function tearDown(): void
     {
-        DatabaseProvider::regress();
+        // Rows only, FK-safe (Tests\Support\Table::truncateMaster). The
+        // runner-based DatabaseProvider::regress() reverts the WHOLE batch —
+        // it wiped the shared schema for every later test.
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -222,8 +225,8 @@ final class FinanceRepositoryTest extends TestCase
 
         self::assertSame('approved', $approved->status);
         self::assertSame(42, $approved->approvedBy);
-        self::assertSame(1, $requests->listForCreator(self::CREATOR_ID, new PageRequest(1, 10, 'newest'))->total);
-        self::assertSame(1, $requests->listByStatus('approved', new PageRequest(1, 10, 'newest'))->total);
+        self::assertSame(1, $requests->listForCreator(self::CREATOR_ID, PageRequest::of(1, 10, 'newest'))->total);
+        self::assertSame(1, $requests->listByStatus('approved', PageRequest::of(1, 10, 'newest'))->total);
     }
 
     public function testCreatorStatementFindByPeriod(): void
@@ -250,7 +253,7 @@ final class FinanceRepositoryTest extends TestCase
         self::assertNotNull($found, 'The (creator, period, currency) UNIQUE probe finds the statement (FIN-003 idempotency).');
         self::assertSame($statementId, $found->id);
         self::assertSame(8500, $found->payableMinor, 'payable is computed at generation: gross - fee - refund.');
-        self::assertSame(1, $statements->listForCreator(self::CREATOR_ID, new PageRequest(1, 10, 'newest'))->total);
+        self::assertSame(1, $statements->listForCreator(self::CREATOR_ID, PageRequest::of(1, 10, 'newest'))->total);
     }
 
     public function testPayoutTransactionLifecycleAndReconciliation(): void

@@ -62,15 +62,22 @@ final class AnalyticsAccessTest extends TestCase
     {
         parent::setUp();
 
+        // Fresh analytics table per test (empty-state assertions). Guarded:
+        // the once-migration already created the table for the FIRST test;
+        // tearDown drops it, so later tests re-create it here.
         $this->migration = new CreateAnalyticsTables();
-        $this->migration->up();
+
+        if (! \Tests\Support\Table::exists('analytics_events')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only — never DROP: the feature Analytics lane's old drop left
+        // later lanes (Search page rendering reads analytics) 500-ing on a
+        // missing analytics_events table.
+        \Tests\Support\Table::clear('analytics_events');
 
         parent::tearDown();
     }
@@ -84,19 +91,19 @@ final class AnalyticsAccessTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('admin/analytics')
-            ->assertStatus(403)
-            ->assertSee('Permission denied');
+        $response = $this->get('admin/analytics');
+            $response->assertStatus(403);
+            $response->assertSee('Permission denied');
     }
 
     public function testAdminSeesDashboardWithEmptyStates(): void
     {
         $this->loginAs('admin');
 
-        $this->get('admin/analytics')
-            ->assertStatus(200)
-            ->assertSee('Analytics')
-            ->assertSee('No analytics events recorded yet.');
+        $response = $this->get('admin/analytics');
+        $response->assertStatus(200);
+        $response->assertSee('Analytics');
+        $response->assertSee('No analytics events recorded yet.');
     }
 
     /**

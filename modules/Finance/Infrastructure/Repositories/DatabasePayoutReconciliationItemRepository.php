@@ -40,7 +40,7 @@ final class DatabasePayoutReconciliationItemRepository implements PayoutReconcil
             'created_at'           => $item->createdAt?->format('Y-m-d H:i:s') ?? $this->clock->nowString(),
         ]);
 
-        return (int) $builder->insertID();
+        return (int) $this->model->db->insertID();
     }
 
     public function find(int $id): ?PayoutReconciliationItem

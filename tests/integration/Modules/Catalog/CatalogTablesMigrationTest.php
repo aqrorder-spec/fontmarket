@@ -31,14 +31,18 @@ final class CatalogTablesMigrationTest extends TestCase
         CatalogTestDatabase::ensureUsersTable();
 
         $this->migration = new CreateCatalogTables();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('categories')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -50,7 +54,7 @@ final class CatalogTablesMigrationTest extends TestCase
             'products', 'product_category_map', 'product_tag_map', 'product_versions',
         ] as $table) {
             self::assertTrue(
-                db()->tableExists($table),
+                \Tests\Support\Table::exists($table),
                 sprintf('Table %s must be created by the Catalog migration.', $table),
             );
         }
@@ -209,7 +213,7 @@ final class CatalogTablesMigrationTest extends TestCase
         // products exists, is writable, and the platform is not MySQL.
         $platform = (string) db()->getPlatform();
 
-        self::assertTrue(db()->tableExists('products'));
+        self::assertTrue(\Tests\Support\Table::exists('products'));
 
         if (! str_starts_with($platform, 'MySQL')) {
             // SQLite lane: the guard branch skipped the MySQL-only DDL;

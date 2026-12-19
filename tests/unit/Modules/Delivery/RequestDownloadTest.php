@@ -161,7 +161,7 @@ final class RequestDownloadTest extends TestCase
         self::assertSame(self::ENTITLEMENT, (int) $grantRow['entitlement_id']);
         self::assertSame(self::BUYER, (int) $grantRow['buyer_id']);
         self::assertSame(self::ASSET_VERSION, (int) $grantRow['asset_version_id']);
-        self::assertSame('private/m/delivery-unit.otf', $grantRow['object_key'], 'Object key resolved server-side.');
+        self::assertSame('private/2fJ7xKq9vBq2T3wR1mN5aB.otf', $grantRow['object_key'], 'Object key resolved server-side.');
         self::assertSame('2026-12-18 10:05:00', $grantRow['expires_at']);
 
         self::assertCount(1, $this->events->rows());
@@ -249,7 +249,7 @@ final class RequestDownloadTest extends TestCase
             id: self::ASSET_VERSION,
             assetId: 1,
             versionNo: 1,
-            objectKey: ObjectKey::fromString('private/m/delivery-unit.otf'),
+            objectKey: ObjectKey::fromString('private/2fJ7xKq9vBq2T3wR1mN5aB.otf'),
             status: UploadStatus::READY,
             checksumSha256: null,
             sizeBytes: null,

@@ -87,7 +87,7 @@ final class DatabaseCommissionRuleRepository implements CommissionRuleRepository
             'updated_at'        => $now,
         ]);
 
-        return (int) $builder->insertID();
+        return (int) $this->model->db->insertID();
     }
 
     public function update(CommissionRule $rule): void

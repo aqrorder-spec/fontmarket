@@ -48,6 +48,15 @@ final class PageRequest
         return new self($page, $perPage, $sort);
     }
 
+    /**
+     * Direct construction for non-HTTP callers (tests, background queries)
+     * that already resolved page/perPage/sort and do not need query parsing.
+     */
+    public static function of(int $page, int $perPage, string $sort): self
+    {
+        return new self($page, $perPage, $sort);
+    }
+
     public function offset(): int
     {
         return ($this->page - 1) * $this->perPage;

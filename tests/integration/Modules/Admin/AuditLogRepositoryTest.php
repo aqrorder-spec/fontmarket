@@ -17,7 +17,7 @@ use Tests\Support\TestCase;
  *
  * Runs against the SQLite in-memory `tests` group (Config\Database::$tests)
  * with the Admin module migration
- * 2026-12-18-1500_CreateAuditLogs.php (namespace-scoped migration runner —
+ * 2026-12-18-150000_CreateAuditLogs.php (namespace-scoped migration runner —
  * no Shield/users tables are needed: audit_logs has no foreign keys by
  * design, the trail survives the referenced rows).
  *
@@ -33,14 +33,23 @@ final class AuditLogRepositoryTest extends TestCase
     protected $DBGroup = 'tests';
 
     /**
-     * Migrate + refresh the schema for every test: the Admin namespace
-     * carries exactly ONE migration (CreateAuditLogs).
+     * The Admin namespace carries exactly ONE migration (CreateAuditLogs);
+     * the table comes from the shared once-migration, and each test starts
+     * from an empty audit_logs (the old $refresh=true wiped the WHOLE shared
+     * schema on every setUp — see tests/_support/TestCase.php).
      */
     protected $migrate     = true;
     protected $migrateOnce = false;
-    protected $refresh     = true;
+    protected $refresh     = false;
     protected $namespace   = 'Modules\Admin';
     protected $seed        = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        \Tests\Support\Table::clear('audit_logs');
+    }
 
     private DatabaseAuditLogRepository $repository;
 

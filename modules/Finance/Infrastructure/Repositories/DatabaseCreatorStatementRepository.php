@@ -49,7 +49,7 @@ final class DatabaseCreatorStatementRepository implements CreatorStatementReposi
             'updated_at'     => $now,
         ]);
 
-        return (int) $builder->insertID();
+        return (int) $this->model->db->insertID();
     }
 
     public function find(int $id): ?CreatorStatement

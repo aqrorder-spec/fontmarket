@@ -28,16 +28,25 @@ final class PaymentTestDatabase
 
         self::ensurePaymentTables();
     }
+    /**
+     * Order row fixture for the Payment lane (delegates to the Order lane
+     * helper so call sites stay uniform across lanes).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function order(int $buyerId, string $orderNumber, array $overrides = []): int
+    {
+        return OrderTestDatabase::order($buyerId, $orderNumber, $overrides);
+    }
+
 
     /**
-     * Tear down the full staging (reverse dependency order: payment
-     * tables first, then the Order lane regress).
+     * Tear down the full staging: rows only, FK-safe order (see
+     * Tests\Support\Table::truncateMaster()).
      */
     public static function regressAll(): void
     {
-        self::regressPaymentTables();
-
-        OrderTestDatabase::regressAll();
+        \Tests\Support\Table::truncateMaster();
     }
 
     /**
@@ -45,7 +54,7 @@ final class PaymentTestDatabase
      */
     public static function ensurePaymentTables(): void
     {
-        if (db()->tableExists('payment_attempts')) {
+        if (\Tests\Support\Table::exists('payment_attempts')) {
             return;
         }
 
@@ -53,18 +62,11 @@ final class PaymentTestDatabase
     }
 
     /**
-     * Drop the Payment module tables (reverse of up()).
+     * Clear the Payment module rows (part of the FK-safe master list).
      */
     public static function regressPaymentTables(): void
     {
-        if (
-            db()->tableExists('refunds')
-            || db()->tableExists('payment_webhook_events')
-            || db()->tableExists('payment_transactions')
-            || db()->tableExists('payment_attempts')
-        ) {
-            (new CreatePaymentTables())->down();
-        }
+        \Tests\Support\Table::truncateMaster();
     }
 
     // ------------------------------------------------------------------

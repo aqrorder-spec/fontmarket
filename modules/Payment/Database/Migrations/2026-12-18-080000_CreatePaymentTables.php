@@ -259,7 +259,11 @@ final class CreatePaymentTables extends Migration
         $this->forge->addPrimaryKey('id');
         $this->forge->addUniqueKey('provider_event_id');
         $this->forge->addKey('provider');
-        $this->forge->addKey('provider_event_id');
+        // NOTE: no separate plain addKey('provider_event_id') — SQLite (and
+        // MySQL) derive the index name from the column, so a plain key and a
+        // unique key over the SAME column collide ("index
+        // payment_webhook_events_provider_event_id already exists"). The
+        // unique key already covers lookups by that column.
         $this->forge->createTable('payment_webhook_events');
 
         // ----------------------------------------------------------------

@@ -42,13 +42,16 @@ final class RegisterLoginFlowTest extends TestCase
     {
         parent::setUp();
 
-        // Identity migration (module namespace — applied explicitly).
-        (new CreateUserProfiles())->up();
+        // Identity migration (module namespace — applied explicitly,
+        // guarded: the once-migration may already have created it).
+        if (! \Tests\Support\Table::exists('user_profiles')) {
+            (new CreateUserProfiles())->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        (new CreateUserProfiles())->down();
+        \Tests\Support\Table::clear('user_profiles');
 
         parent::tearDown();
     }

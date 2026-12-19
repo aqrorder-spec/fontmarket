@@ -14,6 +14,17 @@ final class ExampleDatabaseTest extends CIUnitTestCase
 
     protected $seed = ExampleSeeder::class;
 
+    // Re-seed every setUp: TestCase::tearDown truncates module rows for
+    // per-test isolation, so the factories rows must come back each test.
+    protected $seedOnce = false;
+
+    /**
+     * The framework default is refresh=true, whose regress(0) wipes the
+     * ENTIRE shared schema on every setUp (see tests/_support/TestCase.php);
+     * the shared persistent schema is owned by the once-migration.
+     */
+    protected $refresh = false;
+
     public function testModelFindAll(): void
     {
         $model = new ExampleModel();

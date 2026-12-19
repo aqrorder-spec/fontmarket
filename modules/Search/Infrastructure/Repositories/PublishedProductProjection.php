@@ -23,7 +23,7 @@ use Modules\Search\Domain\ValueObjects\SearchTerm;
  *
  * ALL Catalog table/column assumptions live in this file as constants —
  * the single reconciliation point with the Catalog module's migration
- * (RECONCILED 2026-12-18 against 2026-12-18-0200_CreateCatalogTables.php):
+ * (RECONCILED 2026-12-18 against 2026-12-18-020000_CreateCatalogTables.php):
  *   products(id, creator_id, font_family_id, slug, display_name,
  *            short_description, full_description, price_amount_minor,
  *            currency, status, published_at)

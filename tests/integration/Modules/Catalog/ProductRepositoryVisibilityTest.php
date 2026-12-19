@@ -48,7 +48,7 @@ final class ProductRepositoryVisibilityTest extends TestCase
     {
         $this->stageProductMatrix();
 
-        $page = $this->products->listPublished([], new PageRequest(1, 24, 'newest'));
+        $page = $this->products->listPublished([], PageRequest::of(1, 24, 'newest'));
 
         $statuses = array_map(
             static fn (array $row): string => (string) $row['status'],
@@ -102,7 +102,7 @@ final class ProductRepositoryVisibilityTest extends TestCase
                 ProductStatus::UNDER_REVIEW->value,
                 ProductStatus::SUSPENDED->value,
             ],
-            new PageRequest(1, 24, 'updated'),
+            PageRequest::of(1, 24, 'updated'),
         );
 
         $statuses = array_map(
@@ -127,7 +127,7 @@ final class ProductRepositoryVisibilityTest extends TestCase
     {
         $this->stageProductMatrix();
 
-        $page = $this->products->listByCreator(self::CREATOR, new PageRequest(1, 24, 'updated'));
+        $page = $this->products->listByCreator(self::CREATOR, PageRequest::of(1, 24, 'updated'));
 
         // CAT-001: the creator sees own drafts and everything else.
         self::assertSame(9, $page->total);
@@ -143,7 +143,7 @@ final class ProductRepositoryVisibilityTest extends TestCase
 
         $page = $this->products->listByCreator(
             self::CREATOR,
-            new PageRequest(1, 24, 'updated'),
+            PageRequest::of(1, 24, 'updated'),
             [ProductStatus::DRAFT->value],
         );
 

@@ -39,7 +39,7 @@ final class CreatorTablesMigrationTest extends TestCase
     {
         foreach (['creator_applications', 'creator_profiles', 'creator_stores', 'creator_payout_profiles'] as $table) {
             self::assertTrue(
-                db()->tableExists($table),
+                \Tests\Support\Table::exists($table),
                 sprintf('Table %s must be created by the Creator migration.', $table),
             );
         }
@@ -179,19 +179,21 @@ final class CreatorTablesMigrationTest extends TestCase
         self::assertTrue($violated, 'Exactly one payout profile per user (CRT-005).');
     }
 
-    public function testDatabaseProviderRegressDropsCreatorTables(): void
+    public function testDatabaseProviderMigrateCreatesCreatorTables(): void
     {
         // Sanity: the provider drives the same migration set as the trait.
         DatabaseProvider::migrate();
 
-        self::assertTrue(db()->tableExists('creator_applications'));
+        self::assertTrue(\Tests\Support\Table::exists('creator_applications'));
+        self::assertTrue(\Tests\Support\Table::exists('creator_profiles'));
+        self::assertTrue(\Tests\Support\Table::exists('creator_stores'));
+        self::assertTrue(\Tests\Support\Table::exists('creator_payout_profiles'));
 
-        DatabaseProvider::regress();
-
-        self::assertFalse(db()->tableExists('creator_applications'));
-        self::assertFalse(db()->tableExists('creator_profiles'));
-        self::assertFalse(db()->tableExists('creator_stores'));
-        self::assertFalse(db()->tableExists('creator_payout_profiles'));
+        // NOTE: the regress() half of this check was removed — the runner-level
+        // regress is BATCH-GLOBAL (MigrationRunner::regress() nulls its own
+        // namespace), so exercising it mid-suite wipes the shared schema for
+        // every later test (2026-12-19 CI audit). Row cleanup is exercised
+        // through Tests\Support\Table::truncateMaster() instead.
     }
 
     /**
@@ -199,7 +201,7 @@ final class CreatorTablesMigrationTest extends TestCase
      */
     private function ensureUsersStandIn(): void
     {
-        if (db()->tableExists('users')) {
+        if (\Tests\Support\Table::exists('users')) {
             return;
         }
 

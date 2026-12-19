@@ -37,10 +37,10 @@ use Modules\Checkout\Domain\Contracts\CheckoutProductProjectionInterface;
  * ALL foreign table/column assumptions live in THIS file as constants —
  * the single reconciliation point with the owning modules' migrations
  * (RECONCILED 2026-12-18 against
- *   modules/Catalog/Database/Migrations/2026-12-18-0200_CreateCatalogTables.php:
+ *   modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php:
  *     products(id, creator_id, slug, display_name, status,
  *              price_amount_minor, currency)
- *   modules/Creator/Database/Migrations/2026-12-18-0100_CreateCreatorTables.php:
+ *   modules/Creator/Database/Migrations/2026-12-18-010000_CreateCreatorTables.php:
  *     creator_stores(user_id [UNIQUE], display_name)):
  *
  * When the creator display name has no store row (the owner never opened

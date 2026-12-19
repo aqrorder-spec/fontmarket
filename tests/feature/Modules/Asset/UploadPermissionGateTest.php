@@ -40,14 +40,18 @@ final class UploadPermissionGateTest extends TestCase
         $this->ensureStandIns();
 
         $this->migration = new CreateAssetTables();
-        $this->migration->up();
+
+        // Guarded: the once-migration may already have created these tables.
+        if (! \Tests\Support\Table::exists('assets')) {
+            $this->migration->up();
+        }
     }
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-        }
+        // Rows only (Tests\Support\Table::truncateMaster()) — dropping the
+        // tables here stranded every later lane (missing-table cascades).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -67,13 +71,13 @@ final class UploadPermissionGateTest extends TestCase
     {
         $this->loginAs('buyer');
 
-        $this->get('creator/assets')
-            ->assertStatus(200)
-            ->assertSee('Permission denied');
+        $response = $this->get('creator/assets');
+        $response->assertStatus(200);
+        $response->assertSee('Permission denied');
 
-        $this->get('creator/assets/upload')
-            ->assertStatus(200)
-            ->assertSee('Permission denied');
+        $response = $this->get('creator/assets/upload');
+        $response->assertStatus(200);
+        $response->assertSee('Permission denied');
     }
 
     public function testBuyerCannotInitiateAnUploadIntent(): void
@@ -92,10 +96,10 @@ final class UploadPermissionGateTest extends TestCase
     {
         $this->loginAs('creator');
 
-        $this->get('creator/assets')
-            ->assertStatus(200)
-            ->assertSee('Your assets')
-            ->assertSee('No assets yet');
+        $response = $this->get('creator/assets');
+        $response->assertStatus(200);
+        $response->assertSee('Your assets');
+        $response->assertSee('No assets yet');
     }
 
     public function testCreatorCanInitiateAnUploadIntent(): void
@@ -196,7 +200,7 @@ final class UploadPermissionGateTest extends TestCase
     {
         $forge = \Config\Database::forge();
 
-        if (! db()->tableExists('users')) {
+        if (! \Tests\Support\Table::exists('users')) {
             $forge->addField([
                 'id' => [
                     'type'           => 'BIGINT',
@@ -213,7 +217,7 @@ final class UploadPermissionGateTest extends TestCase
             $forge->createTable('users', true);
         }
 
-        if (! db()->tableExists('products')) {
+        if (! \Tests\Support\Table::exists('products')) {
             $forge->addField([
                 'id' => [
                     'type'           => 'BIGINT',
