@@ -44,7 +44,12 @@ final class PublicCatalogVisibilityTest extends TestCase
             DatabaseProvider::fontMetadataRepository(),
             DatabaseProvider::taxonomyRepository(),
             DatabaseProvider::productLicenseOptionRepository(),
-            new StubLicenseOptionQuery(),
+            // Seeded stub: template 21 active (resolves 'License 21' on the
+            // public detail), 22 inactive — mirrors the frozen License seam.
+            new StubLicenseOptionQuery([
+                ['id' => 21, 'name' => 'License 21'],
+                ['id' => 22, 'name' => 'License 22', 'is_active' => false],
+            ]),
         );
 
         $this->stageProductMatrix();
@@ -111,6 +116,12 @@ final class PublicCatalogVisibilityTest extends TestCase
 
     public function testCategoryFilterNarrowsThePublicListing(): void
     {
+        // The published product is mapped to category 'serif'; this (also
+        // published-eligible) control product is not — staged HERE so the
+        // no-filter listing test counts exactly one published product.
+        $otherFamily = CatalogTestDatabase::family('Other Published Family');
+        CatalogTestDatabase::product(7, $otherFamily, 'pub-other', 'published', ['published_at' => '2026-12-18 11:30:00']);
+
         // The published product is mapped to category 'serif'; the (also
         // published-eligible) second product is not. Filter = CAT-003.
         $page = $this->publicQuery->listPublished(
@@ -185,10 +196,5 @@ final class PublicCatalogVisibilityTest extends TestCase
 
             db()->table('products')->where('id', $productId)->update(['published_at' => '2026-12-18 11:00:00']);
         }
-
-        // A second published product WITHOUT the serif category mapping
-        // (category filter control).
-        $otherFamily = CatalogTestDatabase::family('Other Published Family');
-        CatalogTestDatabase::product(7, $otherFamily, 'pub-other', 'published', ['published_at' => '2026-12-18 11:30:00']);
     }
 }

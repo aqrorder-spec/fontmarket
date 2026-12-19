@@ -190,7 +190,7 @@ final class UploadPermissionGateTest extends TestCase
         $user = $users->findById($users->getInsertID());
         $user->addGroup($group);
 
-        auth()->login($user);
+        $this->loginShieldUser($user);
     }
 
     /**

@@ -83,7 +83,7 @@ final class DownloadAccessTest extends TestCase
 
     public function testGuestIsRedirectedToLoginOnPost(): void
     {
-        $result = $this->post('account/downloads/5');
+        $result = $this->post('account/downloads/5', [csrf_token() => csrf_hash()]);
 
         $result->assertStatus(302);
         $result->assertRedirect();
@@ -182,7 +182,7 @@ final class DownloadAccessTest extends TestCase
 
         // The grant row carries the SERVER-HELD object key from the fixture
         // (DeliveryTestDatabase::grant default), not the version's key.
-        self::assertSame('private/m/delivery-grant.otf', $redeemed->objectKey);
+        self::assertSame('private/delivery-grant-00000001.otf', $redeemed->objectKey);
 
         $row = db()->table('download_grants')
             ->select('status')
@@ -255,7 +255,7 @@ final class DownloadAccessTest extends TestCase
                 id: $this->assetVersionId,
                 assetId: 1,
                 versionNo: 1,
-                objectKey: ObjectKey::fromString('private/m/feature-fake.otf'),
+                objectKey: ObjectKey::fromString('private/mFeatureFake0000000000.otf'),
                 status: UploadStatus::READY,
                 checksumSha256: null,
                 sizeBytes: null,

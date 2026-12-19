@@ -191,7 +191,7 @@ final class LicenseTemplatesAdminAuthzTest extends TestCase
         $user = $users->findById($users->getInsertID());
         $user->addGroup($group);
 
-        auth()->login($user);
+        $this->loginShieldUser($user);
     }
 
     private function seedTemplate(string $name, string $slug, bool $isActive): int

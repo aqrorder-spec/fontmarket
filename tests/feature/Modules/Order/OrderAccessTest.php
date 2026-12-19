@@ -158,7 +158,9 @@ final class OrderAccessTest extends TestCase
         self::assertCount(2, $detail->items);
         self::assertCount(1, $detail->statusHistory);
 
-        $snapshot = $detail->items[0]['license_snapshot'];
+        // The frozen row carries license_snapshot as the raw JSON
+        // string (CHK-003) — decode before keying into it.
+        $snapshot = json_decode((string) $detail->items[0]['license_snapshot'], true);
 
         self::assertSame('Desktop License', $snapshot['template_name'], 'The decoded license snapshot travels with the item row (CHK-003).');
     }

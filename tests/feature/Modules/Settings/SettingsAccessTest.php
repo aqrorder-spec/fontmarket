@@ -86,6 +86,11 @@ final class SettingsAccessTest extends TestCase
         $this->post('admin/settings', $this->withCsrf($this->validPayload()))->assertRedirect();
 
         // Next request renders the success flash (PRD §13.2 audited change).
+        // withSession() snapshots the post-request $_SESSION (flashdata the
+        // app just wrote) so the following call() — which resets $_SESSION —
+        // restores it instead of a blank session.
+        $this->withSession();
+
         $response = $this->get('admin/settings');
             $response->assertStatus(200);
             $response->assertSee('Marketplace settings saved.');
@@ -100,6 +105,8 @@ final class SettingsAccessTest extends TestCase
 
         $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
 
+        $this->withSession(); // carry the error flash into the next request
+
         $response = $this->get('admin/settings');
             $response->assertStatus(200);
             $response->assertSee('defaultCurrency'); // per-key failure named in the flash
@@ -113,6 +120,8 @@ final class SettingsAccessTest extends TestCase
         unset($payload['reason']);
 
         $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
+
+        $this->withSession(); // carry the validation-error flash into the next request
 
         $response = $this->get('admin/settings');
             $response->assertStatus(200);
@@ -178,6 +187,6 @@ final class SettingsAccessTest extends TestCase
         $user = $users->findById($users->getInsertID());
         $user->addGroup($group);
 
-        auth()->login($user);
+        $this->loginShieldUser($user);
     }
 }

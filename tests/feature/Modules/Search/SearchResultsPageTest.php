@@ -78,7 +78,7 @@ final class SearchResultsPageTest extends TestCase
         $result->assertDontSee('Archived Display');
         $result->assertDontSee('Under Review Sans');
         $result->assertDontSee('Changes Requested Serif');
-        $result->assertSee('1 product', 'The published total is surfaced.');
+        $result->assertSee('1 product');
     }
 
     public function testEmptyCatalogRendersGuidanceState(): void
@@ -208,7 +208,7 @@ final class SearchResultsPageTest extends TestCase
 
         $result->assertStatus(200);
         $result->assertSee('The search term must be at most 120 characters.');
-        $result->assertDontSee('Grotesk Sans', 'No query executes on the error state.');
+        $result->assertDontSee('Grotesk Sans');
     }
 
     public function testInvalidClassificationRendersValidationError(): void

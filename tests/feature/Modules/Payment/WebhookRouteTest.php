@@ -179,10 +179,15 @@ final class WebhookRouteTest extends TestCase
         $webhook = $this->webhook(['event_id' => 'evt-feature-dup', 'transaction_id' => 'ftxn-feature-dup']);
 
         $first = $this->postWebhook($webhook);
-        $second = $this->postWebhook($webhook);
 
+        // CI4 feature requests share ONE Response object per test (the app
+        // instance is reused across call()s), so a later request MUTATES the
+        // earlier TestResponse's body — assert the first response BEFORE
+        // firing the second, or both bodies read as the second's.
         $first->assertStatus(200);
         $first->assertJSONFragment(['processed' => true, 'duplicate' => false]);
+
+        $second = $this->postWebhook($webhook);
 
         $second->assertStatus(200);
         $second->assertJSONFragment(['duplicate' => true, 'processed' => false]);

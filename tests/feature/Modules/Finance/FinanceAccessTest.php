@@ -113,12 +113,12 @@ final class FinanceAccessTest extends TestCase
             new DatabaseCreatorStatementRepository(new CreatorStatementModel(), $this->clock),
         );
 
-        $foreignPage = $query->listForCreator(self::CREATOR_B, new \Common\Pagination\PageRequest(1, 10, 'newest'));
+        $foreignPage = $query->listForCreator(self::CREATOR_B, \Common\Pagination\PageRequest::of(1, 10, 'newest'));
 
         self::assertSame(0, $foreignPage->total, 'Creator B sees zero of creator A\'s statements (IDOR).');
         self::assertSame([], $foreignPage->items);
 
-        $ownPage = $query->listForCreator(self::CREATOR_A, new \Common\Pagination\PageRequest(1, 10, 'newest'));
+        $ownPage = $query->listForCreator(self::CREATOR_A, \Common\Pagination\PageRequest::of(1, 10, 'newest'));
 
         self::assertSame(1, $ownPage->total, 'Creator A sees their own statement.');
     }

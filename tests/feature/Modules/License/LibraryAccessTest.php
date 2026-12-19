@@ -101,7 +101,7 @@ final class LibraryAccessTest extends TestCase
         $response->assertStatus(200);
         $response->assertSee('Desktop Commercial');
         $response->assertSee('Usage limits');
-        $response->assertSee('File downloads land with the delivery module', false);
+        $response->assertSee('File downloads land with the delivery module');
     }
 
     public function testBuyerReceiptCarriesVerificationHash(): void
@@ -176,15 +176,22 @@ final class LibraryAccessTest extends TestCase
         $user = $users->findById($users->getInsertID());
         $user->addGroup($group);
 
-        auth()->login($user);
+        $this->loginShieldUser($user);
 
         return (int) $users->getInsertID();
     }
 
+    /** FK-parent rows staged by ensurePartThreeDependencies(). */
+    private int $fixtureProduct = 0;
+
+    private int $fixtureOption = 0;
+
+    private int $fixtureAssetVersion = 0;
+
     /**
      * Seed an orders/order_items/license_snapshots/entitlements chain owned
      * by $buyerId and return the entitlement id (row inserts; FK-satisfied
-     * against the stand-ins below).
+     * against the staged parent rows above).
      */
     private function seedEntitlementFor(int $buyerId): int
     {
@@ -209,12 +216,12 @@ final class LibraryAccessTest extends TestCase
 
         db()->table('order_items')->insert([
             'order_id'           => $orderId,
-            'product_id'         => 201,
+            'product_id'         => $this->fixtureProduct,
             'product_slug'       => 'product-201',
             'product_display_name' => 'Product 201',
             'creator_id'         => 3,
             'creator_display_name' => 'Fixture Creator',
-            'license_option_id'  => 11,
+            'license_option_id'  => $this->fixtureOption,
             'license_snapshot'   => json_encode([
                 'template_id'      => 1,
                 'name'             => 'Desktop Commercial',
@@ -222,7 +229,7 @@ final class LibraryAccessTest extends TestCase
                 'template_version' => 'v1',
                 'usage_limits'     => [['kind' => 'desktop', 'limit' => 5]],
             ]),
-            'asset_version_id'   => 41,
+            'asset_version_id'   => $this->fixtureAssetVersion,
             'unit_price_minor'   => 1250000,
             'discount_minor'     => 0,
             'fee_minor'          => 0,
@@ -235,7 +242,7 @@ final class LibraryAccessTest extends TestCase
 
         $snapshotId = (int) db()->table('license_snapshots')->insert([
             'order_item_id'      => $orderItemId,
-            'license_option_id'  => 11,
+            'license_option_id'  => $this->fixtureOption,
             'license_template_id' => 1,
             'terms_snapshot'     => json_encode([
                 'template_id'      => 1,
@@ -254,8 +261,8 @@ final class LibraryAccessTest extends TestCase
             'buyer_id'           => $buyerId,
             'order_id'           => $orderId,
             'order_item_id'      => $orderItemId,
-            'product_id'         => 201,
-            'asset_version_id'   => 41,
+            'product_id'         => $this->fixtureProduct,
+            'asset_version_id'   => $this->fixtureAssetVersion,
             'license_snapshot_id' => $snapshotId,
             'status'             => 'active',
             'created_at'         => '2026-12-18 12:10:00',
@@ -266,98 +273,28 @@ final class LibraryAccessTest extends TestCase
     }
 
     /**
-     * FK-target stand-ins for the part-3 migration (Asset-module migration
-     * test pattern): users comes from Shield's own migrations; the rest are
-     * owned by other modules and get minimal shapes here.
+     * FK-parent row staging for the entitlement chain (seedEntitlementFor):
+     * the once-migration creates every REAL module table, so the legacy
+     * forge-stand-ins never ran — but the ROWS (user 3, product, license
+     * option, asset version) are still required now the lane enforces FKs
+     * (PRAGMA foreign_keys = ON). Stages idempotently via the shared
+     * Catalog/Delivery fixture helpers and caches the resolved ids.
      */
     private function ensurePartThreeDependencies(): void
     {
-        $forge = \Config\Database::forge();
-
-        if (! \Tests\Support\Table::exists('products')) {
-            $forge->addField([
-                'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-                'slug' => ['type' => 'VARCHAR', 'constraint' => 191],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('products', true);
-
-            db()->table('products')->insert(['id' => 201, 'slug' => 'product-201']);
+        // fixture creator (order_items.creator_id FK)
+        if (db()->table('users')->select('id')->where('id', 3)->limit(1)->get()->getRowArray() === null) {
+            db()->table('users')->insert(['id' => 3, 'email' => 'fixture-creator@example.test']);
         }
 
-        if (! \Tests\Support\Table::exists('asset_versions')) {
-            $forge->addField([
-                'id' => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('asset_versions', true);
+        $familyId  = \Tests\Support\Catalog\CatalogTestDatabase::family('Library Fixture Family');
+        $productId = \Tests\Support\Catalog\CatalogTestDatabase::product(3, $familyId, 'product-201', 'published', ['display_name' => 'Product 201']);
+        $templateId = \Tests\Support\Catalog\CatalogTestDatabase::licenseTemplate(1);
+        $optionId  = \Tests\Support\Catalog\CatalogTestDatabase::licenseOption($productId, $templateId);
+        $assetVersionId = \Tests\Support\Delivery\DeliveryTestDatabase::assetVersion(3);
 
-            db()->table('asset_versions')->insert(['id' => 41]);
-        }
-
-        if (! \Tests\Support\Table::exists('license_templates')) {
-            $forge->addField([
-                'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-                'name' => ['type' => 'VARCHAR', 'constraint' => 191],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('license_templates', true);
-
-            db()->table('license_templates')->insert(['id' => 1, 'name' => 'Desktop Commercial']);
-        }
-
-        if (! \Tests\Support\Table::exists('product_license_options')) {
-            $forge->addField([
-                'id'                 => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-                'product_id'         => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-                'license_template_id' => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('product_license_options', true);
-
-            db()->table('product_license_options')->insert(['id' => 11, 'product_id' => 201, 'license_template_id' => 1]);
-        }
-
-        if (! \Tests\Support\Table::exists('orders')) {
-            $forge->addField([
-                'id'             => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-                'order_number'   => ['type' => 'VARCHAR', 'constraint' => 50],
-                'buyer_id'       => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-                'status'         => ['type' => 'VARCHAR', 'constraint' => 32],
-                'currency'       => ['type' => 'CHAR', 'constraint' => 3],
-                'subtotal_minor' => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'discount_minor' => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'fee_minor'      => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'tax_minor'      => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'total_minor'    => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'idempotency_key' => ['type' => 'VARCHAR', 'constraint' => 191],
-                'placed_at'      => ['type' => 'DATETIME', 'null' => true],
-                'paid_at'        => ['type' => 'DATETIME', 'null' => true],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('orders', true);
-        }
-
-        if (! \Tests\Support\Table::exists('order_items')) {
-            $forge->addField([
-                'id'                 => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-                'order_id'           => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-                'product_id'         => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-                'product_slug'       => ['type' => 'VARCHAR', 'constraint' => 191],
-                'product_display_name' => ['type' => 'VARCHAR', 'constraint' => 191],
-                'creator_id'         => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true],
-                'creator_display_name' => ['type' => 'VARCHAR', 'constraint' => 191],
-                'license_option_id'  => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'null' => true],
-                'license_snapshot'   => ['type' => 'TEXT'],
-                'asset_version_id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'null' => true],
-                'unit_price_minor'   => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'discount_minor'     => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'fee_minor'          => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'total_minor'        => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-                'quantity'           => ['type' => 'INT', 'constraint' => 10, 'unsigned' => true],
-            ]);
-            $forge->addPrimaryKey('id');
-            $forge->createTable('order_items', true);
-        }
+        $this->fixtureProduct = $productId;
+        $this->fixtureOption  = $optionId;
+        $this->fixtureAssetVersion = $assetVersionId;
     }
 }

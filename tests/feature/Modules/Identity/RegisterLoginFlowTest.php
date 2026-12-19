@@ -62,8 +62,10 @@ final class RegisterLoginFlowTest extends TestCase
 
         $response->assertOK();
         $response->assertSee('Sign in', 'h1');
-        $response->assertSeeElement('input[name="password"]');
-        $response->assertSeeElement('input[name="email"]');
+        // CI4's DOMParser attribute selectors accept UNQUOTED values only
+        // (parseSelector -> XPath attr); quoted values produce invalid XPath.
+        $response->assertSeeElement('input[name=password]');
+        $response->assertSeeElement('input[name=email]');
     }
 
     public function testLoginFailureIsGenericForUnknownEmailAndWrongPassword(): void
@@ -98,7 +100,16 @@ final class RegisterLoginFlowTest extends TestCase
 
     public function testRegistrationAddsBuyerGroupAndProfileRow(): void
     {
-        $response = $this->registerUser(self::NEW_USER);
+        // A DISTINCT payload: testLoginFailureIsGeneric... registers
+        // self::NEW_USER earlier in this class, and Shield users rows are
+        // never truncated between tests (a second registration under the
+        // same username/email would fail on the UNIQUE identities).
+        $payload = array_merge(self::NEW_USER, [
+            'email'    => 'buyer-row@example.test',
+            'username' => 'buyer-row-user',
+        ]);
+
+        $response = $this->registerUser($payload);
 
         $response->assertRedirect();
 
@@ -143,7 +154,19 @@ final class RegisterLoginFlowTest extends TestCase
             'password' => $password,
         ]);
 
-        return $this->get('auth/login');
+        // CI4's FeatureTestTrait blanks $_SESSION for every request and
+        // restores only the pre-test snapshot afterwards — the flash +
+        // old-input the POST's redirect wrote never reach the follow-up GET.
+        // Capture the POST's flash payload and re-seed the GET with it so
+        // the re-rendered form is exactly what a real browser would see.
+        $flashVars = $_SESSION['__ci_vars'] ?? [];
+        $seed      = ['__ci_vars' => $flashVars];
+
+        foreach (array_keys($flashVars) as $flashKey) {
+            $seed[$flashKey] = $_SESSION[$flashKey] ?? null;
+        }
+
+        return $this->withSession($seed)->get('auth/login');
     }
 
     /**
