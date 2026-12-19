@@ -53,8 +53,16 @@ final class Table
 
         try {
                 $tables = [
+                // Shield auth child rows (users table itself is never
+                // touched; these children accumulate otherwise and break
+                // count-based assertions, e.g. auth_groups_users matching
+                // "one buyer row" after earlier registrations).
+                'auth_groups_users', 'auth_identities', 'auth_remember_tokens', 'auth_user_successes', 'auth_tokens',
+                'auth_logins', 'auth_permissions_users', 'auth_token_logins', 'factories',
                 // analytics / audit (no inbound FKs)
                 'analytics_events', 'audit_logs',
+                // identity / creator profile rows
+                'user_profiles', 'creator_profiles',
                 // delivery children
                 'download_events', 'download_grants',
                 // order/license chain children
@@ -66,8 +74,11 @@ final class Table
                 'payout_transactions', 'payout_requests',
                 // finance parents
                 'ledger_transactions', 'ledger_accounts', 'creator_statements', 'commission_rules',
-                // notification
-                'notification_attempts', 'outbox_events',
+                // notification (template rows persist otherwise and break
+                // listLatestVersions count assertions across tests)
+                'notification_attempts', 'notification_templates', 'outbox_events',
+                // queue package rows
+                'queue_jobs', 'queue_jobs_failed',
                 // order parents
                 'orders', 'checkout_sessions',
                 // cart
