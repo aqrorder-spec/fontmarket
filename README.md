@@ -2,13 +2,14 @@
 
 Multi-vendor digital font marketplace — **modular monolith on CodeIgniter 4** (PHP 8.4, MySQL 8.4, Shield auth, Vite assets, database-driven queue).
 
-> **Status: code + tests authored; test execution deferred to the owner environment (client instruction, 2026-12-18).**
-> All checkpoints are `NEEDS_REVIEW` per PRD §27.8 until the suite is run by the owner. Nothing on this page claims passing tests — the suite is authored, not executed (WAV-01).
+> **Status: code + tests authored AND CI-verified; owner execution still pending (WAV-01).**
+> Evidence tiers: authored → local-passed → **CI-passed (current)** → owner-verified. GitHub Actions runs `50519341693` / `50519740494` (main @ ceebfb6 / 03f368d, 2026-12-20): full pipeline green — 897 tests, 0 errors / 0 failures / 0 risky, migrate --all on MySQL 8.4, npm build included. Checkpoints therefore hold the CI-passed tier; `DONE` additionally requires owner-side execution and the performance evidence fields (N+1 regression, EXPLAIN plans — see docs/ROADMAP.md "External-review backlog").
 
 ## Source of truth
 
-- `docs/PRD-v2.1.md` — **authoritative PRD** (v2.0 retained in full + §27 Query/Storage/RBAC guardrails). Bahasa Indonesia.
-- `docs/history/PRD-v2.0.md` — PRD v2.0 base document, reference.
+- `docs/PRD-v2.2.md` — **authoritative PRD** (v2.1 + §29 migration naming / discovery / clean-DB gate rules; v2.0 and v2.1 archived in full under `docs/history/`). Bahasa Indonesia.
+- `docs/history/PRD-v2.1.md`, `docs/history/PRD-v2.0.md` — prior PRD versions, reference.
+- `docs/EXTERNAL-REVIEW-RECONCILIATION.md` + `docs/external/` — 2026-12-20 external audit (PRD-vs-code comparison at commit 3aaa521 + CI4 docs map) reconciled against current main.
 - `docs/REA-MAP.md` — reverse-engineered engineering map (requirements, state machines, modules, invariants, table ownership).
 - `docs/SPEC.md`, `docs/PLAN.md`, `docs/SDD_LEDGER.md` — superpowers pipeline artifacts.
 - `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/CHECKPOINTS.md`, `docs/CONVENTIONS.md`, `docs/permission-matrix.md`, `docs/ADR/`.
@@ -33,7 +34,7 @@ php spark serve                  # dev server
 
 - `database.*` — MySQL 8.4 connection (the migrations assume utf8mb4 / MySQL).
 - `payment.fakeWebhookSecret`-style entries: the Fake gateway posture in the authored Payment module expects a locally-set webhook secret for signature verification; set it in `.env` before the payment feature tests.
-- CI (`.github/workflows/ci.yml`) mirrors the install → migrate (SQLite test config) → phpunit sequence.
+- CI (`.github/workflows/ci.yml`) runs the full gate on a **MySQL 8.4 service container**: composer install → `php spark list` (ADR-0014 install gate) → `php spark migrate --all` (vendor + all module namespaces) → phpunit (test lane uses the SQLite `tests` group with shared-file schema + per-test row cleanup) → `npm run build`.
 
 ### Scheduled worker (cron)
 

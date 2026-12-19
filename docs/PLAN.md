@@ -55,6 +55,8 @@ Each module branch also updates `docs/PROGRESS.md` (+ `docs/CHECKPOINTS.md`, `do
 
 ## 3. Migration order (FK dependency-safe; fixed filename timestamps run in this order during `migrate --all`)
 
+> NOTE (2026-12-20): the four-digit suffixes below (`0001`, `0100`, `0200`, …) are SCHEDULE ORDER LABELS from the authoring plan — not migration filenames. Actual filenames use the CI4 six-digit `HHMMSS` runner format per PRD §29.1 (e.g. `2026-12-18-020000_CreateCatalogTables.php`, `2026-12-18-050000_CreateCartTables.php`); the four-digit-to-six-digit rename happened in the 2026-12-19 CI audit and is CI-proven by `migrate --all`.
+
 1. 2026-12-18-0001 Identity: user_profiles (users tables come from Shield's own migrations).
 2. 2026-12-18-0100 Creator: creator_applications, creator_profiles, creator_stores, creator_payout_profiles.
 3. 2026-12-18-0140 License (part 1): license_templates.
