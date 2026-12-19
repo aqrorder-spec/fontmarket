@@ -74,8 +74,11 @@ jobs:
       - name: "migrate:status evidence + no-pending assertion (PRD §29.4 MIG-CLEAN-03)"
         run: |
           php spark migrate:status | tee build-migrate-status.log
-          if grep -q -- '---' build-migrate-status.log; then
-            echo "::error::migrate:status still shows pending (---) rows (MIG-CLEAN-03)"
+          # A PENDING row renders Group/Migrated-On/Batch as bare '---' CELLS;
+          # table borders (+----+) also contain dash runs, so the match must be
+          # a dash-only cell between pipes, not any '---' substring.
+          if grep -qE '[|][[:space:]]+---[[:space:]]+[|]' build-migrate-status.log; then
+            echo "::error::migrate:status still shows pending (--- cell) rows (MIG-CLEAN-03)"
             exit 1
           fi
 
