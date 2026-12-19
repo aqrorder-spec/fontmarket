@@ -194,3 +194,32 @@ Persistent memory of decisions, preferences, and working state. Append-only; new
 - Fixed via bulk conversion + a STATIC AUDIT SCRIPT (workspace `scripts/fk_type_audit.py`: zone-parses every migration's addField/addForeignKey, resolves referenced column (type, unsigned) — MySQL 8 ignores display widths so constraint is not compared — reports every mismatch; MISMATCH=0 now). Pre-push checklist item: run it whenever a migration changes.
 - phpunit CI == local EXACTLY (897 tests, 2953/2954 assertions, 86E/51F/4R) — the local PHP lane is a faithful mirror; all further iteration can happen offline.
 - Session pushes: 51bf296 (85-file systemic remediation) → 334946a (docs) → fc1e949 (user_profiles FK fix) → 4429f8d (27 FK type alignments + audit script). Remaining debt unchanged: 86E/51F/4R long tail (per-fixture parents, app-level 403/redirect/validation failures) — next session's remediation queue.
+
+## Session 2026-12-19 (resume 10, wave 3): the 86E/51F/4R tail CLOSED — 897/897 green
+
+Local reproduction (PHP prefix `/home/z/php-root`, php.ini at `/home/z/my-project/scripts/php-env/php.ini`) completed the interrupted wave-2 batch and closed the whole tail: **Tests: 897, Assertions: 3395, Errors: 0, Failures: 0, Risky: 0 — deterministic across two cold-start runs.**
+
+### Systemic CI4 test-lane roots (production unaffected) — wave 3 finds
+
+1. **Strict-mode transaction poison**: `BaseConnection::handleTransStatus()` flips `transStatus=false` on ANY failed query while `transDepth !== 0`, and in strict mode (the default) neither `transComplete()` nor `transRollback()` ever resets it. One caught-and-expected UNIQUE violation early in the suite then made every later `transComplete()` silently roll back (Cart "0 rows", Finance "append rolled back", Order counts "undefined key"). `TestCase::setUp` now `resetTransStatus()`es BOTH shared instances ('tests' + aliased 'default') per test.
+2. **Silent-swallow inside transactions**: `BaseConnection::query()` does NOT throw for statements that fail inside a transaction unless `transException` is enabled — unique/FK violations landed as `insertID=0` + a flagged status and the app's authored try/catch contracts never fired (Order idempotency, Catalog slug, Payment webhook duplicates). `transException(true)` restored per test on both instances.
+3. **One shared Response object per test**: `FeatureTestTrait` reuses `$this->app` across `call()`s; a later request MUTATES the earlier TestResponse's body (webhook first/second answers read identical). Assert each response BEFORE firing the next request.
+4. **Flash never survives POST→GET**: `call()` blanks `$_SESSION` per request and restores the pre-test snapshot after — flash/old-input written by a POST never reach the follow-up GET. `failedLoginPage()` re-seeds the POST's flash payload via `withSession()`.
+5. **Stale authorizer mock**: `ActorContextFilter` `injectMock()`s the request-scoped authorizer; the LAST injected instance survives into later unit tests (a stale admin denies nothing). `TestCase::setUp` resets authorizer/actorContext so every test starts from the guest default.
+6. **DOMParser selector syntax**: attribute values must be UNQUOTED (`input[name=password]`); `input[name="password"]` builds invalid XPath → `query()` returns false → `$result->length` ErrorException.
+
+### App bugs (production-relevant)
+
+- **`viewModelBase() + ['permissionDenied' => true]`**: the PHP array union keeps the LEFT operand's `false` and silently discards the override — the 403 denied state never rendered its message (License/Notification/Settings admin controllers). Now explicit assignments.
+- **Search raw fragments bypass CI4 prefixing**: the tag-name EXISTS and font_styles EXISTS subqueries referenced unprefixed table/column names — "no such table: product_tag_map"/"no such column: products.id" on the `db_` test lane (SQLite ignored them only because the query died before the joins). All raw fragment table names now `prefixTable()`ed manually.
+- **`countsForOrderIds` zero-fill**: GROUP BY only yields groups WITH rows — requested ids without item rows must still resolve (callers read per-order counts).
+- **Search validation vs controller contract**: the `sort` validation rule rejected unknown sorts as an error state before the controller's designed fall-back-to-default could run; removed from the rule array (PageRequest's allowlist + controller catch stay authoritative).
+- **View text nodes**: the search pagination summary was split across text nodes by newlines — CI4 `assertSee` XPath text matching cannot span nodes; one contiguous line now.
+
+### Fixture/test corrections
+
+- `orderItemRow` supplies `created_at` (NOT NULL, no default) and keeps `license_snapshot` DECODED (seam contract; `insertOrderFixture()` re-encodes for storage).
+- UserProfileMigrationTest users staging idempotent; model round-trip asserts the canonical raw-row + `fromRow()` hydration shape (CI4 plain-class returnType hydration sets SNAKE_CASE keys, never camelCase).
+- Catalog slug-unique test probes with a raw duplicate insert (the staging helper is idempotent on slug and can never exercise the physical index); PublicCatalog stub seeded (template 21/22) + control product moved into the filter test; Taxonomy kind-isolation probe ids disambiguated (per-table autoincrement both = 1 otherwise); Analytics since-boundary expectation aligned (the pre-window row is excluded, count 2); DatabaseOutbox event fixed `occurred_at` + NAN payload (closures silently encode as `{}` — no JsonException); `payment_webhook_events`/`notification_templates`/`user_profiles`/`creator_profiles`/`auth_logins*`/`factories`/`queue_jobs*` added to `truncateMaster()`.
+
+Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.ini` (extension_dir + pdo before pdo_sqlite, dom/tokenizer/xmlwriter for phpunit); wipe `writable/test-db.sqlite` for a CI-faithful cold run.
