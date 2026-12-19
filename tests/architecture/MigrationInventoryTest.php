@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Architecture;
+
+use Common\Migrations\MigrationInventory;
+use Tests\Support\TestCase;
+
+/**
+ * ERN-3 inventory gate (PRD §29.3): every discoverable migration file —
+ * app, module and vendor alike — must carry a six-digit HHMMSS filename
+ * matching the locked MigrationRunner regex, consistent namespace/class
+ * versus its PSR-4 path, and no duplicate versions or classes.
+ *
+ * Runs the SAME validator the CI `spark migrations:gate inventory` step
+ * runs (Common\Migrations\MigrationInventory over the runner's discovery
+ * set), so an invalid file fails BOTH this suite and the CI gate.
+ *
+ * @covers PRD §29.3 / §29.6 MIG-NAME-01 MIG-NAME-02 MIG-DISC-01 MIG-DISC-02
+ */
+final class MigrationInventoryTest extends TestCase
+{
+    public function testAllDiscoveredMigrationsPassInventoryValidation(): void
+    {
+        $violations = MigrationInventory::validate();
+
+        self::assertSame(
+            [],
+            $violations,
+            "Migration inventory violations (PRD §29.3):\n" . implode("\n", $violations),
+        );
+    }
+
+    public function testInventoryCoversVendorAndModuleMigrations(): void
+    {
+        $entries   = MigrationInventory::entries();
+        $inventory = [];
+
+        foreach ($entries as $entry) {
+            $inventory[$entry['namespace']] = ($inventory[$entry['namespace']] ?? 0) + 1;
+        }
+
+        // The production discovery set: 7 vendor migrations (Shield 1 +
+        // Settings 3 + Queue 3) and 17 module migrations across 14 module
+        // namespaces (Search and Settings own no tables and ship no
+        // migrations).
+        self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
+        self::assertGreaterThan(
+            0,
+            array_sum(array_intersect_key($inventory, array_flip($this->moduleNamespaces()))),
+            'Module migrations must be discoverable (PSR-4 registration).',
+        );
+
+        $moduleFiles = 0;
+
+        foreach ($this->moduleNamespaces() as $ns) {
+            $moduleFiles += $inventory[$ns] ?? 0;
+        }
+
+        self::assertSame(17, $moduleFiles, 'The 17 module migrations must all be discovered.');
+    }
+
+    public function testNoFourDigitTimestampFilenamesAnywhere(): void
+    {
+        // MIG-NAME-02: HHMM (four-digit) filenames must not exist in ANY
+        // discoverable migrations directory — the runner regex would skip
+        // them silently.
+        $fourDigit = [];
+
+        foreach (MigrationInventory::entries() as $entry) {
+            $filename = basename($entry['file']);
+
+            if (preg_match('/\A\d{4}[-_]?\d{2}[-_]?\d{2}[-_]?\d{4}_/', $filename) === 1) {
+                $fourDigit[] = $entry['file'];
+            }
+        }
+
+        self::assertSame([], $fourDigit, 'Four-digit HHMM migration filenames banned (PRD §29.1): ' . implode(', ', $fourDigit));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function moduleNamespaces(): array
+    {
+        return [
+            'Modules\Identity', 'Modules\Creator', 'Modules\License', 'Modules\Catalog',
+            'Modules\Asset', 'Modules\Cart', 'Modules\Checkout', 'Modules\Order',
+            'Modules\Payment', 'Modules\Delivery', 'Modules\Finance', 'Modules\Notification',
+            'Modules\Analytics', 'Modules\Admin',
+        ];
+    }
+}
