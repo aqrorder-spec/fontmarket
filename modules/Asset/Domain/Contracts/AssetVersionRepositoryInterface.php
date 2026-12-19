@@ -28,6 +28,25 @@ interface AssetVersionRepositoryInterface
     /** Latest (highest version_no) version of an asset, any status. */
     public function findLatestByAssetId(int $assetId): ?AssetVersion;
 
+    /**
+     * Latest version per asset for a BATCH of ids, keyed by asset_id.
+     * Implementations MUST resolve with a single batched statement (ERN-1:
+     * the listing path must not fan out into per-row reads).
+     *
+     * @param list<int> $assetIds
+     * @return array<int, AssetVersion> present only for ids that have versions
+     */
+    public function findLatestByAssetIds(array $assetIds): array;
+
+    /**
+     * Version count per asset, keyed by asset_id, 0 for ids without rows.
+     * Implementations MUST resolve with a single batched statement (ERN-1).
+     *
+     * @param list<int> $assetIds
+     * @return array<int, int>
+     */
+    public function countByAssetIds(array $assetIds): array;
+
     /** Newest-first version history of an asset (STR-007 audit surface). */
     public function listByAssetId(int $assetId): array;
 

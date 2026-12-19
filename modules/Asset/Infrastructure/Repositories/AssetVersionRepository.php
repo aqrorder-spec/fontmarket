@@ -67,6 +67,72 @@ final class AssetVersionRepository implements AssetVersionRepositoryInterface
         return $row === null ? null : AssetVersion::fromRow($row);
     }
 
+    /**
+     * ERN-1: one batched statement for the whole page. Ordered by
+     * asset_id, then version_no/id DESC, so the FIRST row seen per
+     * asset_id is that asset's latest version.
+     *
+     * @param list<int> $assetIds
+     * @return array<int, AssetVersion>
+     */
+    public function findLatestByAssetIds(array $assetIds): array
+    {
+        if ($assetIds === []) {
+            return [];
+        }
+
+        $rows = $this->model->builder()
+            ->select(self::PROJECTION)
+            ->whereIn('asset_id', $assetIds)
+            ->orderBy('asset_id', 'ASC')
+            ->orderBy('version_no', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getResultArray();
+
+        $latest = [];
+
+        foreach ($rows as $row) {
+            $assetId = (int) $row['asset_id'];
+
+            if (! isset($latest[$assetId])) {
+                $latest[$assetId] = AssetVersion::fromRow($row);
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
+     * ERN-1: one grouped count statement for the whole page, zero-filled
+     * for requested ids without version rows.
+     *
+     * @param list<int> $assetIds
+     * @return array<int, int>
+     */
+    public function countByAssetIds(array $assetIds): array
+    {
+        if ($assetIds === []) {
+            return [];
+        }
+
+        $rows = $this->model->builder()
+            ->select('asset_id')
+            ->selectCount('id', 'n')
+            ->whereIn('asset_id', $assetIds)
+            ->groupBy('asset_id')
+            ->get()
+            ->getResultArray();
+
+        $counts = array_fill_keys(array_map('intval', $assetIds), 0);
+
+        foreach ($rows as $row) {
+            $counts[(int) $row['asset_id']] = (int) $row['n'];
+        }
+
+        return $counts;
+    }
+
     public function listByAssetId(int $assetId): array
     {
         $rows = $this->model->builder()

@@ -55,6 +55,16 @@ final class FakeAssetVersionRepository implements AssetVersionRepositoryInterfac
         return null;
     }
 
+    public function findLatestByAssetIds(array $assetIds): array
+    {
+        return [];
+    }
+
+    public function countByAssetIds(array $assetIds): array
+    {
+        return array_fill_keys(array_map('intval', $assetIds), 0);
+    }
+
     public function listByAssetId(int $assetId): array
     {
         return [];

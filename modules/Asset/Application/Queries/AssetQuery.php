@@ -41,16 +41,34 @@ final class AssetQuery
      * Paginated asset listing for the creator area. Each row joins the
      * latest version status + version count (progress surface).
      *
+     * ERN-1: the per-row `findLatestByAssetId()` + `listByAssetId()`
+     * fan-out is replaced by TWO batched version reads for the whole
+     * page, so the statement count is constant (2 asset page queries +
+     * 2 batched version statements) and independent of page size.
+     *
      * @return PageResult<AssetSummary>
      */
     public function listByOwner(int $ownerId, PageRequest $pageRequest): PageResult
     {
         $result = $this->assets->listByOwner($ownerId, $pageRequest);
 
+        if ($result->items === []) {
+            return new PageResult([], $result->page, $result->perPage, $result->total);
+        }
+
+        $assetIds = array_map(
+            static fn ($asset): int => (int) $asset->id,
+            $result->items,
+        );
+
+        $latestById = $this->versions->findLatestByAssetIds($assetIds);
+        $countsById = $this->versions->countByAssetIds($assetIds);
+
         $rows = [];
 
         foreach ($result->items as $asset) {
-            $latest = $this->versions->findLatestByAssetId((int) $asset->id);
+            $id       = (int) $asset->id;
+            $latest   = $latestById[$id] ?? null;
 
             $rows[] = AssetSummary::fromRow([
                 'id'                 => $asset->id,
@@ -58,7 +76,7 @@ final class AssetQuery
                 'kind'              => $asset->kind,
                 'current_version_id' => $asset->currentVersionId,
                 'latest_status'     => $latest?->status->value ?? 'initiated',
-                'version_count'      => count($this->versions->listByAssetId((int) $asset->id)),
+                'version_count'      => $countsById[$id] ?? 0,
                 'created_at'         => $asset->createdAt,
             ]);
         }
@@ -86,6 +104,9 @@ final class AssetQuery
      * Latest version rows across the owner's assets (the "version list"
      * block of the upload view; ViewModel-safe — no object keys).
      *
+     * ERN-1: one batched latest-version read for the page's assets —
+     * no per-row `findLatestByAssetId()` loop.
+     *
      * @return list<array<string, mixed>>
      */
     public function recentVersionsByOwner(int $ownerId, int $limit = 10): array
@@ -96,10 +117,23 @@ final class AssetQuery
             'created',
         );
 
+        $assets = $this->assets->listByOwner($ownerId, $pageRequest)->items;
+
+        if ($assets === []) {
+            return [];
+        }
+
+        $assetIds = array_map(
+            static fn ($asset): int => (int) $asset->id,
+            $assets,
+        );
+
+        $latestById = $this->versions->findLatestByAssetIds($assetIds);
+
         $rows = [];
 
-        foreach ($this->assets->listByOwner($ownerId, $pageRequest)->items as $asset) {
-            $latest = $this->versions->findLatestByAssetId((int) $asset->id);
+        foreach ($assets as $asset) {
+            $latest = $latestById[(int) $asset->id] ?? null;
 
             if ($latest !== null) {
                 $rows[] = $latest->toArray() + ['asset_class' => $asset->assetClass->value, 'kind' => $asset->kind];
