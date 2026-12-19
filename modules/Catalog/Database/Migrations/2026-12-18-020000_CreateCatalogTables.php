@@ -280,8 +280,8 @@ final class CreateCatalogTables extends Migration
             ],
             'creator_id' => [
                 // IDOR anchor: creator mutates only own products (CAT-004 sibling rule)
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'font_family_id' => [
@@ -443,8 +443,8 @@ final class CreateCatalogTables extends Migration
                 'null' => true,
             ],
             'changed_by' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],

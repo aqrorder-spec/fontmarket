@@ -46,8 +46,8 @@ final class CreateCreatorTables extends Migration
                 'auto_increment' => true,
             ],
             'user_id' => [
-                'type'     => 'BIGINT',
-                'constraint' => 20,
+                'type'     => 'INT',
+                'constraint' => 11,
                 'unsigned' => true,
             ],
             'display_name' => [
@@ -119,8 +119,8 @@ final class CreateCreatorTables extends Migration
                 'auto_increment' => true,
             ],
             'user_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'display_name' => [
@@ -153,8 +153,8 @@ final class CreateCreatorTables extends Migration
             'user_id' => [
                 // Ownership anchor chosen over creator_profile_id (PRD silent;
                 // user_id is the IDOR check anchor, CRT-004) — one store per creator.
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'slug' => [
@@ -204,8 +204,8 @@ final class CreateCreatorTables extends Migration
                 'auto_increment' => true,
             ],
             'user_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'payout_method' => [

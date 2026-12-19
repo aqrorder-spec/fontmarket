@@ -324,8 +324,8 @@ final class CreatePaymentTables extends Migration
             'actor_id' => [
                 // Admin/support user who initiated the refund; NULL when
                 // provider-driven (webhook refund_processed).
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],

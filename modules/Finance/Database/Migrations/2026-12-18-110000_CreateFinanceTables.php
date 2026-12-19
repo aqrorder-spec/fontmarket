@@ -107,8 +107,8 @@ final class CreateFinanceTables extends Migration
             'creator_id' => [
                 // NULL for the platform singleton row (one per currency,
                 // enforced domain-side: MySQL UNIQUE ignores NULL duplicates).
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],
@@ -241,8 +241,8 @@ final class CreateFinanceTables extends Migration
                 'auto_increment' => true,
             ],
             'creator_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'period_start' => ['type' => 'DATETIME'],
@@ -304,8 +304,8 @@ final class CreateFinanceTables extends Migration
                 'constraint' => 32,
             ],
             'creator_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'amount_minor' => [
@@ -325,13 +325,13 @@ final class CreateFinanceTables extends Migration
                 'default'    => 'requested',
             ],
             'requested_by' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'approved_by' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],

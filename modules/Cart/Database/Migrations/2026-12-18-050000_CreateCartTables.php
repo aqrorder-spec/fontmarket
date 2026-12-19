@@ -55,8 +55,8 @@ final class CreateCartTables extends Migration
             'user_id' => [
                 // IDOR anchor: the cart is always read/written scoped to
                 // this user id (one cart per user, UNIQUE below).
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'currency' => [

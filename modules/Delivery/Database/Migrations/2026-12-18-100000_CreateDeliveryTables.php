@@ -61,8 +61,8 @@ final class CreateDeliveryTables extends Migration
                 'unsigned'   => true,
             ],
             'buyer_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'asset_version_id' => [
@@ -145,8 +145,8 @@ final class CreateDeliveryTables extends Migration
                 'null'       => true,
             ],
             'buyer_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],

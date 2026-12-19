@@ -65,8 +65,8 @@ final class CreateAssetTables extends Migration
             ],
             'user_id' => [
                 // Owner creator (users.id) — IDOR check anchor.
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'asset_class' => [
@@ -122,7 +122,7 @@ final class CreateAssetTables extends Migration
             ],
             'version_no' => [
                 // Sequential per asset (1..n) — updates APPEND rows.
-                'type'       => 'INT',
+                'type'       => 'BIGINT',
                 'constraint' => 10,
                 'unsigned'   => true,
             ],
@@ -169,8 +169,8 @@ final class CreateAssetTables extends Migration
                 'null'       => true,
             ],
             'uploaded_by' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'created_at' => [
@@ -204,8 +204,8 @@ final class CreateAssetTables extends Migration
                 'auto_increment' => true,
             ],
             'user_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'asset_id' => [

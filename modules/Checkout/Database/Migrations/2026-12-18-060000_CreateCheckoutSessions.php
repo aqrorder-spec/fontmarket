@@ -53,8 +53,8 @@ final class CreateCheckoutSessions extends Migration
             ],
             'buyer_id' => [
                 // IDOR anchor: every read is buyer-scoped by this id.
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'cart_snapshot' => [

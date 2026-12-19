@@ -61,8 +61,8 @@ final class CreateOrderTables extends Migration
             ],
             'buyer_id' => [
                 // IDOR anchor: buyer scope filters every read by this id.
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'status' => [
@@ -177,8 +177,8 @@ final class CreateOrderTables extends Migration
             ],
             'creator_id' => [
                 // Creator identity snapshot (payout attribution basis).
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'creator_display_name' => [
@@ -271,8 +271,8 @@ final class CreateOrderTables extends Migration
             'actor_id' => [
                 // Acting user when the move is human-driven; NULL for
                 // provider/scheduler-driven moves.
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
                 'null'       => true,
             ],

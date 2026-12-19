@@ -120,8 +120,8 @@ final class CreateLicenseSnapshotsEntitlements extends Migration
                 'auto_increment' => true,
             ],
             'buyer_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'order_id' => [
