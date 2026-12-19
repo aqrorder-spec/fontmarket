@@ -63,7 +63,7 @@ final class ProcessRefundTest extends TestCase
         // The verified transaction the refunds draw against.
         $attempts = new InMemoryPaymentAttemptRepository();
         $attemptId = $attempts->insert(PaymentAttempt::initiate(
-            attemptRef: 'PA-0000000000000000000pay1',
+            attemptRef: 'PA-000000000000000000pay1',
             orderId: self::ORDER_ID,
             provider: 'fake',
             amountMinor: self::TOTAL_MINOR,

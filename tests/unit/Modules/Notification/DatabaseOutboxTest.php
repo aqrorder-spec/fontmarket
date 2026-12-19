@@ -114,8 +114,9 @@ final class DatabaseOutboxTest extends TestCase
         // A non-JSON-serializable payload is a kernel contract violation:
         // the exception must propagate (and roll back with the caller's
         // transaction) — there is deliberately no catch in DatabaseOutbox.
+        // (Closures silently encode as {} — NAN actually trips encoding.)
         $badPayload = [
-            'resource' => static fn (): string => 'closures are not JSON-serializable',
+            'value' => \NAN,
         ];
 
         $this->expectException(\JsonException::class);
@@ -136,7 +137,9 @@ final class DatabaseOutboxTest extends TestCase
                 private readonly array $payloadValue,
                 int $schemaVersion,
             ) {
-                parent::__construct();
+                // Fixed occurred_at: the real wall clock would differ from the
+                // row-shape expectations below (occurred_at == clock time).
+                parent::__construct(new \DateTimeImmutable('2026-12-18 12:00:00'));
                 $this->schemaVersion = $schemaVersion;
             }
 

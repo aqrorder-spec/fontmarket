@@ -76,6 +76,12 @@ final class NoSideEffectsInViewTest extends TestCase
      */
     private function viewFiles(): array
     {
+        // Stock framework error views (app/Views/errors/**) are verbatim
+        // appstarter copies of CI4's Whoops/debug pages — their file IO is
+        // the framework's own error rendering, not an authored render path.
+        // The guardrail covers AUTHORED views and layouts only.
+        $excludedPrefix = self::SCAN_DIR . DIRECTORY_SEPARATOR . 'errors' . DIRECTORY_SEPARATOR;
+
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator(self::SCAN_DIR, \FilesystemIterator::SKIP_DOTS)
         );
@@ -83,7 +89,8 @@ final class NoSideEffectsInViewTest extends TestCase
         $files = [];
 
         foreach ($iterator as $file) {
-            if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
+            if ($file instanceof \SplFileInfo && $file->getExtension() === 'php'
+                && ! str_starts_with($file->getPathname(), $excludedPrefix)) {
                 $files[] = $file->getPathname();
             }
         }

@@ -63,7 +63,7 @@ final class FilterCompositionTest extends TestCase
         // both taxonomy joins' slug predicates + style EXISTS + both price
         // bounds — never a separate query per filter (SRC-002 acceptance).
         $this->assertSame('products.status', $wheres[0]);
-        $this->assertContains('font_metadata.classification', $wheres);
+        $this->assertContains('fm.classification', $wheres);
         $this->assertContains('c.slug', $wheres);
         $this->assertContains('t.slug', $wheres);
         $this->assertContains('products.price_amount_minor >=', $wheres);
@@ -91,7 +91,7 @@ final class FilterCompositionTest extends TestCase
         $this->assertSame(5000, $this->whereValue($builder, 'products.price_amount_minor <='));
         $this->assertSame('display', $this->whereValue($builder, 'c.slug'));
         $this->assertSame('editorial', $this->whereValue($builder, 't.slug'));
-        $this->assertSame('serif', $this->whereValue($builder, 'font_metadata.classification'));
+        $this->assertSame('serif', $this->whereValue($builder, 'fm.classification'));
     }
 
     public function testInactiveFiltersComposeNothing(): void

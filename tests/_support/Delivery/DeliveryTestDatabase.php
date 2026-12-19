@@ -10,6 +10,7 @@ use Modules\Catalog\Database\Migrations\CreateProductLicenseOptions;
 use Modules\Delivery\Database\Migrations\CreateDeliveryTables;
 use Modules\License\Database\Migrations\CreateLicenseSnapshotsEntitlements;
 use Modules\License\Database\Migrations\CreateLicenseTemplates;
+use Modules\Order\Database\Migrations\CreateOrderTables;
 
 /**
  * Shared Delivery feature/integration staging helpers (mirrors
@@ -51,6 +52,12 @@ final class DeliveryTestDatabase
 
         if (! \Tests\Support\Table::exists('asset_versions')) {
             (new CreateAssetTables())->up();
+        }
+
+        if (! \Tests\Support\Table::exists('orders')) {
+            // orders/order_items (Order module, 0700) are the FK parents of
+            // the entitlement chain staged by ensureEntitlement() below.
+            (new CreateOrderTables())->up();
         }
 
         if (! \Tests\Support\Table::exists('entitlements')) {
@@ -163,13 +170,18 @@ final class DeliveryTestDatabase
 
     /**
      * Download-grant row fixture (explicit columns; issued + proxied by
-     * default). The entitlement id is synthetic on purpose (see class
-     * docblock). Returns the generated grant_ref.
+     * default). The entitlement id is REALIZED here: the lane enforces FKs
+     * (PRAGMA foreign_keys = ON since the shared-schema redesign), so a
+     * synthetic entitlement id without a parent row is rejected —
+     * ensureEntitlement() stages the full order→item→snapshot→entitlement
+     * chain idempotently before the grant insert.
      *
      * @param array<string, mixed> $overrides
      */
     public static function grant(int $entitlementId, int $buyerId, int $assetVersionId, array $overrides = []): string
     {
+        self::ensureEntitlement($entitlementId, $buyerId, $assetVersionId);
+
         $grantRef = 'DG-' . bin2hex(random_bytes(8));
 
         db()->table('download_grants')->insert(array_merge([
@@ -188,5 +200,110 @@ final class DeliveryTestDatabase
         ], $overrides));
 
         return $grantRef;
+    }
+
+    /**
+     * Stage a REAL entitlement row (id = $entitlementId) with its full
+     * FK-honest parent chain: users → font family/product/license option →
+     * orders → order_items → license_snapshots → entitlements. Idempotent on
+     * the entitlement id; safe to call repeatedly inside one test.
+     *
+     * The old lane left entitlement ids synthetic ("SQLite does not enforce
+     * FKs") — that assumption died with the shared-schema redesign
+     * (PRAGMA foreign_keys = ON), so every download_grants fixture now needs
+     * this parent row to exist.
+     */
+    public static function ensureEntitlement(int $entitlementId, int $buyerId, int $assetVersionId): void
+    {
+        $existing = db()->table('entitlements')->select('id')->where('id', $entitlementId)->limit(1)->get()->getRowArray();
+
+        if ($existing !== null) {
+            return;
+        }
+
+        self::user($buyerId);
+        self::user(3); // fixture creator (order_items.creator_id FK)
+
+        $familyId  = \Tests\Support\Catalog\CatalogTestDatabase::family('Delivery Fixture Family');
+        $productId = \Tests\Support\Catalog\CatalogTestDatabase::product(3, $familyId, 'delivery-entitlement-product', 'published');
+        $templateId = \Tests\Support\Catalog\CatalogTestDatabase::licenseTemplate(1);
+        $optionId  = \Tests\Support\Catalog\CatalogTestDatabase::licenseOption($productId, $templateId);
+
+        db()->table('orders')->insert([
+            'order_number'    => 'FM-DLV-' . $entitlementId,
+            'buyer_id'        => $buyerId,
+            'status'          => 'fulfilled',
+            'currency'        => 'USD',
+            'subtotal_minor'  => 1250000,
+            'discount_minor'  => 0,
+            'fee_minor'       => 0,
+            'tax_minor'       => 0,
+            'total_minor'     => 1250000,
+            'idempotency_key' => 'delivery-ent-' . $entitlementId,
+            'placed_at'       => '2026-12-18 10:00:00',
+            'paid_at'         => '2026-12-18 10:00:00',
+            'created_at'      => '2026-12-18 10:00:00',
+            'updated_at'      => '2026-12-18 10:00:00',
+        ]);
+
+        $orderId = (int) db()->insertID();
+
+        db()->table('order_items')->insert([
+            'order_id'           => $orderId,
+            'product_id'         => $productId,
+            'product_slug'       => 'delivery-entitlement-product',
+            'product_display_name' => 'Delivery Fixture Product',
+            'creator_id'         => 3,
+            'creator_display_name' => 'Delivery Fixture Creator',
+            'license_option_id'  => $optionId,
+            'license_snapshot'   => json_encode([
+                'template_id'      => $templateId,
+                'name'             => 'Desktop Commercial',
+                'description'      => 'Fixture license terms.',
+                'template_version' => 'v1',
+                'usage_limits'     => [['kind' => 'desktop', 'limit' => 5]],
+            ]),
+            'asset_version_id'   => $assetVersionId,
+            'unit_price_minor'   => 1250000,
+            'discount_minor'     => 0,
+            'fee_minor'          => 0,
+            'total_minor'        => 1250000,
+            'quantity'           => 1,
+            'created_at'         => '2026-12-18 10:00:00',
+        ]);
+
+        $orderItemId = (int) db()->insertID();
+
+        db()->table('license_snapshots')->insert([
+            'order_item_id'      => $orderItemId,
+            'license_option_id'  => $optionId,
+            'license_template_id' => $templateId,
+            'terms_snapshot'     => json_encode([
+                'template_id'      => $templateId,
+                'name'             => 'Desktop Commercial',
+                'description'      => 'Fixture license terms.',
+                'template_version' => 'v1',
+                'usage_limits'     => [['kind' => 'desktop', 'limit' => 5]],
+            ]),
+            'currency'           => 'USD',
+            'price_minor'        => 1250000,
+            'template_version'   => 'v1',
+            'created_at'         => '2026-12-18 10:00:00',
+        ]);
+
+        $snapshotId = (int) db()->insertID();
+
+        db()->table('entitlements')->insert([
+            'id'                 => $entitlementId,
+            'buyer_id'           => $buyerId,
+            'order_id'           => $orderId,
+            'order_item_id'      => $orderItemId,
+            'product_id'         => $productId,
+            'asset_version_id'   => $assetVersionId,
+            'license_snapshot_id' => $snapshotId,
+            'status'             => 'active',
+            'created_at'         => '2026-12-18 10:00:00',
+            'updated_at'         => '2026-12-18 10:00:00',
+        ]);
     }
 }

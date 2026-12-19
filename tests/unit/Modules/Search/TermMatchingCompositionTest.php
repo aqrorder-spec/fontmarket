@@ -147,8 +147,8 @@ final class TermMatchingCompositionTest extends TestCase
                 'products.display_name',
                 'products.short_description',
                 'products.full_description',
-                'font_families.family_name',
-                'font_families.foundry',
+                'ff.family_name',
+                'ff.foundry',
             ],
             PublishedProductProjection::termLikeColumns(),
         );

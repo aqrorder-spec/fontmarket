@@ -153,7 +153,7 @@ final class RequestDownloadTest extends TestCase
 
         self::assertCount(1, $this->grants->rows(), 'Exactly one grant row per issuance (STR-008).');
 
-        $grantRow = $this->grants->rows()[0];
+        $grantRow = array_values($this->grants->rows())[0];
 
         self::assertStringStartsWith('DG-', (string) $grantRow['grant_ref']);
         self::assertSame('presigned', $grantRow['delivery_mode']);
@@ -198,7 +198,7 @@ final class RequestDownloadTest extends TestCase
         self::assertTrue($access->isProxied());
         self::assertNull($access->url);
 
-        $grantRow = $this->grants->rows()[0];
+        $grantRow = array_values($this->grants->rows())[0];
 
         self::assertSame('proxied', $grantRow['delivery_mode']);
         self::assertNull($grantRow['url']);

@@ -190,6 +190,11 @@ final class CatalogTestDatabase
             return (int) $existing['id'];
         }
 
+        // products.creator_id is FK-bound to Shield users — callers pass
+        // fixture ids that their own lane may never have staged (the lane
+        // logging in a REAL Shield user does not create row 7/9/…).
+        self::stage([$creatorId]);
+
         $row = array_merge([
             'creator_id'     => $creatorId,
             'font_family_id' => $familyId,

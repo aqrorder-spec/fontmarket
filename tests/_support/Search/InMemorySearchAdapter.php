@@ -174,11 +174,16 @@ final class InMemorySearchAdapter implements SearchAdapterInterface
                 + (str_contains(mb_strtolower((string) $row['family_name'], 'UTF-8'), $needle) ? 1 : 0);
         };
 
-        usort($rows, static function (array $a, array $b) use ($sort, $relevanceScore): int {
+        usort($rows, static function (array $a, array $b) use ($sort, $relevanceScore, $criteria): int {
             return match ($sort) {
                 // Relevance: score DESC with an ASC id tie-breaker (the
                 // SQL adapter's relevance_score DESC, products.id ASC).
-                SearchCriteria::SORT_RELEVANCE  => [$relevanceScore($b), $a['id']] <=> [$relevanceScore($a), $b['id']],
+                // WITHOUT a term the score is meaningless — the SQL adapter
+                // documents a deterministic newest fallback (applyOrder),
+                // which this fake mirrors (id DESC tie-break).
+                SearchCriteria::SORT_RELEVANCE  => $criteria->term() === null
+                    ? [$b['published_at'], $b['id']] <=> [$a['published_at'], $a['id']]
+                    : [$relevanceScore($b), $a['id']] <=> [$relevanceScore($a), $b['id']],
                 SearchCriteria::SORT_PRICE_ASC  => [$a['price_amount_minor'], $a['id']] <=> [$b['price_amount_minor'], $b['id']],
                 SearchCriteria::SORT_PRICE_DESC => [$b['price_amount_minor'], $b['id']] <=> [$a['price_amount_minor'], $a['id']],
                 default => [$b['published_at'], $b['id']] <=> [$a['published_at'], $a['id']],

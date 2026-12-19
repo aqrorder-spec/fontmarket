@@ -34,7 +34,8 @@ final class RedeemGrantTest extends TestCase
     private const BUYER_B = 9;
     private const ENTITLEMENT = 5;
     private const ASSET_VERSION = 55;
-    private const OBJECT_KEY = 'private/m/delivery-unit.otf';
+    // ObjectKey pattern: prefix/ + exactly 22 base62 chars + .ext.
+    private const OBJECT_KEY = 'private/mDeliveryUnit000000000.otf';
 
     private InMemoryDownloadGrantRepository $grants;
 

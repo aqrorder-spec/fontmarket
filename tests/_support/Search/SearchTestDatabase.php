@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support\Search;
 
+use Tests\Support\Catalog\CatalogTestDatabase;
+
 /**
  * Shared Search feature/integration staging: minimal stand-in tables for
  * the Catalog-owned tables the Search projection reads (products,
@@ -140,6 +142,10 @@ final class SearchTestDatabase
      */
     public static function product(int $id, array $overrides = []): void
     {
+        // products.creator_id is FK-bound to Shield users.id — stage the
+        // parent row idempotently before the product insert.
+        CatalogTestDatabase::stage([1]);
+
         $familyId = 1000 + $id;
 
         $familyRow = [
@@ -154,6 +160,8 @@ final class SearchTestDatabase
             'id'              => $familyId,
             'font_family_id'  => $familyId,
             'classification'  => $overrides['classification'] ?? 'sans',
+            'created_at'      => '2026-12-18 10:00:00',
+            'updated_at'      => '2026-12-18 10:00:00',
         ];
 
         $productRow = [
@@ -241,13 +249,17 @@ final class SearchTestDatabase
     /**
      * Seed one font style row (keyed by font_family_id — the real Catalog
      * schema; family ids created by product() are 1000 + product id).
+     * name + timestamps are NOT NULL on the real Catalog table — supply them.
      */
     public static function style(int $id, int $fontFamilyId, string $style): void
     {
         db()->table('font_styles')->insert([
             'id'             => $id,
             'font_family_id' => $fontFamilyId,
+            'name'           => $style,
             'style'          => $style,
+            'created_at'     => '2026-12-18 10:00:00',
+            'updated_at'     => '2026-12-18 10:00:00',
         ]);
     }
 }
