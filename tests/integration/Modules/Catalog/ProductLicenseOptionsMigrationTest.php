@@ -43,10 +43,10 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->migration !== null) {
-            $this->migration->down();
-            \Tests\Support\Table::truncateMaster();
-        }
+        // Rows only — NEVER down()/DROP: a dropped table strands every later
+        // lane on the shared schema ("no such table" cascade, the exact
+        // failure mode the 2026-12-19 audit removed everywhere else).
+        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -84,6 +84,8 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
         db()->table('product_license_options')->insert([
             'product_id'         => $productId,
             'license_template_id' => $templateId,
+            'created_at'         => '2026-12-18 10:00:00',
+            'updated_at'         => '2026-12-18 10:00:00',
         ]);
 
         $row = db()->table('product_license_options')
@@ -106,6 +108,8 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
         db()->table('product_license_options')->insert([
             'product_id'         => $productId,
             'license_template_id' => $templateId,
+            'created_at'         => '2026-12-18 10:00:00',
+            'updated_at'         => '2026-12-18 10:00:00',
         ]);
 
         $violated = false;
@@ -115,6 +119,8 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
                 'product_id'         => $productId,
                 'license_template_id' => $templateId,
                 'price_override'      => 4900,
+                'created_at'         => '2026-12-18 10:00:00',
+                'updated_at'         => '2026-12-18 10:00:00',
             ]);
         } catch (DatabaseException) {
             $violated = true;
@@ -135,6 +141,8 @@ final class ProductLicenseOptionsMigrationTest extends TestCase
             'license_template_id' => $templateId,
             'price_override'      => 4900,
             'is_default'          => 1,
+            'created_at'         => '2026-12-18 10:00:00',
+            'updated_at'         => '2026-12-18 10:00:00',
         ]);
 
         $row = db()->table('product_license_options')

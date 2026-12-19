@@ -212,6 +212,30 @@ final class UploadLifecycleWithFakesTest extends TestCase
     {
         $actor = $this->actorContext(8, ['buyer'], ['downloads.request']);
 
+        // The denial path needs a READY version that EXISTS — a missing id
+        // is AssetNotFound, a different seam (STR-002). Stage one final
+        // version here (fixture row, mirrors the entitled variant below).
+        $this->versions->withAssetOwners([1 => 8]);
+        $staged = \Modules\Asset\Domain\Entities\AssetVersion::uploaded(
+            1,
+            1,
+            \Modules\Asset\Domain\ValueObjects\ObjectKey::forStaging(\Common\Identity\OpaqueId::generate(), 'otf'),
+            8,
+            'local',
+        );
+        $ready = $staged->promoteKey(
+            \Modules\Asset\Domain\ValueObjects\ObjectKey::forFinal(
+                \Modules\Asset\Domain\Enums\AssetVisibility::PRIVATE_MASTER,
+                \Common\Identity\OpaqueId::generate(),
+                'otf',
+            ),
+            'font/otf',
+            hash('sha256', self::SFNT_BYTES),
+            strlen(self::SFNT_BYTES),
+            null,
+        );
+        $stored = $this->versions->insert($ready);
+
         $command = new RequestAssetDownload(
             $this->versions,
             new NullEntitlementQuery(),
@@ -223,7 +247,7 @@ final class UploadLifecycleWithFakesTest extends TestCase
         $this->expectException(\Modules\Asset\Domain\Exceptions\DownloadNotAuthorized::class);
 
         try {
-            $command->handle($actor, 999);
+            $command->handle($actor, (int) $stored->id);
         } finally {
             // STR-008: the denial is recorded BEFORE the exception surfaces.
             self::assertContains('asset.download_requested', $this->audit->actions());
@@ -362,7 +386,7 @@ final class UploadLifecycleWithFakesTest extends TestCase
         return (int) $session->id;
     }
 
-    private function writeTempFile(string $bytes, string &$path): void
+    private function writeTempFile(string $bytes, ?string &$path): void
     {
         $path = tempnam(sys_get_temp_dir(), 'fm-upload-');
         file_put_contents($path, $bytes);

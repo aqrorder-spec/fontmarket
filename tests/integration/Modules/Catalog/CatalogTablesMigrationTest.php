@@ -101,10 +101,22 @@ final class CatalogTablesMigrationTest extends TestCase
 
         CatalogTestDatabase::product(7, $familyId, 'taken-slug');
 
+        // The staging helper is IDEMPOTENT on slug (a repeated slug silently
+        // resolves to the existing row), so it can never exercise the
+        // physical unique index — probe CAT-001 with a raw duplicate insert.
         $violated = false;
 
         try {
-            CatalogTestDatabase::product(9, $familyId, 'taken-slug', 'draft', ['display_name' => 'Other']);
+            db()->table('products')->insert([
+                'creator_id'     => 9,
+                'font_family_id'  => $familyId,
+                'slug'            => 'taken-slug',
+                'display_name'   => 'Other',
+                'status'          => 'draft',
+                'version'         => 1,
+                'created_at'      => '2026-12-18 10:00:00',
+                'updated_at'      => '2026-12-18 10:00:00',
+            ]);
         } catch (DatabaseException) {
             $violated = true;
         }

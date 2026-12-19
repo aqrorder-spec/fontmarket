@@ -54,6 +54,50 @@ final class FinanceRepositoryTest extends TestCase
 
         DatabaseProvider::migrate();
 
+        // FK parent rows: ledger_accounts.creator_id and payout_requests'
+        // creator/requested_by/approved_by all reference Shield users — the
+        // Finance migration set never creates that table, so stage a
+        // stand-in + the concrete ids this suite uses (5 creator, 99
+        // requester, 42 approver) now the lane enforces FKs.
+        if (! \Tests\Support\Table::exists('users')) {
+            $forge = \Config\Database::forge();
+            $forge->addField([
+                'id'    => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
+                'email' => ['type' => 'VARCHAR', 'constraint' => 255],
+            ]);
+            $forge->addPrimaryKey('id');
+            $forge->createTable('users', true);
+        }
+
+        foreach ([self::CREATOR_ID, 99, 42] as $id) {
+            if (db()->table('users')->select('id')->where('id', $id)->limit(1)->get()->getRowArray() === null) {
+                db()->table('users')->insert(['id' => $id, 'email' => sprintf('finance-user-%d@example.test', $id)]);
+            }
+        }
+
+        // ledger_transactions.order_id is FK-bound to orders (the shared
+        // once-migration creates the table; the Finance lane alone does
+        // not). Stage the order ids the append fixtures reference.
+        foreach ([77] as $orderId) {
+            if (db()->table('orders')->select('id')->where('id', $orderId)->limit(1)->get()->getRowArray() === null) {
+                db()->table('orders')->insert([
+                    'id'             => $orderId,
+                    'order_number'   => 'FM-FIN-' . $orderId,
+                    'buyer_id'       => 99,
+                    'status'         => 'fulfilled',
+                    'currency'       => 'USD',
+                    'subtotal_minor' => 1250000,
+                    'discount_minor' => 0,
+                    'fee_minor'      => 0,
+                    'tax_minor'      => 0,
+                    'total_minor'    => 1250000,
+                    'idempotency_key' => 'finance-order-' . $orderId,
+                    'created_at'     => '2026-12-18 10:00:00',
+                    'updated_at'     => '2026-12-18 10:00:00',
+                ]);
+            }
+        }
+
         $this->clock = new FixedClock();
     }
 

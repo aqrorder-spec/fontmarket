@@ -66,7 +66,7 @@ final class AnalyticsRepositoryTest extends TestCase
 
     public function testMigrationShapesAnalyticsEventsTable(): void
     {
-        $fields = db()->table('analytics_events')->getFieldNames();
+        $fields = db()->getFieldNames(db()->prefixTable('analytics_events'));
 
         self::assertSame(
             [
@@ -94,7 +94,9 @@ final class AnalyticsRepositoryTest extends TestCase
         $this->insertEvent($repository, 'payment.failed', '2026-12-06 10:00:00', null);
 
         self::assertGreaterThan(0, $id);
-        self::assertSame(3, $repository->countByName('payment.succeeded', new DateTimeImmutable('2026-11-01 00:00:00')));
+        // since = 2026-11-01: the 2025-12-01 row is BEFORE the window and
+        // excluded (the boundary is honored) — the two in-window rows count.
+        self::assertSame(2, $repository->countByName('payment.succeeded', new DateTimeImmutable('2026-11-01 00:00:00')));
         self::assertSame(1, $repository->countByName('payment.failed', new DateTimeImmutable('2026-11-01 00:00:00')));
         self::assertSame(0, $repository->countByName('order.fulfilled', new DateTimeImmutable('2026-11-01 00:00:00')));
     }

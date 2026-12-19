@@ -44,6 +44,7 @@ final class EntitlementRepositoryTest extends TestCase
         parent::setUp();
 
         $this->ensureUsersStandIn();
+        $this->ensureFixtureParents();
         $this->ensureProductsStandIn();
         $this->ensureAssetVersionsStandIn();
         $this->ensureLicenseTemplatesStandIn();
@@ -341,21 +342,89 @@ final class EntitlementRepositoryTest extends TestCase
 
     private function ensureUsersStandIn(): void
     {
-        if (\Tests\Support\Table::exists('users')) {
-            return;
+        if (! \Tests\Support\Table::exists('users')) {
+            $forge = \Config\Database::forge();
+            $forge->addField([
+                'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
+                'email' => ['type' => 'VARCHAR', 'constraint' => 255],
+            ]);
+            $forge->addPrimaryKey('id');
+            $forge->createTable('users', true);
         }
 
-        $forge = \Config\Database::forge();
-        $forge->addField([
-            'id'   => ['type' => 'BIGINT', 'constraint' => 20, 'unsigned' => true, 'auto_increment' => true],
-            'email' => ['type' => 'VARCHAR', 'constraint' => 255],
-        ]);
-        $forge->addPrimaryKey('id');
-        $forge->createTable('users', true);
+        // The shared schema keeps the REAL (once-migrated) users table, so
+        // the guard above skips creation but the fixture ROWS are still
+        // required by every FK the order/license chain references.
+        foreach ([3, 7, 8, 99] as $id) {
+            if (db()->table('users')->select('id')->where('id', $id)->limit(1)->get()->getRowArray() === null) {
+                db()->table('users')->insert(['id' => $id, 'email' => sprintf('entitlement-user-%d@example.test', $id)]);
+            }
+        }
+    }
 
-        db()->table('users')->insert(['id' => 7, 'email' => 'buyer7@example.test']);
-        db()->table('users')->insert(['id' => 8, 'email' => 'buyer8@example.test']);
-        db()->table('users')->insert(['id' => 99, 'email' => 'admin99@example.test']);
+    /**
+     * FK parents for the frozen order/license chain on the REAL shared
+     * schema (the old forge stand-ins only ran when the tables were
+     * missing — never on the shared lane).
+     */
+    private function ensureFixtureParents(): void
+    {
+        // products.font_family_id is UNIQUE (1:1 family-product, CAT-001
+        // invariant) — one fixture family per product id.
+        \Tests\Support\Catalog\CatalogTestDatabase::licenseTemplate(1);
+
+        foreach ([201, 202, 203] as $productId) {
+            if (db()->table('products')->select('id')->where('id', $productId)->limit(1)->get()->getRowArray() === null) {
+                $familyId = \Tests\Support\Catalog\CatalogTestDatabase::family(sprintf('Entitlement Fixture Family %d', $productId));
+                db()->table('products')->insert([
+                    'id'             => $productId,
+                    'creator_id'      => 3,
+                    'font_family_id' => $familyId,
+                    'slug'           => sprintf('product-%d', $productId),
+                    'display_name'   => sprintf('Product %d', $productId),
+                    'status'         => 'published',
+                    'version'        => 1,
+                    'created_at'     => '2026-12-18 10:00:00',
+                    'updated_at'     => '2026-12-18 10:00:00',
+                ]);
+            }
+        }
+
+        if (db()->table('product_license_options')->select('id')->where('id', 11)->limit(1)->get()->getRowArray() === null) {
+            db()->table('product_license_options')->insert([
+                'id'                 => 11,
+                'product_id'         => 201,
+                'license_template_id' => 1,
+                'created_at'         => '2026-12-18 10:00:00',
+                'updated_at'         => '2026-12-18 10:00:00',
+            ]);
+        }
+
+        foreach ([41, 42, 43] as $versionId) {
+            if (db()->table('asset_versions')->select('id')->where('id', $versionId)->limit(1)->get()->getRowArray() !== null) {
+                continue;
+            }
+
+            db()->table('assets')->insert([
+                'user_id'     => 3,
+                'asset_class' => 'private-master',
+                'kind'        => 'font-file',
+                'created_at'  => '2026-12-18 10:00:00',
+                'updated_at'  => '2026-12-18 10:00:00',
+            ]);
+            $assetId = (int) db()->insertID();
+
+            db()->table('asset_versions')->insert([
+                'id'          => $versionId,
+                'asset_id'    => $assetId,
+                'version_no'  => 1,
+                'object_key'  => sprintf('private/entitlementFixture%05d.otf', $versionId),
+                'status'      => 'ready',
+                'uploaded_by' => 3,
+                'created_at'  => '2026-12-18 10:00:00',
+                'updated_at'  => '2026-12-18 10:00:00',
+            ]);
+        }
     }
 
     private function ensureProductsStandIn(): void
@@ -505,6 +574,9 @@ final class EntitlementRepositoryTest extends TestCase
             'creator_id'         => 3,
             'creator_display_name' => 'Fixture Creator',
             'license_option_id'  => 11,
+            // Decoded array — the seam contract (OrderSnapshotQuery rows
+            // carry the DECODED snapshot; fromOrderItem expects an array).
+            // insertOrderFixture() re-encodes for the DB row.
             'license_snapshot'   => [
                 'template_id'      => 1,
                 'name'             => 'Desktop Commercial',
@@ -518,6 +590,9 @@ final class EntitlementRepositoryTest extends TestCase
             'fee_minor'          => 0,
             'total_minor'        => 1250000,
             'quantity'           => 1,
+            // order_items.created_at is NOT NULL without default (insert-only
+            // child: no updated_at, no soft deletes) — staging must supply it.
+            'created_at'         => '2026-12-18 10:00:00',
         ];
     }
 
@@ -551,7 +626,13 @@ final class EntitlementRepositoryTest extends TestCase
             'paid_at'        => '2026-12-18 12:05:00',
         ]);
 
-        db()->table('order_items')->insert($this->orderItemRow($orderItemId, $productId, $assetVersionId));
+        $itemRow = $this->orderItemRow($orderItemId, $productId, $assetVersionId);
+
+        // Storage shape: the order_items row carries the snapshot as JSON
+        // text; the fixture keeps it decoded for seam-contract consumers.
+        $itemRow['license_snapshot'] = json_encode($itemRow['license_snapshot']);
+
+        db()->table('order_items')->insert($itemRow);
     }
 
     /**

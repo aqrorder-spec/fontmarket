@@ -50,6 +50,8 @@ final class ProductLicenseOptionRepositoryTest extends TestCase
             'product_id'         => $productId,
             'license_template_id' => 21,
             'price_override'      => 1000,
+            'created_at'         => '2026-12-18 10:00:00',
+            'updated_at'         => '2026-12-18 10:00:00',
         ]);
 
         $this->options->replaceForProduct($productId, [

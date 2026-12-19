@@ -224,6 +224,12 @@ final class CreatorTablesMigrationTest extends TestCase
 
     private function insertUser(int $id): void
     {
+        // The Shield users table is NEVER row-cleared between tests, so a
+        // re-insert of the same explicit id would hit the primary key.
+        if (db()->table('users')->select('id')->where('id', $id)->limit(1)->get()->getRowArray() !== null) {
+            return;
+        }
+
         db()->table('users')->insert([
             'id'    => $id,
             'email' => sprintf('user-%d@example.test', $id),

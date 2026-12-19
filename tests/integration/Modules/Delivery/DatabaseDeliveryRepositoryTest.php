@@ -56,6 +56,11 @@ final class DatabaseDeliveryRepositoryTest extends TestCase
         DeliveryTestDatabase::stageAll([self::BUYER_A, self::BUYER_B]);
         $this->assetVersionId = DeliveryTestDatabase::assetVersion(self::BUYER_B);
 
+        // The lane enforces FKs: grants insert through the REPOSITORY (not
+        // the grant() fixture), so the entitlement parent chain must be
+        // staged here too.
+        DeliveryTestDatabase::ensureEntitlement(self::ENTITLEMENT, self::BUYER_A, $this->assetVersionId);
+
         $this->grants = new DatabaseDownloadGrantRepository(
             new DownloadGrantModel(),
             new FixedClock(),
@@ -141,10 +146,10 @@ final class DatabaseDeliveryRepositoryTest extends TestCase
 
     public function testListExpiredSelectsIssuedPastTtlOnly(): void
     {
-        $past = $this->grants->insert($this->grantFixture('DG-expired-past', '2026-12-18 09:00:00'));
-        $this->grants->insert($this->grantFixture('DG-expired-future', '2026-12-18 10:05:00'));
+        $past = $this->grants->insert($this->grantFixture('DG-expired-past', expiresAt: '2026-12-18 09:00:00'));
+        $this->grants->insert($this->grantFixture('DG-expired-future', expiresAt: '2026-12-18 10:05:00'));
 
-        $redeemed = $this->grants->insert($this->grantFixture('DG-expired-redeemed', '2026-12-18 09:00:00'));
+        $redeemed = $this->grants->insert($this->grantFixture('DG-expired-redeemed', expiresAt: '2026-12-18 09:00:00'));
         $this->grants->markRedeemed((int) $redeemed->id, new \DateTimeImmutable('2026-12-18 10:00:00'));
 
         $selected = $this->grants->listExpired(new \DateTimeImmutable('2026-12-18 10:00:00'), 10);

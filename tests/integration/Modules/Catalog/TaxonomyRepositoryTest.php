@@ -121,7 +121,14 @@ final class TaxonomyRepositoryTest extends TestCase
     public function testFindByIdResolvesTheKind(): void
     {
         $categoryId = CatalogTestDatabase::category('txa-find', 'Findable');
-        $tagId      = CatalogTestDatabase::tag('txa-find', 'Findable Tag');
+        // A spacer tag first: AUTOINCREMENT ids are PER-TABLE, so a lone
+        // category+tag pair would BOTH be id 1 and the kind-isolation probe
+        // below would be ambiguous (findById(CATEGORY, 1) legitimately finds
+        // the category). Push the probe tag's id off the category's id.
+        CatalogTestDatabase::tag('txa-spacer', 'Spacer Tag');
+        $tagId = CatalogTestDatabase::tag('txa-find', 'Findable Tag');
+
+        self::assertNotSame($categoryId, $tagId, 'probe ids must differ for the kind test to mean anything');
 
         $category = $this->taxonomy->findById(TaxonomyType::CATEGORY, $categoryId);
         $tag      = $this->taxonomy->findById(TaxonomyType::TAG, $tagId);

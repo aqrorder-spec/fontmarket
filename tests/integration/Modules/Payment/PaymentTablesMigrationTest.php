@@ -166,12 +166,18 @@ final class PaymentTablesMigrationTest extends TestCase
 
         $this->attempts->insert($first);
 
+        $violated = false;
+
         try {
             $this->attempts->insert($second);
-            $this->fail('A second attempt under the same idempotency key must be rejected by the UNIQUE constraint.');
         } catch (DatabaseException) {
-            // expected: the schema physically enforces idempotent initiation.
+            $violated = true;
         }
+
+        $this->assertTrue(
+            $violated,
+            'A second attempt under the same idempotency key must be rejected by the UNIQUE constraint.',
+        );
     }
 
     public function testAttemptUpdateStatusTouchesOnlyTheStatusColumn(): void

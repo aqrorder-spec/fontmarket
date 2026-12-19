@@ -289,9 +289,21 @@ final class AssetTablesMigrationTest extends TestCase
 
     private function insertProduct(int $id): void
     {
+        // The REAL products table (0200 migration) is NOT NULL on creator_id,
+        // font_family_id, display_name, status and carries timestamps — the
+        // id+slug stand-in row only worked against the old forged table.
+        $familyId = \Tests\Support\Catalog\CatalogTestDatabase::family('Asset Migration Fixture Family');
+
         db()->table('products')->insert([
-            'id'   => $id,
-            'slug' => sprintf('product-%d', $id),
+            'id'             => $id,
+            'slug'           => sprintf('product-%d', $id),
+            'creator_id'     => 7,
+            'font_family_id' => $familyId,
+            'display_name'   => sprintf('Product %d', $id),
+            'status'         => 'published',
+            'version'        => 1,
+            'created_at'     => '2026-12-18 10:00:00',
+            'updated_at'     => '2026-12-18 10:00:00',
         ]);
     }
 

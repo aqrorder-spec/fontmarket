@@ -180,7 +180,6 @@ final class DatabaseCartRepositoryTest extends TestCase
 
         $cartId = (int) $this->carts->findOrCreateForUser(7, 'USD')->id;
         $itemId = $this->items->upsertQuantity($cartId, $productId, $optionId, 1, 99);
-
         $this->items->delete($itemId);
 
         self::assertSame([], $this->items->listForCart($cartId));
@@ -334,6 +333,12 @@ final class DatabaseCartRepositoryTest extends TestCase
      */
     private function seedCart(int $userId, ?string $currency, string $updatedAt): int
     {
+        // carts.user_id is FK-bound to Shield users — stage the parent row
+        // idempotently (the TTL tests use ids 20..22 that setUp does not).
+        if (db()->table('users')->select('id')->where('id', $userId)->limit(1)->get()->getRowArray() === null) {
+            db()->table('users')->insert(['id' => $userId, 'email' => sprintf('cart-user-%d@example.test', $userId)]);
+        }
+
         db()->table('carts')->insert([
             'user_id'    => $userId,
             'currency'   => $currency,

@@ -76,7 +76,7 @@ final class UserProfileMigrationTest extends TestCase
 
     public function testModelInsertAndEntityReadRoundTrip(): void
     {
-        $this->insertRow('users', ['id' => 1, 'email' => 'one@example.test']);
+        $this->insertRow('users', ['id' => 1, 'email' => 'one@example.test'], idempotent: true);
 
         $model = new UserProfileModel();
 
@@ -85,10 +85,18 @@ final class UserProfileMigrationTest extends TestCase
         $this->assertIsInt($insertId);
         $this->assertGreaterThan(0, $insertId);
 
-        /** @var UserProfile $profile */
-        $profile = $model->find($insertId);
+        // CI4 plain-class returnType hydration sets SNAKE_CASE row keys, not
+        // camelCase properties — the codebase reads via raw rows + coercive
+        // fromRow() (CONVENTIONS, PRD §27.2). Assert the canonical shape:
+        // array read + entity hydration, not the model's object hydration.
+        $row = $model->asArray()->find($insertId);
 
-        $this->assertInstanceOf(UserProfile::class, $profile);
+        $this->assertIsArray($row);
+        $this->assertSame(1, (int) $row['user_id']);
+        $this->assertSame('Shown Name', $row['display_name']);
+
+        $profile = UserProfile::fromRow($row);
+
         $this->assertSame(1, $profile->userId);
         $this->assertSame('Shown Name', $profile->displayName);
 
@@ -102,7 +110,7 @@ final class UserProfileMigrationTest extends TestCase
 
     public function testRepositoryUsesExplicitProjectionAndHydratesEntity(): void
     {
-        $this->insertRow('users', ['id' => 2, 'email' => 'two@example.test']);
+        $this->insertRow('users', ['id' => 2, 'email' => 'two@example.test'], idempotent: true);
 
         $model      = new UserProfileModel();
         $repository = new UserProfileRepository($model);
@@ -120,7 +128,7 @@ final class UserProfileMigrationTest extends TestCase
 
     public function testUserIdIsUnique(): void
     {
-        $this->insertRow('users', ['id' => 3, 'email' => 'three@example.test']);
+        $this->insertRow('users', ['id' => 3, 'email' => 'three@example.test'], idempotent: true);
 
         $model = new UserProfileModel();
 
@@ -135,8 +143,18 @@ final class UserProfileMigrationTest extends TestCase
      * Test scaffolding helper: raw row insert on the shared test connection
      * (the DBPrefix from Config\Database::$tests is applied by the driver).
      */
-    private function insertRow(string $table, array $row): void
+    private function insertRow(string $table, array $row, bool $idempotent = false): void
     {
+        // The Shield users table is never row-cleared between tests, so a
+        // re-insert of an explicit user id must resolve to the existing row.
+        if ($idempotent && ($row['id'] ?? null) !== null) {
+            $exists = $this->conn->table($table)->select('id')->where('id', $row['id'])->limit(1)->get()->getRowArray();
+
+            if ($exists !== null) {
+                return;
+            }
+        }
+
         $this->conn->table($table)->insert($row);
     }
 }
