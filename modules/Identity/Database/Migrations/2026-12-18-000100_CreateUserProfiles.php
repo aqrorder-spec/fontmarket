@@ -33,11 +33,13 @@ final class CreateUserProfiles extends Migration
             ],
             // Owning Shield user (users.id) — UNIQUE: one profile per user.
             // @todo NEEDS_REVIEW (ADR-0014): Shield 1.2's users.id column type
-            //   must match BIGINT UNSIGNED for MySQL FK compatibility; verify
-            //   at the composer install gate (SQLite tests do not compare types).
+            //   MUST match Shield users.id exactly (int(11) unsigned) —
+            //   MySQL rejects FK column pairs with mismatched types; SQLite
+            //   does not compare them, so only the MySQL migrate step sees it.
             'user_id' => [
-                'type'     => 'BIGINT',
-                'unsigned' => true,
+                'type'       => 'INT',
+                'constraint' => 11,
+                'unsigned'   => true,
             ],
             // TBD (PRD silent §10.1): display name for the profile surface.
             'display_name' => [
