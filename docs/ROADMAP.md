@@ -10,13 +10,13 @@
 | 5 — Finance, Creator Dashboard & Admin | commission snapshot, append-only ledger, statements, payouts, admin tools, refund workflow, audit viewer, settings | `feature/finance`, `feature/notification`, `feature/analytics`, `feature/admin`, `feature/settings` | CI-GREEN |
 | 6 — Hardening, Analytics & Growth | performance profiling, Redis cache-aside, search improvements, load tests, runbooks | future session | DEFERRED (ERN backlog registered below feeds this phase) |
 
-Gate evidence per phase: suite is now **CI-passed** (runs 50519341693 / 50519740494, 897/897 green, 2026-12-20); owner-side execution (WAV-01) and performance evidence fields remain pending. Promotion & Engagement modules are post-MVP placeholders only.
+Gate evidence per phase: suite is now **CI-passed** (runs 50519341693 / 50519740494, 897/897 green, 2026-12-20; + run 50527186404, 910/910 green incl. the migration gate chain, 2026-12-20 ERN batch); owner-side execution (WAV-01) and performance evidence fields remain pending. Promotion & Engagement modules are post-MVP placeholders only.
 
 ## External-review backlog (ERN — registered 2026-12-20)
 
 Source: `docs/EXTERNAL-REVIEW-RECONCILIATION.md` (external audit at commit 3aaa521 reconciled against post-wave-3 main; see also `docs/external/`). These are the accepted open work items, ordered by the external audit's priority.
 
-**P0 executed 2026-12-20 (ERN batch, suite 910/910 green): ERN-1, ERN-2, ERN-3 CLOSED** — implementation + regression tests below; landing commit and CI run recorded in `docs/PROGRESS.md`.
+**P0 executed + CI-verified 2026-12-20 (ERN batch, CI run 50527186404: 910/910 green incl. migration gate chain): ERN-1, ERN-2, ERN-3 CLOSED** — implementation + regression tests below; landing commits a8b083e..9eb61f9 recorded in `docs/PROGRESS.md`.
 
 | ID | Item | Exit condition | Priority |
 |---|---|---|---|
