@@ -121,3 +121,4 @@ tests/.phpunit.cache/
 
 # Visual Studio Code
 .vscode/
+writable/test-db.sqlite
