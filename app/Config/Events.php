@@ -51,6 +51,17 @@ Events::on('pre_system', static function (): void {
 
     /*
      * --------------------------------------------------------------------
+     * ERN-6 production posture guard (external audit P1-3): boot fails
+     * closed when the MVP-safe Asset adapters (local-filesystem storage /
+     * no-op scanner) are still bound under CI_ENVIRONMENT=production and
+     * the owner has not set the explicit FONTMARKET_ACK_UNSAFE_POSTURE
+     * acknowledgment — an unsafe posture can never ship silently.
+     * --------------------------------------------------------------------
+     */
+    (new \Common\Boot\ProductionPostureGuard())->assert(ENVIRONMENT);
+
+    /*
+     * --------------------------------------------------------------------
      * Debug Toolbar Listeners.
      * --------------------------------------------------------------------
      * If you delete, they will no longer be collected.

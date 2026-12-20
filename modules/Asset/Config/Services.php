@@ -84,6 +84,16 @@ final class Services
         self::$bindings[$interface] = $concrete;
     }
 
+    /**
+     * Current bound concrete for a swappable seam (guard introspection —
+     * ERN-6 ProductionPostureGuard reads the bindings without resolving
+     * the adapters); null for unknown interfaces.
+     */
+    public static function binding(string $interface): ?string
+    {
+        return self::$bindings[$interface] ?? null;
+    }
+
     /** Clear shared instances (test seam — cross-test leakage guard). */
     public static function reset(): void
     {

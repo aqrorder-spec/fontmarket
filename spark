@@ -84,4 +84,29 @@ $paths = new Paths();
 // LOAD THE FRAMEWORK BOOTSTRAP FILE
 require $paths->systemDirectory . '/Boot.php';
 
+/*
+ * --------------------------------------------------------------------
+ * ERN-6 production posture gate — CLI entry (external audit P1-3).
+ * --------------------------------------------------------------------
+ * CI 4.7's pre_system event (where the web entry asserts the gate in
+ * app/Config/Events.php) does NOT fire on the spark path — bootSpark
+ * never calls CodeIgniter::run — so the gate is asserted here too:
+ * under CI_ENVIRONMENT=production the MVP-safe Asset adapters (local
+ * storage / no-op scanner) refuse to run commands unless the owner
+ * acknowledges the deferred posture via FONTMARKET_ACK_UNSAFE_POSTURE=1.
+ *
+ * The composer autoloader is loaded early so the guard's classes
+ * resolve; Boot::bootSpark's own loader call is idempotent for the
+ * already-registered loader, and the DotEnv fill mirrors the
+ * loadDotEnv() pass bootSpark performs right before
+ * defineEnvironment() (same precedence: .env-filled superglobals,
+ * then the process environment, defaulting to production).
+ */
+require FCPATH . '../vendor/autoload.php';
+
+(new CodeIgniter\Config\DotEnv(dirname(FCPATH)))->load();
+
+(new Common\Boot\ProductionPostureGuard())->assert();
+
 exit(Boot::bootSpark($paths));
+
