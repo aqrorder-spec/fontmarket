@@ -35,6 +35,19 @@ final class StubLicenseOptionQuery implements LicenseOptionQueryInterface
         return $this->templatesById[$id] ?? null;
     }
 
+    public function findMany(array $ids): array
+    {
+        $found = [];
+
+        foreach ($ids as $id) {
+            if (isset($this->templatesById[$id])) {
+                $found[$id] = $this->templatesById[$id];
+            }
+        }
+
+        return $found;
+    }
+
     /**
      * Convenience fixture builder for one template summary with the
      * usage limits the license snapshot composes.

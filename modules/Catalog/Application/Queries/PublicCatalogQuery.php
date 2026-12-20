@@ -31,7 +31,10 @@ use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
  *
  * License template names on the detail projection are resolved through the
  * frozen License module seam (LicenseOptionQueryInterface) — Catalog never
- * reads license_templates directly (PRD §8.3).
+ * reads license_templates directly (PRD §8.3). The whole detail projection
+ * has a FIXED read budget (ERN-4): product + styles + metadata + options +
+ * ONE batched license-template read (findMany) + categories + tags — the
+ * count never grows with the number of options or styles.
  *
  * @covers CAT-003 CAT-005 CAT-006 CAT-007
  */
@@ -77,11 +80,26 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
 
         $metadataEntity = $this->metadata->findByFamily($familyId);
 
-        $options = array_map(
-            fn (ProductLicenseOption $option): array => $option->toArray() + [
-                'template_name' => $this->licenseTemplates->find($option->licenseTemplateId)?->name,
-            ],
-            $this->options->listByProduct($productId, true),
+        $options = $this->options->listByProduct($productId, true);
+
+        // ERN-4 (external audit P1-1): license template names resolve in ONE
+        // batched seam read (findMany), never per-option find() fan-out —
+        // the detail-page query budget stays constant regardless of how
+        // many options or styles the product carries.
+        $templateIds = array_values(array_unique(array_map(
+            static fn (ProductLicenseOption $option): int => $option->licenseTemplateId,
+            $options,
+        )));
+
+        $templates = $templateIds === [] ? [] : $this->licenseTemplates->findMany($templateIds);
+
+        $licenseOptions = array_map(
+            static function (ProductLicenseOption $option) use ($templates): array {
+                $template = $templates[$option->licenseTemplateId] ?? null;
+
+                return $option->toArray() + ['template_name' => $template?->name];
+            },
+            $options,
         );
 
         return new ProductDetail(
@@ -92,7 +110,7 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
             metadata: $metadataEntity?->toArray(),
             categories: $this->taxonomy->categoriesForProduct($productId),
             tags: $this->taxonomy->tagsForProduct($productId),
-            licenseOptions: $options,
+            licenseOptions: $licenseOptions,
         );
     }
 }

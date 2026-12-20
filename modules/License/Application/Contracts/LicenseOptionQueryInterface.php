@@ -34,4 +34,19 @@ interface LicenseOptionQueryInterface
      * behavior, never exceptions, on the read path).
      */
     public function find(int $id): ?LicenseTemplateSummary;
+
+    /**
+     * Batch lookup by ids for detail projections (ERN-4): ONE repository
+     * read for the whole id set, keyed by template id. Absent ids are
+     * simply omitted from the result (callers render null, mirroring
+     * find()); an empty id list performs no repository read at all.
+     *
+     * Consumers with per-option fan-out MUST use this instead of calling
+     * find() in a loop (external audit P1-1).
+     *
+     * @param list<int> $ids
+     *
+     * @return array<int, LicenseTemplateSummary>
+     */
+    public function findMany(array $ids): array;
 }

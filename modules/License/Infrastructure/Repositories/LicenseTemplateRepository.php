@@ -95,6 +95,27 @@ final class LicenseTemplateRepository implements LicenseTemplateRepositoryInterf
         return $template instanceof LicenseTemplate ? $template : null;
     }
 
+    public function findMany(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+
+        $rows = $this->model->builder()
+            ->select(self::PROJECTION)
+            ->whereIn('id', $ids)
+            ->orderBy('id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): LicenseTemplate => LicenseTemplate::fromRow($row),
+            $rows,
+        );
+    }
+
     public function findByName(string $name): ?LicenseTemplate
     {
         return $this->findOneBy('name', $name);

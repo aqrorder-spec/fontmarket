@@ -309,7 +309,7 @@ final class LicenseTemplateRulesTest extends TestCase
     public function testListActiveReturnsOnlyActiveSummaries(): void
     {
         $activeId = $this->seedTemplate();
-        $this->seedTemplate(name: 'Inactive template', slug: 'inactive-template', isActive: false);
+        $inactiveId = $this->seedTemplate(name: 'Inactive template', slug: 'inactive-template', isActive: false);
 
         $query = new LicenseOptionQuery($this->templates);
         $active = $query->listActive();
@@ -320,6 +320,30 @@ final class LicenseTemplateRulesTest extends TestCase
 
         $this->assertNull($query->find(404));
         $this->assertSame($activeId, $query->find($activeId)?->id);
+    }
+
+    /**
+     * ERN-4 seam contract: findMany() resolves the whole id set in ONE call,
+     * keyed by template id; absent ids are omitted; the inactive template
+     * still resolves (no activity filter on the detail path, mirroring
+     * find()); an empty id list resolves to an empty map.
+     */
+    public function testFindManyResolvesTheWholeIdSetKeyedById(): void
+    {
+        $activeId   = $this->seedTemplate();
+        $inactiveId = $this->seedTemplate(name: 'Inactive template', slug: 'inactive-template', isActive: false);
+
+        $query  = new LicenseOptionQuery($this->templates);
+        $result = $query->findMany([$activeId, $inactiveId, 404, $activeId]);
+
+        $this->assertSame(
+            [$activeId, $inactiveId],
+            array_keys($result),
+            'Keyed by template id; the absent id 404 is omitted; duplicate ids collapse.',
+        );
+        $this->assertTrue($result[$activeId]->isActive);
+        $this->assertFalse($result[$inactiveId]->isActive, 'findMany carries no activity filter (parity with find()).');
+        $this->assertSame([], $query->findMany([]));
     }
 
     // --------------------------------------------------------------------
@@ -410,6 +434,19 @@ final class InMemoryTemplates implements LicenseTemplateRepositoryInterface
     public function findById(int $id): ?LicenseTemplate
     {
         return $this->rows[$id] ?? null;
+    }
+
+    public function findMany(array $ids): array
+    {
+        $found = [];
+
+        foreach ($ids as $id) {
+            if (isset($this->rows[$id])) {
+                $found[$id] = $this->rows[$id];
+            }
+        }
+
+        return array_values($found);
     }
 
     public function findByName(string $name): ?LicenseTemplate

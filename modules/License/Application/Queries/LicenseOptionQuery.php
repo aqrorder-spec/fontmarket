@@ -46,6 +46,18 @@ final class LicenseOptionQuery implements LicenseOptionQueryInterface
         return $template === null ? null : LicenseTemplateSummary::fromTemplate($template);
     }
 
+    public function findMany(array $ids): array
+    {
+        $summaries = [];
+
+        foreach ($this->templates->findMany($ids) as $template) {
+            $summary = LicenseTemplateSummary::fromTemplate($template);
+            $summaries[$summary->id] = $summary;
+        }
+
+        return $summaries;
+    }
+
     /**
      * Admin listing with bounded, allowlisted pagination. Default scope is
      * active-only; includeInactive=true adds deactivated rows so admins keep

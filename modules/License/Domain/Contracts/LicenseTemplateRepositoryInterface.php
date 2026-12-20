@@ -30,6 +30,17 @@ interface LicenseTemplateRepositoryInterface
 
     public function findById(int $id): ?LicenseTemplate;
 
+    /**
+     * Batch read by primary keys (ERN-4 detail-page budget): one
+     * statement, ordered by id. Absent ids are omitted; an empty id list
+     * performs no query.
+     *
+     * @param list<int> $ids
+     *
+     * @return list<LicenseTemplate>
+     */
+    public function findMany(array $ids): array;
+
     public function findByName(string $name): ?LicenseTemplate;
 
     public function findBySlug(string $slug): ?LicenseTemplate;
