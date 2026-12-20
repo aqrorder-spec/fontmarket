@@ -12,6 +12,7 @@ Roles = Shield groups. Deny-by-default: permission not listed = denied. One user
 | moderation.products.decide | — | — | ✓ | | ✓ | moderation queue |
 | moderation.products.suspend | — | — | ✓ | | ✓ | suspend/restore |
 | catalog.taxonomy.manage | — | — | ✓ | | ✓ | categories/tags |
+| catalog.collections.manage | — | — | ✓ | | ✓ | CAT-009 collection curation (public collections CRUD + product attach/detach) |
 | creator.applications.decide | — | — | ✓ | | ✓ | approve/reject/suspend creator |
 | creator.self.read | — | ✓ | | | ✓ | sales view |
 | orders.self.read | ✓ | ✓(as buyer) | — | ✓(any) | ✓ | account orders |

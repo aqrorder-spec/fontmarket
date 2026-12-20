@@ -56,7 +56,7 @@ final class MigrationsGateCommand extends BaseCommand
      * (Tests\Support namespace), never in production discovery.
      *
      * Reference counts for the constraint floors (same schema): 78
-     * foreign keys, 103 unique indexes — floors keep a safety margin.
+     * foreign keys, 105 unique indexes — floors keep a safety margin.
      */
     private const EXPECTED_TABLES = [
         // vendor: Shield auth
