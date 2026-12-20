@@ -16,6 +16,7 @@ use Modules\Catalog\Application\Commands\SuspendProduct;
 use Modules\Catalog\Domain\Enums\ProductStatus;
 use Modules\Catalog\Domain\Events\ProductApproved;
 use Modules\Catalog\Domain\Events\ProductPublished;
+use Modules\Catalog\Domain\Events\ProductRejected;
 use Modules\Catalog\Domain\Events\ProductSubmittedForReview;
 use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
@@ -209,6 +210,40 @@ final class ModerationWorkflowTest extends TestCase
         self::assertSame('rejected', (string) $row['status']);
         self::assertSame('Glyph coverage incomplete.', (string) $row['reason'], 'PRD §6.3 note: reason stored in history.');
         self::assertSame('2', (string) $row['changed_by'], 'Deciding actor is recorded.');
+    }
+
+    public function testRejectedDecisionEmitsProductRejectedThroughTheOutbox(): void
+    {
+        $this->submit()->handle($this->creator(), $this->productId);
+        CatalogCommandsFactory::pickUpProductForReview($this->audit)->handle($this->moderator(), $this->productId);
+
+        $rejected = $this->decide()->handle(
+            $this->moderator(),
+            $this->productId,
+            ProductStatus::REJECTED,
+            'Glyph coverage incomplete.',
+        );
+
+        // §6.12 minimum name moderation.product_rejected is reachable via
+        // the NAME_MAP rename (catalog.product_rejected → ProductRejected).
+        self::assertSame(
+            ['catalog.product_submitted_for_review', 'catalog.product_rejected'],
+            $this->outbox->eventNames(),
+        );
+
+        [$submittedEvent, $rejectedEvent] = $this->outbox->events;
+
+        self::assertInstanceOf(ProductRejected::class, $rejectedEvent);
+        self::assertSame($this->productId, $rejectedEvent->aggregateId());
+        self::assertSame(
+            [
+                'product_id' => $this->productId,
+                'creator_id' => self::CREATOR,
+                'version'    => $rejected->version,
+                'reason'     => 'Glyph coverage incomplete.',
+            ],
+            $rejectedEvent->payload(),
+        );
     }
 
     public function testChangesRequestedReworkLoop(): void

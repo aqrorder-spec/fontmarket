@@ -11,6 +11,7 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
 use Common\Time\Clock;
+use Modules\Analytics\Config\Services as AnalyticsServices;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\DTO\TemporaryAccess;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
@@ -95,6 +96,7 @@ final class RequestDownload
                 'no_entitlement',
                 $actor->correlationId,
             ));
+            $this->noteDownloadFailed($actor, null, null, 'no_entitlement');
 
             throw DownloadNotAuthorized::missingEntitlement($userId, $entitlementId);
         }
@@ -109,6 +111,7 @@ final class RequestDownload
                 'revoked',
                 $actor->correlationId,
             ));
+            $this->noteDownloadFailed($actor, $entitlementId, $entitlement->assetVersionId, 'revoked');
 
             throw DownloadNotAuthorized::revoked($entitlementId);
         }
@@ -126,6 +129,7 @@ final class RequestDownload
                 'not_ready',
                 $actor->correlationId,
             ));
+            $this->noteDownloadFailed($actor, $entitlementId, null, 'not_ready');
 
             throw DownloadNotAuthorized::notReady(0);
         }
@@ -142,6 +146,7 @@ final class RequestDownload
                 'not_ready',
                 $actor->correlationId,
             ));
+            $this->noteDownloadFailed($actor, $entitlementId, $assetVersionId, 'not_ready');
 
             throw DownloadNotAuthorized::notReady($assetVersionId);
         }
@@ -161,9 +166,11 @@ final class RequestDownload
             ));
 
             if ($decision->reason === 'limit_reached') {
+                $this->noteDownloadFailed($actor, $entitlementId, $assetVersionId, 'limit_reached');
                 throw DownloadNotAuthorized::limitReached($entitlementId, DeliveryRules::DOWNLOAD_ATTEMPT_LIMIT);
             }
 
+            $this->noteDownloadFailed($actor, $entitlementId, $assetVersionId, $decision->reason ?? 'no_entitlement');
             throw DownloadNotAuthorized::missingEntitlement($userId, $assetVersionId);
         }
 
@@ -249,5 +256,27 @@ final class RequestDownload
             expiresAt: $expiresAt->format('Y-m-d H:i:s'),
             entitlementId: $entitlementId,
         );
+    }
+
+    /**
+     * STR-008 §6.12 analytics: every DENIED download arm records the minimum
+     * name delivery.download_failed through the cross-module direct-record
+     * seam BEFORE the exception surfaces. Best-effort by contract — the
+     * recorder never throws into callers; the guard here is belt-and-braces
+     * (the storefront denial path must never 500 because analytics hiccuped).
+     * Pseudonymous payload only: ids + reason; NEVER the presigned URL
+     * (PRD §6.12 redaction).
+     */
+    private function noteDownloadFailed(ActorContext $actor, ?int $entitlementId, ?int $assetVersionId, string $reason): void
+    {
+        try {
+            AnalyticsServices::analyticsRecorder()->record('delivery.download_failed', (int) $actor->userId, [
+                'entitlement_id'   => $entitlementId,
+                'asset_version_id' => $assetVersionId,
+                'reason'           => $reason,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '[analytics] record failed: ' . $e->getMessage());
+        }
     }
 }

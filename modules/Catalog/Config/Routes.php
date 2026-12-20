@@ -35,6 +35,12 @@ $routes->group('catalog', ['namespace' => 'Modules\Catalog\Presentation'], stati
     // CAT-009: public platform-curated collections (published-only reads).
     $routes->get('collections', 'PublicCollectionsController::index', ['as' => 'catalog-collections-index']);
     $routes->get('collections/(:segment)', 'PublicCollectionsController::show/$1', ['as' => 'catalog-collections-show']);
+
+    // §6.12 specimen interaction beacon (CAT-005 engagement side): POST
+    // only; CSRF validated by the global filter (the page embeds the
+    // session-stable hash — Security::$tokenRandomize = false); the
+    // controller whitelists product_id + control kind.
+    $routes->post('specimens/interaction', 'SpecimenController::interaction', ['as' => 'catalog-specimens-interaction']);
 });
 
 // --------------------------------------------------------------------

@@ -7,6 +7,7 @@ namespace Modules\Analytics\Config;
 use Common\Events\DomainEvent;
 use Modules\Analytics\Application\Commands\PruneAnalytics;
 use Modules\Analytics\Application\Contracts\AnalyticsDashboardQueryInterface;
+use Modules\Analytics\Application\Contracts\AnalyticsFunnelQueryInterface;
 use Modules\Analytics\Application\Contracts\AnalyticsRecorderInterface;
 use Modules\Analytics\Application\Recorder\DomainEventRecorder;
 use Modules\Analytics\Domain\Contracts\AnalyticsEventRepositoryInterface;
@@ -17,11 +18,12 @@ use Modules\Analytics\Infrastructure\DatabaseProvider;
  * module 16), invoked once at pre_system by app/Config/Services::
  * registerModules().
  *
- * PRD §6.12 minimum names NOT derivable from current domain events —
- * the documented GAP list (wave-6 wires them at the emitting read paths
- * through AnalyticsRecorderInterface; see AnalyticsRules::NOT_DERIVABLE):
+ * PRD §6.12 minimum names recorded DIRECTLY at the emitting read/edge
+ * paths (the documented direct-record seam list — the former gap list,
+ * now fully wired; emission proven by MinimumEventCoverageTest):
  *   catalog.product_viewed, catalog.specimen_interacted, cart.item_added,
- *   moderation.product_rejected, delivery.download_failed
+ *   delivery.download_failed. moderation.product_rejected became
+ *   domain-derived (ProductRejected, session 8).
  *
  * Wildcard sink: every published domain event becomes one analytics row
  * (mapped through AnalyticsRules::NAME_MAP; default passthrough). The
@@ -63,6 +65,12 @@ final class Services
             'analyticsDashboardQuery',
             static fn (): AnalyticsDashboardQueryInterface
                 => DatabaseProvider::analyticsDashboardQuery(),
+        );
+
+        self::factory(
+            'analyticsFunnelQuery',
+            static fn (): AnalyticsFunnelQueryInterface
+                => DatabaseProvider::analyticsFunnelQuery(),
         );
 
         self::factory(
@@ -125,6 +133,17 @@ final class Services
         self::ensureRegistered();
 
         return self::resolve('analyticsDashboardQuery', AnalyticsDashboardQueryInterface::class, $fresh);
+    }
+
+    /**
+     * Funnel report read model (Phase-6 funnel/report; callers gate
+     * ANALYTICS_READ).
+     */
+    public static function analyticsFunnelQuery(bool $fresh = false): AnalyticsFunnelQueryInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('analyticsFunnelQuery', AnalyticsFunnelQueryInterface::class, $fresh);
     }
 
     public static function pruneAnalytics(bool $fresh = false): PruneAnalytics

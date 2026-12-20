@@ -5,8 +5,11 @@
  * ViewModel-only (PRD §27.3/27.6). The specimen block is progressive
  * enhancement over resources/js/specimen.js (already linked by
  * layouts/public.php): text, size, line-height, alignment adjust
- * CLIENT-SIDE only — master font files are never touched and no request
- * is sent (CAT-005 acceptance). esc() on every dynamic output.
+ * CLIENT-SIDE only — master font files are never touched. The ONLY
+ * server call the specimen makes is the §6.12 analytics beacon
+ * (catalog.specimen_interacted — fire-and-forget, best-effort;
+ * CAT-005 acceptance untouched: no font-affecting request is ever
+ * sent). esc() on every dynamic output.
  *
  * @var string $title
  * @var string|null $metaDescription
@@ -93,8 +96,13 @@ $options     = $product['license_options'] ?? [];
 
     <!-- CAT-005: editable specimen (client-side only; never a server write
          to master files). Driven by resources/js/specimen.js via the
-         data-fm-specimen* hooks below. -->
-    <section class="fm-specimen" data-fm-specimen aria-labelledby="specimen-heading">
+         data-fm-specimen* hooks below. The §6.12 analytics beacon attrs
+         (product id + endpoint + session-stable CSRF hash) live here:
+         tokenRandomize=false keeps the embedded token valid. -->
+    <section class="fm-specimen" data-fm-specimen aria-labelledby="specimen-heading"
+             data-product-id="<?= esc((string) ($p['id'] ?? '0')) ?>"
+             data-endpoint="<?= esc(site_url('catalog/specimens/interaction')) ?>"
+             data-csrf="<?= esc(csrf_hash()) ?>">
         <h2 id="specimen-heading">Try it</h2>
         <div class="fm-specimen-preview" data-fm-specimen-preview"
              data-initial="<?= esc($product['family_name'] ?? '') ?>"><?= esc($product['family_name'] ?? '') ?></div>

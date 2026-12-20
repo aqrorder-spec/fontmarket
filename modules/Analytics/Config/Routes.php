@@ -12,7 +12,8 @@ declare(strict_types=1);
  * never performs itself. Search's routes file documents the same
  * contract.)
  *
- *   GET /admin/analytics    event counts + daily-series dashboard
+ *   GET /admin/analytics             event counts + daily-series dashboard
+ *   GET /admin/analytics/funnel      funnel report (Phase-6 "Analytics funnel dan report"; ?days clamped [7,90])
  *
  * Gate: session filter (guests are redirected to login) + ANALYTICS_READ
  * inside the controller (finance/admin dashboards, PRD §6.12).
@@ -29,5 +30,6 @@ $routes->group(
     ['filter' => 'session', 'namespace' => 'Modules\Analytics\Presentation'],
     static function (RouteCollection $routes): void {
         $routes->get('', 'Admin\DashboardController::index', ['as' => 'admin-analytics-dashboard']);
+        $routes->get('funnel', 'Admin\FunnelReportController::index', ['as' => 'admin-analytics-funnel']);
     },
 );

@@ -18,6 +18,7 @@ use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Enums\ProductStatus;
 use Modules\Catalog\Domain\Events\ProductApproved;
+use Modules\Catalog\Domain\Events\ProductRejected;
 use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
 
@@ -33,9 +34,12 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  *   - approve may carry an optional note.
  * The reason is stored on the product_versions history row.
  *
- * Emits ProductApproved through the transactional outbox inside the SAME
- * transaction as the decision (invariant 15; future Search/Analytics/
- * Notification consumers — PRD §8.4).
+ * Emits ProductApproved / ProductRejected through the transactional outbox
+ * inside the SAME transaction as the decision (invariant 15; future
+ * Search/Analytics/Notification consumers — PRD §8.4). §6.12 analytics
+ * names reachable: moderation.product_approved / moderation.product_rejected
+ * (AnalyticsRules::NAME_MAP). changes_requested deliberately emits NO
+ * domain event — the PRD §6.12 minimum set has no name for it.
  *
  * Authorization: MODERATION_PRODUCTS_DECIDE (moderator/admin per the
  * permission matrix). Ownership is deliberately NOT required: moderation
@@ -108,6 +112,17 @@ final class DecideProduct
                     (int) ($final->id ?? 0),
                     $final->creatorId,
                     $final->version,
+                ));
+            }
+
+            if ($to === ProductStatus::REJECTED) {
+                // Outbox event shares the decision transaction (invariant 15).
+                // §6.12 minimum name moderation.product_rejected.
+                $this->outbox->append(new ProductRejected(
+                    (int) ($final->id ?? 0),
+                    $final->creatorId,
+                    $final->version,
+                    $reason !== '' ? $reason : null,
                 ));
             }
 

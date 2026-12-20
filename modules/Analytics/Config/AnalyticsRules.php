@@ -11,18 +11,19 @@ namespace Modules\Analytics\Config;
  * EventDispatcher are mapped to PRD §6.12 analytics event names and
  * appended to analytics_events (append-only; no state machine).
  *
- * Coverage of the PRD §6.12 minimum analytics names:
- *   - derived today (wildcard subscription + NAME_MAP/passthrough):
- *       catalog.search_performed, checkout.started, payment.succeeded,
- *       payment.failed, order.fulfilled, delivery.download_requested,
- *       delivery.download_succeeded, creator.product_submitted,
- *       moderation.product_approved
- *   - NOT derivable from current domain events (NOT_DERIVABLE gap list;
- *     wave-6 wires them at the read paths through
- *     AnalyticsRecorderInterface):
- *       catalog.product_viewed, catalog.specimen_interacted,
- *       cart.item_added, moderation.product_rejected,
- *       delivery.download_failed
+ * Coverage of the PRD §6.12 minimum analytics names (session-8 closure
+ * — all 14 emitted; the emission seams are proven by
+ * tests/unit/Modules/Analytics/MinimumEventCoverageTest.php):
+ *   - domain-event derived (wildcard subscription + NAME_MAP): catalog.
+ *     search_performed, checkout.started, payment.succeeded, payment.
+ *     failed, order.fulfilled, delivery.download_requested, delivery.
+ *     download_succeeded, creator.product_submitted, moderation.
+ *     product_approved, moderation.product_rejected (catalog.product_
+ *     rejected — ProductRejected, DecideProduct REJECTED arm)
+ *   - direct-recorded at the emitting read/edge path through
+ *     AnalyticsRecorderInterface (former NOT_DERIVABLE seam list):
+ *     catalog.product_viewed, catalog.specimen_interacted, cart.item_
+ *     added, delivery.download_failed
  *
  * @covers ANA-001 ANA-002
  */
@@ -59,6 +60,7 @@ final class AnalyticsRules
         'delivery.download_completed'         => 'delivery.download_succeeded',
         'catalog.product_submitted_for_review' => 'creator.product_submitted',
         'catalog.product_approved'            => 'moderation.product_approved',
+        'catalog.product_rejected'           => 'moderation.product_rejected',
     ];
 
     /**
@@ -114,11 +116,13 @@ final class AnalyticsRules
     ];
 
     /**
-     * §6.12 minimum names NOT derivable from any domain event emitted
-     * today (read-path / edge events with no committed fact). Wave-6
-     * integration wires them through
-     * Modules\Analytics\Application\Contracts\AnalyticsRecorderInterface
-     * at the emitting read paths.
+     * §6.12 minimum names recorded DIRECTLY at the emitting read/edge
+     * path through AnalyticsRecorderInterface (read-path events with no
+     * committed domain fact; the seam used by catalog.product_viewed,
+     * catalog.specimen_interacted, cart.item_added and
+     * delivery.download_failed). The historical "NOT_DERIVABLE" gap list
+     * kept for backwards-doc: every name below is WIRED today — the
+     * coverage gate proves it.
      *
      * @var list<string>
      */
@@ -126,7 +130,6 @@ final class AnalyticsRules
         'catalog.product_viewed',
         'catalog.specimen_interacted',
         'cart.item_added',
-        'moderation.product_rejected',
         'delivery.download_failed',
     ];
 

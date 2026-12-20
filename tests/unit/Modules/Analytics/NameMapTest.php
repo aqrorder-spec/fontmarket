@@ -10,8 +10,9 @@ use Tests\Support\TestCase;
 /**
  * PRD §6.12 minimum-name coverage proof (ANA-001): every minimum
  * analytics name is reachable today through NAME_MAP (identity/rename
- * entries) or the passthrough policy (PASSTHROUGH_NAMES) — or is an
- * explicitly documented gap (NOT_DERIVABLE, the wave-6 seam list).
+ * entries) or the passthrough policy (PASSTHROUGH_NAMES) — or is a
+ * directly-recorded seam name (NOT_DERIVABLE, the wave-6 read-path
+ * seam; all wired — MinimumEventCoverageTest proves the emission side).
  *
  * @covers ANA-001
  */
@@ -36,14 +37,17 @@ final class NameMapTest extends TestCase
         }
     }
 
-    public function testGapListIsExactlyTheNonDerivableMinimumNames(): void
+    public function testGapListIsExactlyTheDirectlyRecordedMinimumNames(): void
     {
+        // Session-8 funnel batch: moderation.product_rejected became
+        // domain-derived (ProductRejected → NAME_MAP rename) and left the
+        // direct-record list; the four remaining names are wired at their
+        // emitting read/edge paths (MinimumEventCoverageTest).
         self::assertSame(
             [
                 'catalog.product_viewed',
                 'catalog.specimen_interacted',
                 'cart.item_added',
-                'moderation.product_rejected',
                 'delivery.download_failed',
             ],
             AnalyticsRules::NOT_DERIVABLE,
@@ -88,6 +92,10 @@ final class NameMapTest extends TestCase
         self::assertSame(
             'moderation.product_approved',
             AnalyticsRules::analyticsNameFor('catalog.product_approved'),
+        );
+        self::assertSame(
+            'moderation.product_rejected',
+            AnalyticsRules::analyticsNameFor('catalog.product_rejected'),
         );
     }
 

@@ -9,9 +9,10 @@ namespace Modules\Analytics\Application\Contracts;
  *
  * Read-path / edge events that carry no domain fact (and thus no domain
  * event) are recorded directly through this interface by the emitting
- * module — the documented §6.12 gap list (wave-6 wiring):
+ * module — the documented §6.12 direct-record seam list (all wired;
+ * emission proven by MinimumEventCoverageTest):
  *   catalog.product_viewed, catalog.specimen_interacted, cart.item_added,
- *   moderation.product_rejected, delivery.download_failed
+ *   delivery.download_failed
  *
  * Implementations MUST be best-effort: never throw into the caller —
  * failures are logged as '[analytics] record failed' and swallowed.

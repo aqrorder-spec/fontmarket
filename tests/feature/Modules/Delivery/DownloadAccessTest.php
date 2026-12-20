@@ -13,6 +13,7 @@ use Modules\Delivery\Application\Queries\EntitlementAuthorizationQuery;
 use Modules\Delivery\Domain\Exceptions\DownloadNotAuthorized;
 use Modules\Delivery\Domain\Exceptions\GrantNotFound;
 use Modules\Delivery\Infrastructure\Models\DownloadEventModel;
+use Modules\Analytics\Database\Migrations\CreateAnalyticsTables;
 use Modules\Delivery\Infrastructure\Models\DownloadGrantModel;
 use Modules\Delivery\Infrastructure\Repositories\DatabaseDownloadEventRepository;
 use Modules\Delivery\Infrastructure\Repositories\DatabaseDownloadGrantRepository;
@@ -63,11 +64,19 @@ final class DownloadAccessTest extends TestCase
 
         $this->assetVersionId = DeliveryTestDatabase::assetVersion(self::BUYER_B);
         $this->grantRef       = DeliveryTestDatabase::grant(self::ENTITLEMENT, self::BUYER_A, $this->assetVersionId);
+
+        // §6.12 analytics lane: the denial arms record delivery.download_failed
+        // through the real cross-module recorder — the analytics table must
+        // exist in this lane for the row assertions (guarded once-create).
+        if (! \Tests\Support\Table::exists('analytics_events')) {
+            (new CreateAnalyticsTables())->up();
+        }
     }
 
     protected function tearDown(): void
     {
         DeliveryTestDatabase::regressAll();
+        \Tests\Support\Table::clear('analytics_events');
 
         parent::tearDown();
     }
@@ -137,6 +146,22 @@ final class DownloadAccessTest extends TestCase
         $grantCount = db()->table('download_grants')->countAllResults();
 
         self::assertSame(1, $grantCount, 'Only the staged fixture grant exists — no issuance for a denied request.');
+
+        // §6.12 minimum name delivery.download_failed (session-8 wiring):
+        // the denial arm ALSO records an analytics row before the throw.
+        $analyticsRow = db()->table('analytics_events')
+            ->where('event_name', 'delivery.download_failed')
+            ->orderBy('id', 'DESC')
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        self::assertNotNull($analyticsRow, 'The denial also records delivery.download_failed.');
+        self::assertSame(self::BUYER_A, (int) $analyticsRow['actor_id']);
+
+        $payload = json_decode((string) $analyticsRow['payload'], true);
+
+        self::assertSame('no_entitlement', $payload['reason']);
     }
 
     // ----------------------------------------------------------------
