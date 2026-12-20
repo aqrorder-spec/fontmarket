@@ -1,0 +1,85 @@
+# DEPLOYMENT Runbook
+
+First deploy and every release. Target: PHP 8.4 + MySQL 8.4 + Nginx/Apache
++ PHP-FPM. All commands run from the repository root unless noted.
+
+## 1. Pre-deploy (per release, on the artifact)
+
+```bash
+# The exact dependency set the tests verified (ADR-0017)
+composer install --no-dev --no-interaction
+
+# Vendor drift gate (ADR-0014 first-boot probe)
+php spark list > /dev/null && echo "install OK"
+```
+
+## 2. First deploy
+
+1. **Code + env.** Deploy the tree; copy `env.example` to `.env` and set
+   at minimum: `CI_ENVIRONMENT=production`, `database.*` (MySQL 8.4),
+   `app.baseURL`, SMTP sender credentials.
+2. **Schema.** Run the full migration chain (fails closed on any gap):
+
+   ```bash
+   php spark migrate --all
+   ```
+
+3. **Post-migrate gates** (the same chain CI runs; expected counts in
+   `docs/runbooks/README.md`):
+
+   ```bash
+   php spark migrations:gate inventory   # 28 files / 17 namespaces
+   php spark migrations:gate post        # 62 tables / 78 FK / 105 unique
+   php spark migrations:gate pre         # must report "clean" on the NEXT deploy cycle
+   ```
+
+4. **Interim posture acknowledgment (ERN-6).** Production refuses to boot
+   while the local-filesystem storage adapter + no-op scanner are bound,
+   unless the deferral is explicitly acknowledged:
+
+   ```bash
+   # .env — ONLY while the S3/AV adapters are still deferred (ADR-0007)
+   FONTMARKET_ACK_UNSAFE_POSTURE=1
+   ```
+
+   The acknowledgment is logged loudly on every boot; remove it the day
+   the real adapters land.
+5. **Seed the baseline roles** (OWNER decision on production data):
+
+   ```bash
+   php spark db seed RolePermissionSeeder
+   ```
+
+6. **Frontend assets**: `npm ci && npm run build` (Vite output to
+   `public/build/`).
+
+## 3. Every release
+
+```bash
+# 1. artifact + composer install (locked)
+# 2. no pending migrations must be pre-existing:
+php spark migrations:gate pre
+# 3. apply:
+php spark migrate --all
+# 4. verify:
+php spark migrations:gate post
+# 5. cache: clear the per-host file cache after a release that touched
+#    any cached seam (ADR-0018) — safest: always.
+rm -rf writable/cache/*
+```
+
+## 4. Post-deploy smoke (5 minutes, OWNER)
+
+- `GET /` renders the storefront; `GET /catalog/products` lists published
+  products; `GET /catalog/collections` lists visible collections.
+- Log in as each seeded role once (buyer/creator/moderator/admin).
+- `tail -f writable/logs/log-*.log` while clicking — no `error` lines.
+
+## Rollback
+
+1. Point the release symlink back to the previous tree.
+2. Schema: migrations are forward-only by design (append-only chain);
+   a release that added migrations requires the BACKUP_RESTORE procedure
+   for a full revert. Record which migrations the release added
+   (`php spark migrations:gate inventory` diff) before deciding.
+3. Clear the file cache (`rm -rf writable/cache/*`).

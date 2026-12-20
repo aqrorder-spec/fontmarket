@@ -8,6 +8,8 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Common\Money\Money;
 use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
@@ -150,6 +152,10 @@ final class SetProductPricing
             );
 
             $db->transCommit();
+
+            // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
+            // AFTER commit — a rollback must never drop a live entry.
+            CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS);
 
             return $final;
         } catch (\Throwable $exception) {

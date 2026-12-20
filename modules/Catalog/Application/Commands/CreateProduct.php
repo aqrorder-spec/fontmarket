@@ -28,6 +28,10 @@ use Modules\Catalog\Domain\Exceptions\ProductSlugTaken;
  * Authorization: CATALOG_PRODUCTS_MANAGE + implicit ownership (the product
  * is created by the actor for the actor). Guests are denied.
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — the created
+ * product is a DRAFT, invisible to every public seam, so no cache
+ * namespace is bumped.
+ *
  * @covers CAT-001 CAT-008
  */
 final class CreateProduct

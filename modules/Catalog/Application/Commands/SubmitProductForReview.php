@@ -38,6 +38,9 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  *
  * Authorization: CATALOG_PRODUCTS_MANAGE AND product ownership (IDOR).
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — the transition
+ * draft→under_review changes nothing on any public seam.
+ *
  * @covers CAT-001 CAT-007 CAT-008
  */
 final class SubmitProductForReview

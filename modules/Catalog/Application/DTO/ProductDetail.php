@@ -51,4 +51,26 @@ final class ProductDetail
             'related_products' => $this->relatedProducts,
         ];
     }
+
+    /**
+     * Rehydrate from the toArray() payload (Phase-6 cache-aside hit lane:
+     * the cached entry is the ViewModel-safe array form, never the DTO
+     * object itself — serialize-portable across cache handlers).
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function fromArray(array $payload): self
+    {
+        return new self(
+            product: (array) ($payload['product'] ?? []),
+            familyName: (string) ($payload['family_name'] ?? ''),
+            foundry: isset($payload['foundry']) && $payload['foundry'] !== null ? (string) $payload['foundry'] : null,
+            styles: (array) ($payload['styles'] ?? []),
+            metadata: isset($payload['metadata']) ? $payload['metadata'] : null,
+            categories: (array) ($payload['categories'] ?? []),
+            tags: (array) ($payload['tags'] ?? []),
+            licenseOptions: (array) ($payload['license_options'] ?? []),
+            relatedProducts: (array) ($payload['related_products'] ?? []),
+        );
+    }
 }

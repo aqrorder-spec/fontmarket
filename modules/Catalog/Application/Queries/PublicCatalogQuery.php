@@ -6,6 +6,8 @@ namespace Modules\Catalog\Application\Queries;
 
 use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Modules\Catalog\Application\Contracts\PublishedProductQueryInterface;
 use Modules\Catalog\Application\DTO\ProductCard;
 use Modules\Catalog\Application\DTO\ProductDetail;
@@ -62,17 +64,62 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
 
     public function listPublished(array $filters, PageRequest $page): PageResult
     {
-        $result = $this->products->listPublished($filters, $page);
+        // Phase-6 cache-aside (PRD §15.2 "homepage curated products" /
+        // public listing): the composed projection is cached under the
+        // catalog.products namespace; every product write use case bumps
+        // the namespace version after commit (see the command invalidation
+        // calls), so the TTL is a missed-write ceiling only.
+        $suffix = 'list.' . hash('xxh64', serialize([
+            $filters,
+            $page->page,
+            $page->perPage,
+            $page->sort,
+        ])) . '.' . $page->page;
+
+        $cached = CacheAside::remember(
+            CacheNamespaces::CATALOG_PRODUCTS,
+            $suffix,
+            function () use ($filters, $page): array {
+                $result = $this->products->listPublished($filters, $page);
+
+                return [
+                    'rows'    => $result->items,
+                    'page'    => $result->page,
+                    'perPage' => $result->perPage,
+                    'total'   => $result->total,
+                ];
+            },
+        );
 
         $cards = array_map(
             static fn (array $row): ProductCard => ProductCard::fromRow($row),
-            $result->items,
+            $cached['rows'],
         );
 
-        return new PageResult($cards, $result->page, $result->perPage, $result->total);
+        return new PageResult($cards, $cached['page'], $cached['perPage'], $cached['total']);
     }
 
     public function findPublishedBySlug(string $slug): ?ProductDetail
+    {
+        // Phase-6 cache-aside (PRD §15.2 "public product detail
+        // projection"): the composed DTO's ViewModel-safe array form is
+        // cached under catalog.products; a null (unknown slug) is never
+        // cached (bounded re-read, per the CacheAside contract).
+        $cached = CacheAside::remember(
+            CacheNamespaces::CATALOG_PRODUCTS,
+            'slug.' . $slug,
+            fn (): ?array => $this->composeDetail($slug)?->toArray(),
+        );
+
+        return $cached === null ? null : ProductDetail::fromArray($cached);
+    }
+
+    /**
+     * Composes the full detail projection (the uncached budget: product
+     * + styles + metadata + options + one batched template read + taxonomy
+     * + the bounded related-font read).
+     */
+    private function composeDetail(string $slug): ?ProductDetail
     {
         $row = $this->products->findPublishedBySlug($slug);
 

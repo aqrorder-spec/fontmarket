@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Settings\Application;
 
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Settings\Application\Contracts\SettingStoreInterface;
 use Modules\Settings\Application\Contracts\SettingsServiceInterface;
@@ -15,11 +17,16 @@ use Modules\Settings\Domain\Exceptions\SettingKeyNotFound;
 /**
  * Typed runtime-settings service (PRD §13.2, REA-MAP §3 module 18).
  *
- * CACHE POSTURE (documented simple): every accessor READS THROUGH the
- * SettingStore on each call — there is NO in-memory cache anywhere in this
- * module, so any persisted change (also by other processes) is visible on
- * the next call. Deliberate posture; introducing caching is a later
- * upgrade documented in Services.php, not here.
+ * CACHE POSTURE (Phase-6, PRD §15.2 "non-sensitive settings"): typed
+ * reads go through the kernel cache-aside (namespace `settings`, TTL
+ * 600 s ceiling) over the RAW stored/default value — values are
+ * scalars or lists, never entities. update() bumps the namespace
+ * version AFTER the store write + audit row, so every accessor sees
+ * the new value immediately; writes from OTHER processes rely on the
+ * shared backend (Redis in production per ADR-0018) or the TTL ceiling
+ * for a missed-invalidation window. The cache is a read optimization
+ * only — the store remains the source of truth, and commands that
+ * make financial decisions re-read at execution time.
  *
  * Updates validate against SettingsCatalog (the domain floor is the
  * AUTHORITATIVE validation — the CI4 rules on the controller are shape-only)
@@ -37,7 +44,7 @@ final class SettingsService implements SettingsServiceInterface
     }
 
     // ----------------------------------------------------------------
-    // Typed accessors (PRD §13.2 rows; read-through, no cache)
+    // Typed accessors (PRD §13.2 rows; cache-aside read lane)
     // ----------------------------------------------------------------
 
     public function siteName(): string
@@ -110,6 +117,10 @@ final class SettingsService implements SettingsServiceInterface
                 'new_value' => $this->safeAuditValue($normalized),
             ],
         );
+
+        // PRD §13.2/§15.2: settings change ⇒ cache invalidation, AFTER the
+        // store write + audit row (an audit failure aborts before the bump).
+        CacheAside::invalidate(CacheNamespaces::SETTINGS);
     }
 
     public function typedCurrent(string $key): mixed
@@ -126,6 +137,20 @@ final class SettingsService implements SettingsServiceInterface
     // ----------------------------------------------------------------
 
     private function readRaw(SettingDefinition $definition): mixed
+    {
+        // Cache-aside envelope: raw values may be null (a null default
+        // would be indistinguishable from a cache miss in get()), so the
+        // entry carries ['v' => raw] — an array is always a definitive hit.
+        $cached = CacheAside::remember(
+            CacheNamespaces::SETTINGS,
+            'key.' . $definition->qualifiedKey(),
+            fn (): array => ['v' => $this->storeRaw($definition)],
+        );
+
+        return $cached['v'];
+    }
+
+    private function storeRaw(SettingDefinition $definition): mixed
     {
         if (! $this->store->has($definition->qualifiedKey())) {
             return $definition->default;

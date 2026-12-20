@@ -27,6 +27,9 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  *
  * Authorization: MODERATION_PRODUCTS_DECIDE (moderator/admin).
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — the moderation
+ * pickup changes nothing on any public seam.
+ *
  * @covers CAT-007 CAT-008
  */
 final class PickUpProductForReview

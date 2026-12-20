@@ -18,3 +18,4 @@
 | [ADR-14](ADR-0014-vendor-api-drift-install-gate.md) | Vendor API drift risk handled by owner install gate | PROPOSED |
 | [ADR-15](ADR-0015-docs-language-english.md) | Repository docs, ADRs and commit messages in English | PROPOSED |
 | [ADR-17](ADR-0017-composer-lock-committed.md) | Commit composer.lock for reproducible CI/deployments | ACCEPTED (2026-12-20, ERN-9) |
+| [ADR-18](ADR-0018-cache-aside-file-handler-redis-swap.md) | Cache-aside over the framework cache; file handler MVP, Redis swap at deploy time | ACCEPTED (2026-12-20, Phase-6/PRD §15.2) |

@@ -28,6 +28,10 @@ use Modules\Catalog\Domain\Entities\ProductVersion;
  *   - recordChange(): bump the aggregate version, persist the product row,
  *     and append the snapshot row for the new version.
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — version history
+ * feeds no cached projection (the detail page carries the current
+ * projection only; publish/archive bump the namespaces that matter).
+ *
  * @covers CAT-008
  */
 final class RecordProductVersion

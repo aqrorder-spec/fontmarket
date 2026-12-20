@@ -9,9 +9,13 @@ use CodeIgniter\Cache\Handlers\PredisHandler;
 use CodeIgniter\Cache\Handlers\RedisHandler;
 
 /**
- * Cache-aside baseline (PRD §15.2). File handler for MVP; Redis swap later
- * via environment. Cache is NEVER the source of truth for payments,
- * entitlements, ownership or ledger (PRD §15.2 rules).
+ * Cache-aside baseline (PRD §15.2, Phase-6): the Common\Cache\CacheAside
+ * kernel resolves THIS service — file handler for the committed MVP baseline,
+ * Redis swap at deploy time via environment (ADR-0018: one shared version
+ * counter across processes; predis/phpredis are framework suggests).
+ * Cache is NEVER the source of truth for payments, entitlements, ownership
+ * or ledger (PRD §15.2 rules, enforced by
+ * tests/architecture/NoCacheInSourceOfTruthModulesTest).
  */
 class Cache extends BaseConfig
 {

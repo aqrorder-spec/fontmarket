@@ -8,6 +8,8 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
 use Modules\Catalog\Domain\Exceptions\CollectionNotFound;
@@ -60,6 +62,10 @@ final class DetachProductFromCollection
             );
 
             $db->transCommit();
+
+            // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
+            // AFTER commit — a rollback must never drop a live entry.
+            CacheAside::invalidate(CacheNamespaces::CATALOG_COLLECTIONS);
         } catch (\Throwable $exception) {
             $db->transRollback();
             throw $exception;

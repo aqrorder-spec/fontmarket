@@ -20,6 +20,9 @@ use Modules\Creator\Domain\Entities\CreatorPayoutProfile;
  * audit record WITHOUT any account values (identifiers + field names).
  * No outbox event: the PRD defines no payout-profile domain event.
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — private payout
+ * data never feeds a public seam.
+ *
  * @covers CRT-004 CRT-005
  */
 final class SavePayoutProfile

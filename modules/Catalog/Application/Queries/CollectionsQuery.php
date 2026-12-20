@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Catalog\Application\Queries;
 
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Modules\Catalog\Application\DTO\ProductCard;
 use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
 
@@ -41,6 +43,22 @@ final class CollectionsQuery
      */
     public function listVisible(): array
     {
+        // Phase-6 cache-aside (PRD §15.2 "homepage curated products"):
+        // cached under catalog.collections — the curation commands bump
+        // the namespace after commit, and product publish/archive bumps it
+        // too (the published-count projection changes).
+        return CacheAside::remember(
+            CacheNamespaces::CATALOG_COLLECTIONS,
+            'index.visible',
+            fn (): array => $this->composeVisibleIndex(),
+        );
+    }
+
+    /**
+     * @return list<array<string, mixed>> ViewModel-ready collection cards
+     */
+    private function composeVisibleIndex(): array
+    {
         $counts = $this->collections->publishedProductCounts();
 
         $cards = [];
@@ -62,6 +80,20 @@ final class CollectionsQuery
      * @return array{collection: array<string, mixed>, products: list<array<string, mixed>>}|null
      */
     public function findVisibleBySlug(string $slug): ?array
+    {
+        // Phase-6 cache-aside: cached under catalog.collections; a null
+        // (unknown slug) is never cached (CacheAside contract).
+        return CacheAside::remember(
+            CacheNamespaces::CATALOG_COLLECTIONS,
+            'slug.' . $slug,
+            fn (): ?array => $this->composeVisibleDetail($slug),
+        );
+    }
+
+    /**
+     * @return array{collection: array<string, mixed>, products: list<array<string, mixed>>}|null
+     */
+    private function composeVisibleDetail(string $slug): ?array
     {
         $collection = $this->collections->findBySlug($slug);
 

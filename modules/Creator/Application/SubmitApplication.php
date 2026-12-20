@@ -25,6 +25,9 @@ use RuntimeException;
  * creator.application_submitted event and the audit record inside the SAME
  * database transaction (invariant 15, PRD §8.4).
  *
+ * Phase-6 invalidation strategy (PRD §15.2): NONE — the application
+ * state is not part of any public projection.
+ *
  * @covers CRT-001
  */
 final class SubmitApplication

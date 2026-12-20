@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Catalog\Application\Queries;
 
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
 use Modules\Catalog\Domain\Enums\TaxonomyType;
 
@@ -14,6 +16,12 @@ use Modules\Catalog\Domain\Enums\TaxonomyType;
  *
  * Read-only; no authorization gate — callers own their surface semantics
  * (public filter vs. CATALOG_TAXONOMY_MANAGE admin listing).
+ *
+ * Phase-6 cache-aside (PRD §15.2 "category tree" + "stable product
+ * taxonomy/facets"): the two ACTIVE lists are cached under
+ * catalog.taxonomy — the taxonomy write use cases bump the namespace
+ * after commit. The admin listing is deliberately NOT cached (it is
+ * the curation surface itself and must see fresh rows).
  *
  * @covers CAT-003
  */
@@ -31,9 +39,14 @@ final class TaxonomyQuery
      */
     public function listActiveCategories(): array
     {
-        return array_map(
-            static fn ($category): array => $category->toArray(),
-            $this->taxonomy->list(TaxonomyType::CATEGORY),
+        // Cache hit lane returns the stored ViewModel rows verbatim.
+        return CacheAside::remember(
+            CacheNamespaces::CATALOG_TAXONOMY,
+            'categories.active',
+            fn (): array => array_map(
+                static fn ($category): array => $category->toArray(),
+                $this->taxonomy->list(TaxonomyType::CATEGORY),
+            ),
         );
     }
 
@@ -44,9 +57,13 @@ final class TaxonomyQuery
      */
     public function listActiveTags(): array
     {
-        return array_map(
-            static fn ($tag): array => $tag->toArray(),
-            $this->taxonomy->list(TaxonomyType::TAG),
+        return CacheAside::remember(
+            CacheNamespaces::CATALOG_TAXONOMY,
+            'tags.active',
+            fn (): array => array_map(
+                static fn ($tag): array => $tag->toArray(),
+                $this->taxonomy->list(TaxonomyType::TAG),
+            ),
         );
     }
 
