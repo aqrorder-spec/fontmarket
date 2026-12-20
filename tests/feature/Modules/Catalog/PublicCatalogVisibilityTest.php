@@ -50,6 +50,9 @@ final class PublicCatalogVisibilityTest extends TestCase
                 ['id' => 21, 'name' => 'License 21'],
                 ['id' => 22, 'name' => 'License 22', 'is_active' => false],
             ]),
+            // CAT-009: the derived related-fonts seam (shared category/tag
+            // siblings, published-only).
+            DatabaseProvider::relatedProductRead(),
         );
 
         $this->stageProductMatrix();

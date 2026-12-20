@@ -85,11 +85,15 @@ final class Table
                 'cart_items', 'carts',
                 // catalog children
                 'product_tag_map', 'product_category_map', 'product_versions', 'product_assets',
+                // CAT-009 collection map (child of collections + products)
+                'collection_products',
                 // asset chain children
                 'asset_scan_results', 'asset_upload_sessions', 'asset_versions', 'assets',
                 // catalog parents
                 'product_license_options', 'products', 'font_metadata', 'font_styles',
                 'font_families', 'tags', 'categories', 'license_templates',
+                // CAT-009 collections parent
+                'collections',
                 // creator rows
                 'creator_applications', 'creator_stores', 'creator_payout_profiles',
             ];

@@ -210,5 +210,33 @@ $options     = $product['license_options'] ?? [];
             <p><?= nl2br(esc($p['usage_notes'])) ?></p>
         </section>
     <?php endif; ?>
+
+    <?php $related = $product['related_products'] ?? []; ?>
+    <?php if ($related !== []): ?>
+        <section class="fm-catalog-detail__related" aria-labelledby="related-heading">
+            <h2 id="related-heading">Related fonts</h2>
+            <p class="fm-muted">Derived transparently from shared categories and tags —
+               published families only.</p>
+            <div class="fm-grid">
+                <?php foreach ($related as $relative): ?>
+                    <article class="fm-card">
+                        <a class="fm-card-cover" href="/catalog/products/<?= esc($relative['slug'] ?? '') ?>"
+                           aria-hidden="true" tabindex="-1">Aa</a>
+                        <div class="fm-card-body">
+                            <h3 class="fm-card-title">
+                                <a href="/catalog/products/<?= esc($relative['slug'] ?? '') ?>">
+                                    <?= esc($relative['display_name'] ?? '') ?>
+                                </a>
+                            </h3>
+                            <p class="fm-card-meta">
+                                <?= esc($relative['family_name'] ?? '') ?>
+                                <?php if (! empty($relative['foundry'])): ?> · <?= esc($relative['foundry']) ?><?php endif; ?>
+                            </p>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endif; ?>
 </article>
 <?= $this->endSection() ?>

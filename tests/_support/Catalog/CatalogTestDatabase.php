@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\Catalog;
 
 use Modules\Catalog\Database\Migrations\CreateCatalogTables;
+use Modules\Catalog\Database\Migrations\CreateCollections;
 use Modules\Catalog\Database\Migrations\CreateProductLicenseOptions;
 use Modules\License\Database\Migrations\CreateLicenseTemplates;
 
@@ -315,6 +316,58 @@ final class CatalogTestDatabase
                 'tag_id'     => $tagId,
             ]);
         }
+    }
+
+    /**
+     * Stage the CAT-009 collections tables (guarded; catalog tables must
+     * already exist — collection_products carries FKs to both).
+     */
+    public static function ensureCollections(): void
+    {
+        if (! \Tests\Support\Table::exists('collections')) {
+            (new CreateCollections())->up();
+        }
+    }
+
+    /**
+     * Idempotent collection fixture (unique slug).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function collection(string $slug, string $title, bool $isVisible = true, array $overrides = []): int
+    {
+        $existing = db()->table('collections')->select('id')->where('slug', $slug)->limit(1)->get()->getRowArray();
+
+        if ($existing !== null) {
+            return (int) $existing['id'];
+        }
+
+        $row = array_merge([
+            'slug'        => $slug,
+            'title'       => $title,
+            'is_visible'  => $isVisible ? 1 : 0,
+            'created_at'  => '2026-12-20 10:00:00',
+            'updated_at'  => '2026-12-20 10:00:00',
+        ], $overrides);
+
+        db()->table('collections')->insert($row);
+
+        return (int) db()->table('collections')->select('id')->where('slug', $slug)->limit(1)->get()->getRowArray()['id'];
+    }
+
+    /**
+     * Attach a product to a collection at the given curation position
+     * (unique pair — repeated calls must use distinct products).
+     */
+    public static function attachToCollection(int $collectionId, int $productId, int $sortOrder = 1): void
+    {
+        db()->table('collection_products')->insert([
+            'collection_id' => $collectionId,
+            'product_id'    => $productId,
+            'sort_order'    => $sortOrder,
+            'created_at'    => '2026-12-20 10:00:00',
+            'updated_at'    => '2026-12-20 10:00:00',
+        ]);
     }
 
     /**

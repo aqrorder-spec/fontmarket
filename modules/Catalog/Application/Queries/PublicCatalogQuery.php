@@ -13,6 +13,7 @@ use Modules\Catalog\Domain\Contracts\FontMetadataRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\FontStyleRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\RelatedProductReadInterface;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
 use Modules\Catalog\Domain\Entities\FontStyle;
 use Modules\Catalog\Domain\Entities\ProductLicenseOption;
@@ -36,10 +37,18 @@ use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
  * ONE batched license-template read (findMany) + categories + tags — the
  * count never grows with the number of options or styles.
  *
- * @covers CAT-003 CAT-005 CAT-006 CAT-007
+ * CAT-009 adds the related-fonts read as the 8th seam of the same fixed
+ * budget: ONE derived statement (shared category/tag siblings,
+ * published-only) regardless of sibling count — the budget stays
+ * constant no matter how many relatives the product has.
+ *
+ * @covers CAT-003 CAT-005 CAT-006 CAT-007 CAT-009
  */
 final class PublicCatalogQuery implements PublishedProductQueryInterface
 {
+    /** CAT-009: bounded related-font card count on the detail page (MAY scope; documented constant). */
+    private const RELATED_LIMIT = 8;
+
     public function __construct(
         private readonly ProductRepositoryInterface $products,
         private readonly FontStyleRepositoryInterface $styles,
@@ -47,6 +56,7 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
         private readonly TaxonomyRepositoryInterface $taxonomy,
         private readonly ProductLicenseOptionRepositoryInterface $options,
         private readonly LicenseOptionQueryInterface $licenseTemplates,
+        private readonly RelatedProductReadInterface $relatedRead,
     ) {
     }
 
@@ -102,6 +112,11 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
             $options,
         );
 
+        $relatedProducts = array_map(
+            static fn (array $row): array => ProductCard::fromRow($row)->toArray(),
+            $this->relatedRead->listPublishedRelated($productId, self::RELATED_LIMIT),
+        );
+
         return new ProductDetail(
             product: $row,
             familyName: (string) ($row['family_name'] ?? ''),
@@ -111,6 +126,7 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
             categories: $this->taxonomy->categoriesForProduct($productId),
             tags: $this->taxonomy->tagsForProduct($productId),
             licenseOptions: $licenseOptions,
+            relatedProducts: $relatedProducts,
         );
     }
 }

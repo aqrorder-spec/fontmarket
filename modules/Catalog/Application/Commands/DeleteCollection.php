@@ -1,0 +1,63 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Catalog\Application\Commands;
+
+use Common\Authorization\ActorContext;
+use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Common\Contracts\AuditWriterInterface;
+use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
+use Modules\Catalog\Domain\Exceptions\CollectionNotFound;
+
+/**
+ * Delete a collection and its ordered product map (CAT-009). Physical
+ * delete of the curation rows only — attached products are untouched
+ * (the map rows cascade in the repository, both inside the command's
+ * transaction).
+ *
+ * @covers CAT-009
+ */
+final class DeleteCollection
+{
+    public function __construct(
+        private readonly CollectionRepositoryInterface $collections,
+        private readonly AuditWriterInterface $audit,
+    ) {
+    }
+
+    /**
+     * @throws AuthorizationDeniedException missing CATALOG_COLLECTIONS_MANAGE
+     * @throws CollectionNotFound         unknown collection id
+     */
+    public function handle(ActorContext $actor, int $collectionId): void
+    {
+        Authorizer::forActor($actor)->requirePermission(Permissions::CATALOG_COLLECTIONS_MANAGE);
+
+        $existing = $this->collections->findById($collectionId) ?? throw new CollectionNotFound($collectionId);
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $this->collections->delete($existing->id ?? $collectionId);
+
+            $this->audit->record(
+                'catalog.collection_deleted',
+                'collection',
+                $collectionId,
+                [
+                    'slug'           => $existing->slug,
+                    'correlation_id' => $actor->correlationId,
+                ],
+            );
+
+            $db->transCommit();
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+    }
+}

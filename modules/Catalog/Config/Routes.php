@@ -17,7 +17,7 @@ declare(strict_types=1);
  *   /admin/catalog/...          admin taxonomy + version history (session;
  *                               CATALOG_TAXONOMY_MANAGE checks in use cases)
  *
- * @covers CAT-001 CAT-002 CAT-003 CAT-004 CAT-005 CAT-006 CAT-007 CAT-008
+ * @covers CAT-001 CAT-002 CAT-003 CAT-004 CAT-005 CAT-006 CAT-007 CAT-008 CAT-009
  */
 
 use CodeIgniter\Router\RouteCollection;
@@ -31,6 +31,10 @@ $routes->group('catalog', ['namespace' => 'Modules\Catalog\Presentation'], stati
     $routes->get('products', 'PublicCatalogController::index', ['as' => 'catalog-products-index']);
     $routes->get('products/(:segment)', 'PublicCatalogController::show/$1', ['as' => 'catalog-products-show']);
     $routes->get('categories', 'PublicCatalogController::categories', ['as' => 'catalog-categories-index']);
+
+    // CAT-009: public platform-curated collections (published-only reads).
+    $routes->get('collections', 'PublicCollectionsController::index', ['as' => 'catalog-collections-index']);
+    $routes->get('collections/(:segment)', 'PublicCollectionsController::show/$1', ['as' => 'catalog-collections-show']);
 });
 
 // --------------------------------------------------------------------
@@ -89,4 +93,12 @@ $routes->group('admin/catalog', ['filter' => 'session', 'namespace' => 'Modules\
     $routes->post('taxonomy/tags/(:num)', 'AdminTaxonomyController::updateTag/$1', ['as' => 'admin-catalog-taxonomy-tag-update']);
 
     $routes->get('products/(:num)/versions', 'AdminProductVersionsController::index/$1', ['as' => 'admin-catalog-product-versions']);
+
+    // CAT-009: collection curation (CATALOG_COLLECTIONS_MANAGE in the use cases).
+    $routes->get('collections', 'AdminCollectionsController::index', ['as' => 'admin-catalog-collections']);
+    $routes->post('collections', 'AdminCollectionsController::store', ['as' => 'admin-catalog-collections-store']);
+    $routes->post('collections/(:num)', 'AdminCollectionsController::update/$1', ['as' => 'admin-catalog-collections-update']);
+    $routes->post('collections/(:num)/delete', 'AdminCollectionsController::delete/$1', ['as' => 'admin-catalog-collections-delete']);
+    $routes->post('collections/(:num)/products', 'AdminCollectionsController::attach/$1', ['as' => 'admin-catalog-collections-attach']);
+    $routes->post('collections/(:num)/products/(:num)/remove', 'AdminCollectionsController::detach/$1/$2', ['as' => 'admin-catalog-collections-detach']);
 });

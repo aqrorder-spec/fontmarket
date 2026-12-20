@@ -7,9 +7,13 @@ namespace Tests\Support\Catalog;
 use Modules\Catalog\Application\Commands\AddFontStyle;
 use Modules\Catalog\Application\Commands\ArchiveProduct;
 use Modules\Catalog\Application\Commands\AssignProductTaxonomy;
+use Modules\Catalog\Application\Commands\AttachProductToCollection;
+use Modules\Catalog\Application\Commands\CreateCollection;
 use Modules\Catalog\Application\Commands\CreateProduct;
 use Modules\Catalog\Application\Commands\CreateTaxonomyValue;
 use Modules\Catalog\Application\Commands\DecideProduct;
+use Modules\Catalog\Application\Commands\DeleteCollection;
+use Modules\Catalog\Application\Commands\DetachProductFromCollection;
 use Modules\Catalog\Application\Commands\PickUpProductForReview;
 use Modules\Catalog\Application\Commands\PublishProduct;
 use Modules\Catalog\Application\Commands\RecordProductVersion;
@@ -20,6 +24,7 @@ use Modules\Catalog\Application\Commands\SaveFontMetadata;
 use Modules\Catalog\Application\Commands\SetProductPricing;
 use Modules\Catalog\Application\Commands\SubmitProductForReview;
 use Modules\Catalog\Application\Commands\SuspendProduct;
+use Modules\Catalog\Application\Commands\UpdateCollection;
 use Modules\Catalog\Application\Commands\UpdateProduct;
 use Modules\Catalog\Application\Commands\UpdateTaxonomyValue;
 use Modules\Catalog\Infrastructure\DatabaseProvider;
@@ -196,6 +201,51 @@ final class CatalogCommandsFactory
     {
         return new UpdateTaxonomyValue(
             DatabaseProvider::taxonomyRepository(),
+            $audit,
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // CAT-009 collection curation
+    // ------------------------------------------------------------------
+
+    public static function createCollection(SpyAuditWriter $audit): CreateCollection
+    {
+        return new CreateCollection(
+            DatabaseProvider::collectionRepository(),
+            $audit,
+        );
+    }
+
+    public static function updateCollection(SpyAuditWriter $audit): UpdateCollection
+    {
+        return new UpdateCollection(
+            DatabaseProvider::collectionRepository(),
+            $audit,
+        );
+    }
+
+    public static function deleteCollection(SpyAuditWriter $audit): DeleteCollection
+    {
+        return new DeleteCollection(
+            DatabaseProvider::collectionRepository(),
+            $audit,
+        );
+    }
+
+    public static function attachProductToCollection(SpyAuditWriter $audit): AttachProductToCollection
+    {
+        return new AttachProductToCollection(
+            DatabaseProvider::collectionRepository(),
+            DatabaseProvider::productRepository(),
+            $audit,
+        );
+    }
+
+    public static function detachProductFromCollection(SpyAuditWriter $audit): DetachProductFromCollection
+    {
+        return new DetachProductFromCollection(
+            DatabaseProvider::collectionRepository(),
             $audit,
         );
     }

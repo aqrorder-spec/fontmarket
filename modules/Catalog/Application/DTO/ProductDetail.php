@@ -19,6 +19,7 @@ final class ProductDetail
      * @param list<array<string, mixed>>       $categories mapped category rows (id, slug, name)
      * @param list<array<string, mixed>>       $tags mapped tag rows (id, slug, name)
      * @param list<array<string, mixed>>       $licenseOptions option rows (+ template_name via the License seam)
+     * @param list<array<string, mixed>>       $relatedProducts CAT-009: derived transparent related-font cards (published-only; default keeps non-public construction sites unchanged)
      */
     public function __construct(
         public readonly array $product,
@@ -29,6 +30,7 @@ final class ProductDetail
         public readonly array $categories,
         public readonly array $tags,
         public readonly array $licenseOptions,
+        public readonly array $relatedProducts = [],
     ) {
     }
 
@@ -38,14 +40,15 @@ final class ProductDetail
     public function toArray(): array
     {
         return [
-            'product'         => $this->product,
-            'family_name'     => $this->familyName,
-            'foundry'         => $this->foundry,
-            'styles'          => $this->styles,
-            'metadata'        => $this->metadata,
-            'categories'      => $this->categories,
-            'tags'            => $this->tags,
-            'license_options' => $this->licenseOptions,
+            'product'          => $this->product,
+            'family_name'      => $this->familyName,
+            'foundry'          => $this->foundry,
+            'styles'           => $this->styles,
+            'metadata'         => $this->metadata,
+            'categories'       => $this->categories,
+            'tags'             => $this->tags,
+            'license_options'  => $this->licenseOptions,
+            'related_products' => $this->relatedProducts,
         ];
     }
 }

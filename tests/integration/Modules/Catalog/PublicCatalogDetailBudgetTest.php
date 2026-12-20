@@ -12,18 +12,21 @@ use Tests\Support\Catalog\CatalogTestDatabase;
 use Tests\Support\Catalog\CountingFontStyleRepository;
 use Tests\Support\Catalog\CountingLicenseOptionQuery;
 use Tests\Support\Catalog\CountingProductLicenseOptionRepository;
+use Tests\Support\Catalog\CountingRelatedProductRead;
 use Tests\Support\TestCase;
 
 /**
  * ERN-4 regression gate (external audit P1-1): the PUBLIC detail-page read
  * budget is FIXED and independent of the product's option/style counts.
  *
- * The full detail projection = 7 repository reads: product row, styles,
+ * The full detail projection = 8 repository reads: product row, styles,
  * metadata, options, ONE batched license-template read (findMany), mapped
- * categories, mapped tags. The three N-variable seams (license templates,
- * options, styles) are wrapped in counting spies; under the pre-fix code
- * the license seam fanned out into one find() PER OPTION — the bound must
- * stay constant now, at every option/style shape.
+ * categories, mapped tags, and the CAT-009 related-fonts read (ONE derived
+ * shared-signal statement, published siblings only). The three
+ * N-variable seams (license templates, options, styles) are wrapped in
+ * counting spies; under the pre-fix code the license seam fanned out into
+ * one find() PER OPTION — the bound must stay constant now, at every
+ * option/style shape.
  *
  * Runs on both DB lanes (local SQLite / CI MySQL 8.4): fixture rows honor
  * the product_license_options FK, so template ids are always seeded.
@@ -50,6 +53,8 @@ final class PublicCatalogDetailBudgetTest extends TestCase
 
     private CountingFontStyleRepository $styles;
 
+    private CountingRelatedProductRead $relatedRead;
+
     private PublicCatalogQuery $query;
 
     protected function setUp(): void
@@ -68,6 +73,9 @@ final class PublicCatalogDetailBudgetTest extends TestCase
         $this->styles = new CountingFontStyleRepository(
             CatalogDatabaseProvider::fontStyleRepository(),
         );
+        $this->relatedRead = new CountingRelatedProductRead(
+            CatalogDatabaseProvider::relatedProductRead(),
+        );
 
         $this->query = new PublicCatalogQuery(
             CatalogDatabaseProvider::productRepository(),
@@ -76,6 +84,7 @@ final class PublicCatalogDetailBudgetTest extends TestCase
             CatalogDatabaseProvider::taxonomyRepository(),
             $this->options,
             $this->licenseTemplates,
+            $this->relatedRead,
         );
     }
 
@@ -97,10 +106,15 @@ final class PublicCatalogDetailBudgetTest extends TestCase
         $this->licenseTemplates->reset();
         $this->options->reset();
         $this->styles->reset();
+        $this->relatedRead->reset();
 
         $detail = $this->query->findPublishedBySlug('budget-published');
 
         self::assertNotNull($detail, 'The seeded published product must resolve.');
+
+        // CAT-009: exactly ONE derived related-fonts read on the detail —
+        // regardless of how many siblings share categories/tags.
+        self::assertSame(1, $this->relatedRead->callsOf('listPublishedRelated'));
 
         // The bound: exactly ONE batched license-template read and ZERO
         // per-option find() fan-out — at every option/style shape.
@@ -146,6 +160,7 @@ final class PublicCatalogDetailBudgetTest extends TestCase
         $this->licenseTemplates->reset();
         $this->options->reset();
         $this->styles->reset();
+        $this->relatedRead->reset();
 
         $detail = $this->query->findPublishedBySlug('budget-published');
 
@@ -154,7 +169,9 @@ final class PublicCatalogDetailBudgetTest extends TestCase
         self::assertSame(0, $this->licenseTemplates->callsOf('find'));
         self::assertSame(1, $this->options->callsOf('listByProduct'));
         self::assertSame(1, $this->styles->callsOf('listByFamily'));
+        self::assertSame(1, $this->relatedRead->callsOf('listPublishedRelated'), 'The related read runs once on every detail (empty result is a valid result).');
         self::assertSame([], $detail->licenseOptions);
+        self::assertSame([], $detail->relatedProducts, 'No shared category/tag siblings seeded -> no relatives.');
     }
 
     /**

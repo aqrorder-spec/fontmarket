@@ -7,9 +7,13 @@ namespace Modules\Catalog\Config;
 use Modules\Catalog\Application\Commands\AddFontStyle;
 use Modules\Catalog\Application\Commands\ArchiveProduct;
 use Modules\Catalog\Application\Commands\AssignProductTaxonomy;
+use Modules\Catalog\Application\Commands\AttachProductToCollection;
+use Modules\Catalog\Application\Commands\CreateCollection;
 use Modules\Catalog\Application\Commands\CreateProduct;
 use Modules\Catalog\Application\Commands\CreateTaxonomyValue;
 use Modules\Catalog\Application\Commands\DecideProduct;
+use Modules\Catalog\Application\Commands\DeleteCollection;
+use Modules\Catalog\Application\Commands\DetachProductFromCollection;
 use Modules\Catalog\Application\Commands\PickUpProductForReview;
 use Modules\Catalog\Application\Commands\PublishProduct;
 use Modules\Catalog\Application\Commands\RecordProductVersion;
@@ -19,23 +23,27 @@ use Modules\Catalog\Application\Commands\ResolveSuspension;
 use Modules\Catalog\Application\Commands\SaveFontMetadata;
 use Modules\Catalog\Application\Commands\SetProductPricing;
 use Modules\Catalog\Application\Commands\SubmitProductForReview;
+use Modules\Catalog\Application\Commands\UpdateCollection;
 use Modules\Catalog\Application\Commands\UpdateProduct;
 use Modules\Catalog\Application\Commands\UpdateTaxonomyValue;
 use Modules\Catalog\Application\Contracts\ModerationQueueQueryInterface;
 use Modules\Catalog\Application\Contracts\ProductPricingQueryInterface;
 use Modules\Catalog\Application\Contracts\PublishedProductQueryInterface;
+use Modules\Catalog\Application\Queries\CollectionsQuery;
 use Modules\Catalog\Application\Queries\CreatorProductsQuery;
 use Modules\Catalog\Application\Queries\ModerationQueueQuery;
 use Modules\Catalog\Application\Queries\ProductPricingQuery;
 use Modules\Catalog\Application\Queries\ProductVersionsQuery;
 use Modules\Catalog\Application\Queries\PublicCatalogQuery;
 use Modules\Catalog\Application\Queries\TaxonomyQuery;
+use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\FontFamilyRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\FontMetadataRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\FontStyleRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductVersionRepositoryInterface;
+use Modules\Catalog\Domain\Contracts\RelatedProductReadInterface;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
 use Modules\Catalog\Infrastructure\DatabaseProvider;
 use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
@@ -61,7 +69,7 @@ use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
  * auto-discovers module Config\Services classes) or directly through
  * Modules\Catalog\Config\Services::xxx().
  *
- * @covers CAT-001 CAT-002 CAT-003 CAT-004 CAT-005 CAT-006 CAT-007 CAT-008
+ * @covers CAT-001 CAT-002 CAT-003 CAT-004 CAT-005 CAT-006 CAT-007 CAT-008 CAT-009
  */
 final class Services
 {
@@ -79,6 +87,8 @@ final class Services
         TaxonomyRepositoryInterface::class          => \Modules\Catalog\Infrastructure\Repositories\TaxonomyRepository::class,
         ProductVersionRepositoryInterface::class   => \Modules\Catalog\Infrastructure\Repositories\ProductVersionRepository::class,
         ProductLicenseOptionRepositoryInterface::class => \Modules\Catalog\Infrastructure\Repositories\ProductLicenseOptionRepository::class,
+        CollectionRepositoryInterface::class       => \Modules\Catalog\Infrastructure\Repositories\CollectionRepository::class,
+        RelatedProductReadInterface::class         => \Modules\Catalog\Infrastructure\Repositories\DatabaseRelatedProductRead::class,
     ];
 
     /**
@@ -105,6 +115,8 @@ final class Services
             TaxonomyRepositoryInterface::class          => \Modules\Catalog\Infrastructure\Repositories\TaxonomyRepository::class,
             ProductVersionRepositoryInterface::class   => \Modules\Catalog\Infrastructure\Repositories\ProductVersionRepository::class,
             ProductLicenseOptionRepositoryInterface::class => \Modules\Catalog\Infrastructure\Repositories\ProductLicenseOptionRepository::class,
+            CollectionRepositoryInterface::class       => \Modules\Catalog\Infrastructure\Repositories\CollectionRepository::class,
+            RelatedProductReadInterface::class         => \Modules\Catalog\Infrastructure\Repositories\DatabaseRelatedProductRead::class,
         ];
     }
 
@@ -197,6 +209,24 @@ final class Services
         });
     }
 
+    public static function collectionRepository(bool $getShared = true): CollectionRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): CollectionRepositoryInterface {
+            $class = self::$bindings[CollectionRepositoryInterface::class];
+
+            return new $class(new \Modules\Catalog\Infrastructure\Models\CollectionsModel());
+        });
+    }
+
+    public static function relatedProductRead(bool $getShared = true): RelatedProductReadInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): RelatedProductReadInterface {
+            $class = self::$bindings[RelatedProductReadInterface::class];
+
+            return new $class();
+        });
+    }
+
     // ------------------------------------------------------------------
     // Cross-module seam (License) — frozen LicenseOptionQueryInterface
     // ------------------------------------------------------------------
@@ -243,6 +273,16 @@ final class Services
                 self::taxonomyRepository(),
                 self::productLicenseOptionRepository(),
                 self::licenseOptionQuery(),
+                self::relatedProductRead(),
+            );
+        });
+    }
+
+    public static function collectionsQuery(bool $getShared = true): CollectionsQuery
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): CollectionsQuery {
+            return new CollectionsQuery(
+                self::collectionRepository(),
             );
         });
     }
@@ -487,6 +527,57 @@ final class Services
         return self::shared(__FUNCTION__, $getShared, static function (): CreateTaxonomyValue {
             return new CreateTaxonomyValue(
                 self::taxonomyRepository(),
+                service('auditWriter'),
+            );
+        });
+    }
+
+    public static function createCollection(bool $getShared = true): CreateCollection
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): CreateCollection {
+            return new CreateCollection(
+                self::collectionRepository(),
+                service('auditWriter'),
+            );
+        });
+    }
+
+    public static function updateCollection(bool $getShared = true): UpdateCollection
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): UpdateCollection {
+            return new UpdateCollection(
+                self::collectionRepository(),
+                service('auditWriter'),
+            );
+        });
+    }
+
+    public static function deleteCollection(bool $getShared = true): DeleteCollection
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): DeleteCollection {
+            return new DeleteCollection(
+                self::collectionRepository(),
+                service('auditWriter'),
+            );
+        });
+    }
+
+    public static function attachProductToCollection(bool $getShared = true): AttachProductToCollection
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): AttachProductToCollection {
+            return new AttachProductToCollection(
+                self::collectionRepository(),
+                self::productRepository(),
+                service('auditWriter'),
+            );
+        });
+    }
+
+    public static function detachProductFromCollection(bool $getShared = true): DetachProductFromCollection
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): DetachProductFromCollection {
+            return new DetachProductFromCollection(
+                self::collectionRepository(),
                 service('auditWriter'),
             );
         });

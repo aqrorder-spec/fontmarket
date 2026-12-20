@@ -7,6 +7,8 @@ namespace Modules\Catalog\Infrastructure;
 use CodeIgniter\Database\MigrationRunner;
 use Config\Database;
 use Config\Migrations;
+use Modules\Catalog\Infrastructure\Repositories\CollectionRepository;
+use Modules\Catalog\Infrastructure\Repositories\DatabaseRelatedProductRead;
 use Modules\Catalog\Infrastructure\Repositories\FontFamilyRepository;
 use Modules\Catalog\Infrastructure\Repositories\FontMetadataRepository;
 use Modules\Catalog\Infrastructure\Repositories\FontStyleRepository;
@@ -94,6 +96,16 @@ final class DatabaseProvider
     public static function productLicenseOptionRepository(): ProductLicenseOptionRepository
     {
         return new ProductLicenseOptionRepository(new \Modules\Catalog\Infrastructure\Models\ProductLicenseOptionsModel());
+    }
+
+    public static function collectionRepository(): CollectionRepository
+    {
+        return new CollectionRepository(new \Modules\Catalog\Infrastructure\Models\CollectionsModel());
+    }
+
+    public static function relatedProductRead(): DatabaseRelatedProductRead
+    {
+        return new DatabaseRelatedProductRead();
     }
 
     private static function runner(): MigrationRunner

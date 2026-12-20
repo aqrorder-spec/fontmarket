@@ -20,6 +20,7 @@ final class Permissions
     public const CATALOG_PRODUCTS_MANAGE = 'catalog.products.manage';
     public const CATALOG_PRODUCTS_VIEW_OWN = 'catalog.products.view-own';
     public const CATALOG_TAXONOMY_MANAGE = 'catalog.taxonomy.manage';
+    public const CATALOG_COLLECTIONS_MANAGE = 'catalog.collections.manage';
 
     // ---- Moderation ---------------------------------------------------------
     public const MODERATION_PRODUCTS_DECIDE = 'moderation.products.decide';
@@ -58,6 +59,7 @@ final class Permissions
         self::CATALOG_PRODUCTS_MANAGE,
         self::CATALOG_PRODUCTS_VIEW_OWN,
         self::CATALOG_TAXONOMY_MANAGE,
+        self::CATALOG_COLLECTIONS_MANAGE,
         self::MODERATION_PRODUCTS_DECIDE,
         self::MODERATION_PRODUCTS_SUSPEND,
         self::CREATOR_APPLICATIONS_DECIDE,
@@ -109,6 +111,7 @@ final class Permissions
             self::MODERATION_PRODUCTS_SUSPEND,
             self::CREATOR_APPLICATIONS_DECIDE,
             self::CATALOG_TAXONOMY_MANAGE,
+            self::CATALOG_COLLECTIONS_MANAGE,
         ],
         'finance' => [
             self::CATALOG_PUBLIC_READ,
