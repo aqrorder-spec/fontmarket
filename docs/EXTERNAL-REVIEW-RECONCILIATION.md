@@ -58,7 +58,7 @@ Cross-cutting P2 recommendation adopted: **evidence tiers** — authored → loc
 | ERN-7 | Render-path instrumentation: zero DB/storage/network/RBAC calls at 1/10/max rows | comparison P1-5 | **CLOSED 2026-12-20** (`RenderPathZeroCallsTest` DB/storage/RBAC counters; commit 533252a, CI green) |
 | ERN-8 | CI workflow: frontend build `if: always()` or separate job (overall failure semantics preserved) | comparison P1-6 | **CLOSED 2026-12-20** (ci.yml `if: always()`; commit de991eb, CI green) |
 | ERN-9 | Decision: commit `composer.lock` for reproducible CI/deployments (trade-off documented) | comparison P2; docs-map checklist | **CLOSED 2026-12-20** (ADR-0017 ACCEPTED, lock committed; commit 89bb683, CI green incl. locked install) |
-| ERN-10 | Requirement-ID traceability matrix (ID → path → test → evidence) | comparison P2-1 item 3 | **CLOSED 2026-12-20** (`docs/TRACEABILITY.md`: 59 PRD IDs × paths × tests + reviewed gaps; commit 497f365, CI green — final run 50633125606, 929/3967 on MySQL) |
+| ERN-10 | Requirement-ID traceability matrix (ID → path → test → evidence) | comparison P2-1 item 3 | **CLOSED 2026-12-20** (`docs/TRACEABILITY.md`: 59 PRD IDs × paths × tests + reviewed gaps; commit 497f365, CI green — final run 50633125606, 929/3967 on MySQL). Update 2026-12-20 (session 5): the AUTH-002 reviewed gap was subsequently CLOSED (hashed-token mechanism + verification/reset test lanes — see ROADMAP "Post-ERN followup" and docs/PROGRESS.md); CAT-009 remains the single reviewed gap (MAY priority, out of MVP scope) |
 
 ## 4. Document pointer rules after this batch
 

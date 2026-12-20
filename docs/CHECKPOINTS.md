@@ -7,6 +7,8 @@
 >
 > 2026-12-20 ERN P1/P2 batch (session 4): **ERN-4..ERN-10 ALL CLOSED, every commit's CI run green** (commits 4a046d6..497f365; final run 50633125606: 929 tests / 3967 assertions on MySQL 8.4). The render-path counters (ERN-7) and the catalog detail query budget (ERN-4) are now suite-produced evidence fields; EXPLAIN plans remain the owner-side field. Production posture is now fail-closed (ERN-6 guard).
 >
+> 2026-12-20 AUTH-002 closure batch (session 5): **AUTH-002 (verifikasi email + reset password — a MUST requirement and the last agent-side TRACEABILITY gap) CLOSED** — hashed single-use expiring tokens (`identity_tokens`, 60-table manifest), email verification end-to-end (register → link → verify → resend supersede), password-reset delivery + real token semantics over Shield (`findByCredentials`/re-hash on save), `EmailSenderInterface` promoted to the shared kernel; suite grows to 944 tests / 4072 assertions (local) — CP-2 Identity now carries the AUTH-002 evidence (tests `IdentityTokenPolicyTest`, `EmailVerificationFlowTest`, `ResetPasswordFlowTest`).
+>
 > Full authoring complete 2026-12-18 (waves 1–6); CI green 2026-12-20 (wave-3 push); owner verification protocol = README Quick Start.
 
 | Checkpoint | Req IDs | Implementation | Migrations/Seeds | Tests authored | Status |
