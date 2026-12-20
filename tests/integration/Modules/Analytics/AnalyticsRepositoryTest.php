@@ -162,7 +162,10 @@ final class AnalyticsRepositoryTest extends TestCase
         $this->insertEvent($repository, 'payment.succeeded', '2026-12-17 11:00:00', 4);
         $this->insertEvent($repository, 'payment.failed', '2026-12-17 12:00:00', 4);
 
-        $query = new AnalyticsDashboardQuery($repository);
+        $query = new AnalyticsDashboardQuery(
+            $repository,
+            DatabaseProvider::analyticsAggregateRead(),
+        );
         $since = new DateTimeImmutable('2026-12-01 00:00:00');
 
         self::assertSame(

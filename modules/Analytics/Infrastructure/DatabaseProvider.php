@@ -9,6 +9,7 @@ use Modules\Analytics\Application\Contracts\AnalyticsDashboardQueryInterface;
 use Modules\Analytics\Application\Queries\AnalyticsDashboardQuery;
 use Modules\Analytics\Application\Recorder\AnalyticsRecorder;
 use Modules\Analytics\Application\Recorder\DomainEventRecorder;
+use Modules\Analytics\Domain\Contracts\AnalyticsAggregateReadInterface;
 use Modules\Analytics\Domain\Contracts\AnalyticsEventRepositoryInterface;
 
 /**
@@ -38,9 +39,21 @@ final class DatabaseProvider
         return new DomainEventRecorder(self::analyticsRecorder());
     }
 
+    /**
+     * Aggregate read repository (ERN-5): the day-bucketed/top-actor SQL
+     * lives here, not in the Application read model.
+     */
+    public static function analyticsAggregateRead(): AnalyticsAggregateReadInterface
+    {
+        return new DatabaseAnalyticsAggregateRead();
+    }
+
     public static function analyticsDashboardQuery(): AnalyticsDashboardQueryInterface
     {
-        return new AnalyticsDashboardQuery(self::analyticsEventRepository());
+        return new AnalyticsDashboardQuery(
+            self::analyticsEventRepository(),
+            self::analyticsAggregateRead(),
+        );
     }
 
     public static function pruneAnalytics(): PruneAnalytics

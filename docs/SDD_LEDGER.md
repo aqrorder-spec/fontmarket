@@ -62,3 +62,4 @@ DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default)
 | Date | Change |
 |---|---|
 | 2026-12-18 | Ledger created; waivers WAV-01/02 recorded; ADR-0001..0015 proposed; phases mapped per PLAN. |
+| 2026-12-20 (session 4) | ERN-4..ERN-10 execution batch opened (external-review backlog P1/P2): ERN-4 Catalog detail license-template batch read (`LicenseOptionQueryInterface::findMany`); ERN-5 Analytics aggregates moved to Infrastructure read repository + validated limit maximum; ERN-6 production storage/scanner posture fail-closed guard; ERN-7 render-path runtime instrumentation; ERN-8 CI frontend build `if: always()`; ERN-9 composer.lock commit decision (ADR-0017); ERN-10 requirement-ID traceability matrix. Scope note: the Application-layer `db()` ban targets read-model Queries (audit P1-2 wording); `RequestDownload`'s transaction orchestration is out of audit scope and unchanged. |

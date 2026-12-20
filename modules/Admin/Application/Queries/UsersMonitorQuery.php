@@ -6,52 +6,38 @@ namespace Modules\Admin\Application\Queries;
 
 use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
-use CodeIgniter\Database\BaseConnection;
 use Modules\Admin\Application\Contracts\UsersMonitorQueryInterface;
 use Modules\Admin\Application\DTO\UserMonitorRow;
+use Modules\Admin\Domain\Contracts\UsersMonitorReadInterface;
 
 /**
- * Users monitor: documented read-only projection over Shield's `users`
- * table (PRD §6.14 ADM; Search/Cart projection precedent).
+ * Users monitor: read-only orchestration over the documented users
+ * projection (PRD §6.14 ADM; Search/Cart projection precedent).
  *
- * PROJECTION RECONCILIATION (single file, constants-reconciled): this is
- * the ONLY class reading the users table directly. The Identity module
- * exposes `UserQueryInterface::find(int): ?UserSummary` (no list method),
- * so the monitor uses this explicit projection instead. Minimal documented
- * columns: id, email, active, created_at — the users.id type carries a
- * NEEDS_REVIEW @todo in the Identity user_profiles migration (ADR-0014);
- * if the deployed Shield schema moves email (e.g. onto auth_identities)
- * or renames a column, re-point THIS file only (see UserMonitorRow).
+ * ERN-5 (external audit P1-2 class closure): the Application query issues
+ * NO SQL of its own — the users-table read lives in the Infrastructure
+ * read repository (DatabaseUsersMonitorRead) behind the Domain contract
+ * UsersMonitorReadInterface. Row shaping only happens here
+ * (UserMonitorRow::fromRow).
  *
- * Read-only: SELECT-only statement set, no writes, no SELECT *.
- * The CALLER gates ADMIN_USERS_MANAGE.
+ * Read-only: the CALLER gates ADMIN_USERS_MANAGE.
  *
  * @covers ADM (users monitor)
  */
 final class UsersMonitorQuery implements UsersMonitorQueryInterface
 {
-    /** Explicit projection: never SELECT *. */
-    private const COLUMNS = 'id, email, active, created_at';
-
-    public function __construct(private readonly BaseConnection $db)
+    public function __construct(private readonly UsersMonitorReadInterface $read)
     {
     }
 
     public function list(PageRequest $page): PageResult
     {
-        $rows = $this->db->table('users')
-            ->select(self::COLUMNS)
-            ->orderBy('id', 'DESC')
-            ->limit($page->perPage, $page->offset())
-            ->get()
-            ->getResultArray();
-
         $users = array_map(
             static fn (array $row): UserMonitorRow => UserMonitorRow::fromRow($row),
-            $rows,
+            $this->read->listRows($page),
         );
 
-        $total = $this->count();
+        $total = $this->read->count();
 
         /** @var PageResult<UserMonitorRow> $result */
         $result = new PageResult($users, $page->page, $page->perPage, $total);
@@ -61,6 +47,6 @@ final class UsersMonitorQuery implements UsersMonitorQueryInterface
 
     public function count(): int
     {
-        return (int) $this->db->table('users')->countAllResults();
+        return $this->read->count();
     }
 }

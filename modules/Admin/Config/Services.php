@@ -78,11 +78,12 @@ final class Services
                 => new AuditLogQuery(self::auditLogRepository(), service('clock')),
         );
 
-        // Users monitor: read-only projection over Shield's users table.
+        // Users monitor: read-only projection over Shield's users table —
+        // SQL lives in the Infrastructure read repository (ERN-5).
         self::factory(
             'usersMonitorQuery',
             static fn (): UsersMonitorQueryInterface
-                => new UsersMonitorQuery(db()),
+                => new UsersMonitorQuery(new DatabaseUsersMonitorRead()),
         );
     }
 

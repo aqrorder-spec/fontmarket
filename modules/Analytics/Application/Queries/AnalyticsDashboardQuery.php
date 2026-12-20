@@ -6,6 +6,7 @@ namespace Modules\Analytics\Application\Queries;
 
 use DateTimeImmutable;
 use Modules\Analytics\Application\Contracts\AnalyticsDashboardQueryInterface;
+use Modules\Analytics\Domain\Contracts\AnalyticsAggregateReadInterface;
 use Modules\Analytics\Domain\Contracts\AnalyticsEventRepositoryInterface;
 
 /**
@@ -13,19 +14,30 @@ use Modules\Analytics\Domain\Contracts\AnalyticsEventRepositoryInterface;
  *
  * Any-scope by design: the ANALYTICS_READ gate lives in Presentation
  * (PRD §6.12 — finance/admin dashboards). Explicit projections only; no
- * SELECT *. eventCounts goes through the repository contract
- * (countsGroupedByName); the day-bucketed and top-actor aggregates are
- * bound-parameter SQL over the same append-only table (the write-side
- * repository contract intentionally stays minimal).
+ * SELECT *.
+ *
+ * ERN-5 (external audit P1-2): this Application query class issues NO SQL
+ * of its own — eventCounts goes through the write-side repository contract
+ * (countsGroupedByName) and the day-bucketed/top-actor aggregates through
+ * the Infrastructure read repository contract
+ * (AnalyticsAggregateReadInterface). The class only orchestrates: row
+ * reshaping and validated bounds.
  *
  * @covers ANA-004
  */
 final class AnalyticsDashboardQuery implements AnalyticsDashboardQueryInterface
 {
-    private const TABLE = 'analytics_events';
+    /**
+     * Validated upper bound for the top-actor listing (external audit P1-2:
+     * the limit previously had no maximum — a caller-supplied 10_000_000
+     * would have produced an unbounded LIMIT).
+     */
+    public const MAX_TOP_ACTOR_LIMIT = 100;
 
-    public function __construct(private readonly AnalyticsEventRepositoryInterface $repository)
-    {
+    public function __construct(
+        private readonly AnalyticsEventRepositoryInterface $repository,
+        private readonly AnalyticsAggregateReadInterface $aggregates,
+    ) {
     }
 
     public function eventCounts(DateTimeImmutable $since): array
@@ -41,18 +53,9 @@ final class AnalyticsDashboardQuery implements AnalyticsDashboardQueryInterface
 
     public function dailySeries(string $name, DateTimeImmutable $since): array
     {
-        $rows = db()->query(
-            'SELECT DATE(occurred_at) AS day, COUNT(*) AS total'
-            . ' FROM ' . db()->prefixTable(self::TABLE)
-            . ' WHERE event_name = ? AND occurred_at >= ?'
-            . ' GROUP BY DATE(occurred_at)'
-            . ' ORDER BY day ASC',
-            [$name, $since->format('Y-m-d H:i:s')],
-        )->getResultArray();
-
         $series = [];
 
-        foreach ($rows as $row) {
+        foreach ($this->aggregates->dailySeries($name, $since) as $row) {
             $series[(string) $row['day']] = (int) $row['total'];
         }
 
@@ -61,21 +64,11 @@ final class AnalyticsDashboardQuery implements AnalyticsDashboardQueryInterface
 
     public function topActors(string $name, int $limit = 10): array
     {
-        $limit = max(1, $limit);
-
-        $rows = db()->query(
-            'SELECT actor_id, COUNT(*) AS total'
-            . ' FROM ' . db()->prefixTable(self::TABLE)
-            . ' WHERE event_name = ? AND actor_id IS NOT NULL'
-            . ' GROUP BY actor_id'
-            . ' ORDER BY total DESC, actor_id ASC'
-            . ' LIMIT ' . $limit,
-            [$name],
-        )->getResultArray();
+        $limit = min(self::MAX_TOP_ACTOR_LIMIT, max(1, $limit));
 
         $actors = [];
 
-        foreach ($rows as $row) {
+        foreach ($this->aggregates->topActors($name, $limit) as $row) {
             $actors[(int) $row['actor_id']] = (int) $row['total'];
         }
 
