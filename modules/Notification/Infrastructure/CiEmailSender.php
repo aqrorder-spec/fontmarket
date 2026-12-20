@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Modules\Notification\Infrastructure;
 
-use Modules\Notification\Application\Contracts\EmailSenderInterface;
+use Common\Contracts\EmailSenderInterface;
 
 /**
- * Production email transport (PRD §6.13): wraps the CI4 email service
+ * Production email transport (kernel contract — promoted from the
+ * module-local interface by the AUTH-002 batch): wraps the CI4 email service
  * (service('email') = \Config\Services::email()). Each send re-sets the
  * full recipient/subject/body state on the shared Email instance, so no
  * state leaks between messages.

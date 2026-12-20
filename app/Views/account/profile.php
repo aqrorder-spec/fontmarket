@@ -12,6 +12,7 @@
  * @var string $email
  * @var list<string> $groups
  * @var string $displayName
+ * @var bool $emailVerified
  * @var array<string, string> $errors
  */
 ?>
@@ -49,6 +50,16 @@
             <?php endif; ?>
         </dd>
     </dl>
+
+    <?php if ($emailVerified): ?>
+        <p class="fm-account__verified">Email address verified.</p>
+    <?php else: ?>
+        <p class="fm-muted">Email address not verified yet.</p>
+        <form method="post" action="<?= esc(route_to('account-verify-resend')) ?>">
+            <?= csrf_input() ?>
+            <button type="submit" class="fm-btn fm-btn--secondary">Resend verification email</button>
+        </form>
+    <?php endif; ?>
 
     <form method="post" action="<?= esc(route_to('account-profile-update')) ?>">
         <?= csrf_input() ?>

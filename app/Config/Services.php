@@ -103,6 +103,29 @@ class Services extends BaseService
     }
 
     /**
+     * Email transport (AUTH-002 batch): the shared-kernel seam for email
+     * delivery. The Notification module owns the production implementation
+     * (CiEmailSender over service('email')); the Identity module's
+     * security-email commands (verification + password reset) consume the
+     * same seam — cross-module contracts belong to the kernel, never
+     * module-to-module (outbox/audit pattern). Fallback: NullEmailSender
+     * when the Notification tree is absent (pruned deployment).
+     */
+    public static function emailSender($getShared = true): \Common\Contracts\EmailSenderInterface
+    {
+        if ($getShared) {
+            return static::getSharedInstance('emailSender');
+        }
+
+        if (class_exists(\Modules\Notification\Config\Services::class)
+            && method_exists(\Modules\Notification\Config\Services::class, 'emailSender')) {
+            return \Modules\Notification\Config\Services::emailSender();
+        }
+
+        return new \Common\Email\NullEmailSender();
+    }
+
+    /**
      * Audit writer (ADR-0012). The Admin module landed (wave 6) and owns
      * the real audit_logs implementation; resolve it through the module
      * registrar with a graceful fallback to NullAuditWriter if the module

@@ -28,6 +28,13 @@ final class UserProfile
     /** @var string|null TBD (PRD silent §10.1): display name shown on the profile surface. */
     public ?string $displayName = null;
 
+    /**
+     * @var string|null 'Y-m-d H:i:s' — AUTH-002 email-verification state:
+     * NULL until a valid email_verify token was consumed; the timestamp
+     * records WHEN the address was verified.
+     */
+    public ?string $emailVerifiedAt = null;
+
     /** @var string|null 'Y-m-d H:i:s' string, set by the model timestamps (CONVENTIONS). */
     public ?string $createdAt = null;
 
@@ -60,6 +67,9 @@ final class UserProfile
         $profile->displayName = isset($row['display_name']) && $row['display_name'] !== null
             ? (string) $row['display_name']
             : null;
+        $profile->emailVerifiedAt = isset($row['email_verified_at']) && $row['email_verified_at'] !== null
+            ? (string) $row['email_verified_at']
+            : null;
         $profile->createdAt   = isset($row['created_at']) && $row['created_at'] !== null
             ? (string) $row['created_at']
             : null;
@@ -79,7 +89,8 @@ final class UserProfile
     {
         return [
             'user_id'      => $this->userId,
-            'display_name' => $this->displayName,
+            'display_name'      => $this->displayName,
+            'email_verified_at' => $this->emailVerifiedAt,
         ];
     }
 }

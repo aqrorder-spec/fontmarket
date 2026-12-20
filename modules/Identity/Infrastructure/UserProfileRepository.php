@@ -17,7 +17,7 @@ use Modules\Identity\Infrastructure\Models\UserProfileModel;
  */
 final class UserProfileRepository implements UserProfileRepositoryInterface
 {
-    private const COLUMNS = 'id, user_id, display_name, created_at, updated_at';
+    private const COLUMNS = 'id, user_id, display_name, email_verified_at, created_at, updated_at';
 
     public function __construct(private readonly UserProfileModel $model)
     {

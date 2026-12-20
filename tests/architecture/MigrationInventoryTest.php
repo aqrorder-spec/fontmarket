@@ -42,7 +42,7 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 17 module migrations across 14 module
+        // Settings 3 + Queue 3) and 19 module migrations across 14 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations).
         self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
@@ -58,7 +58,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(17, $moduleFiles, 'The 17 module migrations must all be discovered.');
+        self::assertSame(19, $moduleFiles, 'The 19 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

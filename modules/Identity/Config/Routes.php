@@ -32,6 +32,14 @@ $routes->group('auth', ['filter' => 'noauth'], static function (RouteCollection 
 });
 
 // --------------------------------------------------------------------
+// AUTH-002: one-time hashed-token consumption (link delivered by email).
+// Deliberately OUTSIDE the noauth group: an emailed verification link must
+// be consumable in ANY session state (guest or signed-in) — the token is
+// the credential here, not the session.
+// --------------------------------------------------------------------
+$routes->get('auth/verify', '\Modules\Identity\Presentation\Auth\VerifyEmailController::verify', ['as' => 'auth-verify']);
+
+// --------------------------------------------------------------------
 // Layout back-compat alias: app/Views/layouts/public.php links `/login`
 // for the sign-in entry; 302 to the canonical auth route above.
 // --------------------------------------------------------------------
@@ -49,4 +57,8 @@ $routes->post('logout', '\Modules\Identity\Presentation\Auth\LogoutController::h
 $routes->group('account', ['filter' => 'session'], static function (RouteCollection $routes): void {
     $routes->get('', '\Modules\Identity\Presentation\Account\ProfileController::show', ['as' => 'account-profile']);
     $routes->post('', '\Modules\Identity\Presentation\Account\ProfileController::update', ['as' => 'account-profile-update']);
+
+    // AUTH-002: self-service verification-email resend (session-owned
+    // recipient — the actor id never comes from input).
+    $routes->post('verify', '\Modules\Identity\Presentation\Account\ResendVerificationController::resend', ['as' => 'account-verify-resend']);
 });

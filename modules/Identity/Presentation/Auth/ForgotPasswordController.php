@@ -12,9 +12,10 @@ use Modules\Identity\Config\Services;
  * Forgot-password surface (PRD AUTH-002 + AUTH-001).
  *
  * The response is IDENTICAL whether or not the email is registered — no
- * user enumeration. The expiring, hashed reset token is created by Shield
- * behind the seam; token DELIVERY is the Notification module's concern
- * (ADR-0011) — no email content is invented here (DEC register).
+ * user enumeration. The command (Application\Commands\RequestPasswordReset) issues the
+ * expiring, hashed, single-use token and delivers the link through the
+ * kernel EmailSenderInterface seam; token material never reaches this
+ * layer (AUTH-005 — no secrets in presentation state).
  *
  * @covers PRD AUTH-001 AUTH-002
  */
@@ -45,9 +46,9 @@ final class ForgotPasswordController extends Controller
             return redirect()->route('auth-forgot')->withInput();
         }
 
-        // Silent for unknown emails inside the seam; the flash below is
-        // generic either way (AUTH-001).
-        Services::shieldUserRepository()->requestPasswordReset(
+        // Silent for unknown emails inside the command; the flash below is
+        // generic either way (AUTH-001 — no user enumeration).
+        Services::requestPasswordReset()->handle(
             (string) $this->request->getPost('email'),
         );
 

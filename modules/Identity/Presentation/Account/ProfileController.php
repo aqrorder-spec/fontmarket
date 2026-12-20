@@ -44,11 +44,12 @@ final class ProfileController extends Controller
         $profile = Services::userProfileRepository()->findByUserId($actor->userId);
 
         return view('account/profile', [
-            'title'       => 'Your account',
-            'email'       => $actor->email,
-            'groups'      => $actor->groups,
-            'displayName' => $profile?->displayName ?? '',
-            'errors'      => is_array(session('errors')) ? session('errors') : [],
+            'title'          => 'Your account',
+            'email'          => $actor->email,
+            'groups'         => $actor->groups,
+            'displayName'    => $profile?->displayName ?? '',
+            'emailVerified'  => $profile?->emailVerifiedAt !== null,
+            'errors'         => is_array(session('errors')) ? session('errors') : [],
         ]);
     }
 

@@ -48,14 +48,14 @@ final class MigrationsGateCommand extends BaseCommand
      * The full table manifest of the production `migrate --all` build
      * (MIG-CLEAN-02 evidence). Source: REA-MAP.md table ownership + vendor
      * tables (Shield auth tables and users, settings, queue) — mirrors the
-     * once-migrated reference schema (59 tables incl. the `migrations`
-     * history table itself). The `factories` table of the stock framework
-     * example migration is deliberately absent: it exists only on the
-     * testing lane (Tests\Support namespace), never in production
-     * discovery.
+     * once-migrated reference schema (60 tables incl. the `migrations`
+     * history table itself; +`identity_tokens` since the AUTH-002 batch).
+     * The `factories` table of the stock framework example migration is
+     * deliberately absent: it exists only on the testing lane
+     * (Tests\Support namespace), never in production discovery.
      *
-     * Reference counts for the constraint floors (same schema): 74
-     * foreign keys, 42 unique indexes — floors keep a safety margin.
+     * Reference counts for the constraint floors (same schema): 75
+     * foreign keys, 43 unique indexes — floors keep a safety margin.
      */
     private const EXPECTED_TABLES = [
         // vendor: Shield auth
@@ -67,7 +67,7 @@ final class MigrationsGateCommand extends BaseCommand
         // runner metadata
         'migrations',
         // Identity / Creator
-        'user_profiles', 'creator_applications', 'creator_stores',
+        'user_profiles', 'identity_tokens', 'creator_applications', 'creator_stores',
         'creator_payout_profiles', 'creator_profiles',
         // Catalog / License templates
         'font_families', 'font_styles', 'font_metadata', 'categories',

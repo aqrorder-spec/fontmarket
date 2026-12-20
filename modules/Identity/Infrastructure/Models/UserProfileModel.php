@@ -31,5 +31,6 @@ final class UserProfileModel extends Model
     protected $allowedFields = [
         'user_id',
         'display_name',
+        'email_verified_at',
     ];
 }

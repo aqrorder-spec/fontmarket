@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Identity\Application\Commands;
+
+use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\EmailSenderInterface;
+use Common\Time\Clock;
+use Modules\Identity\Domain\Contracts\IdentityTokenRepositoryInterface;
+use Modules\Identity\Domain\Entities\IdentityToken;
+use Modules\Identity\Domain\IdentityTokenPolicy;
+use Modules\Identity\Infrastructure\ShieldUserRepository;
+
+/**
+ * Password-reset token request (PRD AUTH-002 + AUTH-001).
+ *
+ * SILENT for unknown emails: no row is written, no email is sent, and the
+ * caller answers with the same generic flash either way (no user
+ * enumeration). For a registered address: delete the user's pending
+ * password_reset rows (single active link — a re-request supersedes the
+ * older one), insert the new hashed token, deliver the reset link
+ * synchronously through the kernel EmailSenderInterface seam (the raw
+ * token exists only inside the sent message — see the contract docblock
+ * for why the outbox is deliberately bypassed).
+ *
+ * AUTH-005: 'identity.password_reset_requested' audited for known users
+ * only — context carries no secrets.
+ *
+ * @covers PRD AUTH-001 AUTH-002 AUTH-005
+ */
+final class RequestPasswordReset
+{
+    public function __construct(
+        private readonly ShieldUserRepository $users,
+        private readonly IdentityTokenRepositoryInterface $tokens,
+        private readonly EmailSenderInterface $email,
+        private readonly AuditWriterInterface $audit,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    public function handle(string $email): void
+    {
+        $userId = $this->users->userIdByEmail($email);
+
+        if ($userId === null) {
+            return; // silent: no enumeration, no row, no email
+        }
+
+        // Single active link: a re-request invalidates the pending one.
+        $this->tokens->deletePending($userId, IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
+
+        $rawToken = IdentityTokenPolicy::generateRawToken();
+
+        $token              = new IdentityToken();
+        $token->userId      = $userId;
+        $token->purpose     = IdentityTokenPolicy::PURPOSE_PASSWORD_RESET;
+        $token->tokenHash   = IdentityTokenPolicy::hashOf($rawToken);
+        $token->expiresAt   = $this->clock->now()
+            ->modify(sprintf('+%d seconds', IdentityTokenPolicy::ttlFor(IdentityTokenPolicy::PURPOSE_PASSWORD_RESET)))
+            ->format('Y-m-d H:i:s');
+        $token->consumedAt  = null;
+
+        $this->tokens->add($token);
+
+        try {
+            $this->email->send($email, 'Reset your password', $this->body($rawToken, $email));
+        } catch (\Throwable $failure) {
+            // Token row stays issued (the user may re-request); transport
+            // failure is logged, never surfaced — the flash stays generic.
+            log_message('error', '[identity] reset email transport failed for user #{id}: {msg}', [
+                'id'  => $userId,
+                'msg' => $failure->getMessage(),
+            ]);
+        }
+
+        $this->audit->record('identity.password_reset_requested', 'user', $userId, []);
+    }
+
+    /**
+     * DEC-013-neutral factual copy: link + policy facts only. The link
+     * pre-fills the reset form's token + email fields.
+     */
+    private function body(string $rawToken, string $email): string
+    {
+        $url = site_url('auth/reset?token=' . $rawToken . '&email=' . rawurlencode($email));
+
+        return sprintf(
+            '<p>A password reset was requested for your account.</p>'
+            . '<p><a href="%s">Choose a new password</a></p>'
+            . '<p>The link expires in %s and can be used only once. '
+            . 'If you did not request this, ignore this message.</p>',
+            esc($url),
+            esc(IdentityTokenPolicy::ttlLabel(IdentityTokenPolicy::PURPOSE_PASSWORD_RESET)),
+        );
+    }
+}

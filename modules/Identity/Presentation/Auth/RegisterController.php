@@ -10,15 +10,16 @@ use Modules\Identity\Config\Services;
 use Throwable;
 
 /**
- * Registration surface (PRD AUTH-001).
+ * Registration surface (PRD AUTH-001; AUTH-002 verification trigger).
  *
  * Presentation-only responsibilities: rule-array validation (CI4 4.7 ships
  * the ValidationTrait behavior directly on the base Controller —
- * validate()/validateData()), ONE application-service call (RegisterUser),
+ * validate()/validateData()), ONE application-service call (RegisterUser)
+ * plus the post-registration verification-email dispatch (AUTH-002),
  * ViewModel rendering. No SQL, no state logic, no Shield calls (all behind
  * the ShieldUserRepository seam).
  *
- * @covers PRD AUTH-001
+ * @covers PRD AUTH-001 AUTH-002
  */
 final class RegisterController extends Controller
 {
@@ -56,11 +57,23 @@ final class RegisterController extends Controller
         }
 
         try {
-            Services::registerUser()->handle(
+            $userId = Services::registerUser()->handle(
                 (string) $this->request->getPost('email'),
                 (string) $this->request->getPost('username'),
                 (string) $this->request->getPost('password'),
             );
+
+            // AUTH-002: the verification email rides on registration (the
+            // token row + delivery live inside the command; a transport
+            // failure NEVER fails the registration — the flash wording
+            // below stays generic either way).
+            try {
+                Services::requestEmailVerification()->handle($userId);
+            } catch (Throwable $verificationFailure) {
+                log_message('error', '[identity] post-registration verification dispatch failed: {msg}', [
+                    'msg' => $verificationFailure->getMessage(),
+                ]);
+            }
         } catch (Throwable $failure) {
             // AUTH-001 (no user enumeration): one generic failure message —
             // never "email already registered", never internals.
@@ -73,8 +86,10 @@ final class RegisterController extends Controller
                 ->with('error', 'Registration could not be completed. Please review your details and try again.');
         }
 
-        return redirect()->route('auth-login')
-            ->with('message', 'Your account has been created. You can sign in now.');
+        return redirect()->route('auth-login')->with(
+            'message',
+            'Your account has been created. Check your email to verify your address, then sign in.',
+        );
     }
 
     /**

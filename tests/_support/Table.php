@@ -62,7 +62,7 @@ final class Table
                 // analytics / audit (no inbound FKs)
                 'analytics_events', 'audit_logs',
                 // identity / creator profile rows
-                'user_profiles', 'creator_profiles',
+                'user_profiles', 'identity_tokens', 'creator_profiles',
                 // delivery children
                 'download_events', 'download_grants',
                 // order/license chain children

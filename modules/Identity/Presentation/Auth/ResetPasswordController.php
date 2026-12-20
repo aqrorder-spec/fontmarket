@@ -10,10 +10,11 @@ use Modules\Identity\Config\Services;
 
 /**
  * Reset-password surface (PRD AUTH-002: expiring token, single use per
- * policy, never stored in plaintext — all inside Shield behind the seam).
+ * policy, never stored in plaintext — the identity_tokens mechanism
+ * behind Application\Commands\ResetPassword).
  *
  * The form carries the email + token (from the emailed reset link —
- * delivery via the Notification module); failures render the SAME generic
+ * delivery via the kernel emailSender seam); failures render the SAME generic
  * message (AUTH-001: the response does not reveal whether the email or
  * token maps to an account).
  *
@@ -51,7 +52,7 @@ final class ResetPasswordController extends Controller
             return redirect()->route('auth-reset')->withInput();
         }
 
-        $changed = Services::shieldUserRepository()->resetPassword(
+        $changed = Services::resetPassword()->handle(
             (string) $this->request->getPost('email'),
             (string) $this->request->getPost('token'),
             (string) $this->request->getPost('password'),

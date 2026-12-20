@@ -6,7 +6,7 @@ namespace Modules\Notification\Application\Commands;
 
 use Common\Events\DomainEvent;
 use Common\Time\Clock;
-use Modules\Notification\Application\Contracts\EmailSenderInterface;
+use Common\Contracts\EmailSenderInterface;
 use Modules\Notification\Application\EmailComposer;
 use Modules\Notification\Application\ReplayedDomainEvent;
 use Modules\Notification\Config\NotificationRules;

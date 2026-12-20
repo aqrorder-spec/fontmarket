@@ -90,6 +90,12 @@ final class Services
         );
 
         self::factory(
+            'emailSender',
+            static fn (): \Common\Contracts\EmailSenderInterface
+                => DatabaseProvider::emailSender(),
+        );
+
+        self::factory(
             'templateAdminQuery',
             static fn (): \Modules\Notification\Application\Contracts\TemplateAdminQueryInterface
                 => DatabaseProvider::templateAdminQuery(),
@@ -187,6 +193,20 @@ final class Services
         return self::resolve(
             'dispatchEmailNotification',
             \Modules\Notification\Application\Commands\DispatchEmailNotification::class,
+            $fresh,
+        );
+    }
+
+    /**
+     * Email transport (kernel contract since the AUTH-002 batch — the
+     * kernel service('emailSender') resolves this; Identity's security
+     * email commands consume the same seam).
+     */
+    public static function emailSender(bool $fresh = false): \Common\Contracts\EmailSenderInterface
+    {
+        return self::resolve(
+            'emailSender',
+            \Common\Contracts\EmailSenderInterface::class,
             $fresh,
         );
     }

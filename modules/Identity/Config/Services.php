@@ -5,17 +5,25 @@ declare(strict_types=1);
 namespace Modules\Identity\Config;
 
 use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\EmailSenderInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Events\DomainEvent;
 use Common\Time\Clock;
 use Modules\Identity\Application\Commands\GrantCreatorGroup;
+use Modules\Identity\Application\Commands\RequestEmailVerification;
+use Modules\Identity\Application\Commands\RequestPasswordReset;
+use Modules\Identity\Application\Commands\ResetPassword;
+use Modules\Identity\Application\Commands\VerifyEmail;
 use Modules\Identity\Application\Queries\UserQuery;
 use Modules\Identity\Application\RegisterUser;
 use Modules\Identity\Application\UpdateProfile;
+use Modules\Identity\Domain\Contracts\IdentityTokenRepositoryInterface;
 use Modules\Identity\Domain\Contracts\UserProfileRepositoryInterface;
 use Modules\Identity\Domain\MfaPolicy;
 use Modules\Identity\Infrastructure\DatabaseProvider;
+use Modules\Identity\Infrastructure\Models\IdentityTokenModel;
 use Modules\Identity\Infrastructure\Models\UserProfileModel;
+use Modules\Identity\Infrastructure\Repositories\DatabaseIdentityTokenRepository;
 use Modules\Identity\Infrastructure\ShieldUserRepository;
 use Modules\Identity\Infrastructure\UserProfileRepository;
 use Throwable;
@@ -106,6 +114,79 @@ final class Services
         }
 
         return new UserProfileRepository(new UserProfileModel());
+    }
+
+    /**
+     * AUTH-002 token persistence (identity_tokens).
+     */
+    public static function identityTokenRepository($getShared = true): IdentityTokenRepositoryInterface
+    {
+        if ($getShared) {
+            return static::sharedInstance('identityTokenRepository', static fn (): IdentityTokenRepositoryInterface => static::identityTokenRepository(false));
+        }
+
+        return new DatabaseIdentityTokenRepository(new IdentityTokenModel());
+    }
+
+    /**
+     * AUTH-002 verification-email issue + delivery. ALWAYS FRESH by design:
+     * the command binds service('emailSender') at construction, and the
+     * feature lanes re-bind that kernel service per request (injectMock)
+     * — caching here would freeze the first transport instance for the
+     * whole phpunit process.
+     */
+    public static function requestEmailVerification(): RequestEmailVerification
+    {
+        return new RequestEmailVerification(
+            static::shieldUserRepository(),
+            static::userProfileRepository(),
+            static::identityTokenRepository(),
+            static::emailSender(),
+            static::auditWriter(),
+            static::clock(),
+        );
+    }
+
+    /**
+     * AUTH-002 token consumption (always fresh — see the note above).
+     */
+    public static function verifyEmail(): VerifyEmail
+    {
+        return new VerifyEmail(
+            static::identityTokenRepository(),
+            static::userProfileRepository(),
+            static::auditWriter(),
+            static::clock(),
+        );
+    }
+
+    /**
+     * AUTH-002 reset link issue + delivery (always fresh — see the note
+     * on requestEmailVerification()).
+     */
+    public static function requestPasswordReset(): RequestPasswordReset
+    {
+        return new RequestPasswordReset(
+            static::shieldUserRepository(),
+            static::identityTokenRepository(),
+            static::emailSender(),
+            static::auditWriter(),
+            static::clock(),
+        );
+    }
+
+    /**
+     * AUTH-002 password change behind a valid token (always fresh — see the
+     * note on requestEmailVerification()).
+     */
+    public static function resetPassword(): ResetPassword
+    {
+        return new ResetPassword(
+            static::shieldUserRepository(),
+            static::identityTokenRepository(),
+            static::auditWriter(),
+            static::clock(),
+        );
     }
 
     /**
@@ -204,6 +285,21 @@ final class Services
     private static function clock(): Clock
     {
         return service('clock');
+    }
+
+    /**
+     * Kernel email transport seam (Common\Contracts\EmailSenderInterface;
+     * consumed by the AUTH-002 security-email commands).
+     */
+    private static function emailSender(): EmailSenderInterface
+    {
+        $sender = service('emailSender');
+
+        if (! $sender instanceof EmailSenderInterface) {
+            throw new \RuntimeException('Kernel emailSender service is unavailable.');
+        }
+
+        return $sender;
     }
 
     /**

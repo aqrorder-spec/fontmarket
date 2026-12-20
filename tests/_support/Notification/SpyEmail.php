@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Notification;
 
-use Modules\Notification\Application\Contracts\EmailSenderInterface;
+use Common\Contracts\EmailSenderInterface;
 use Throwable;
 
 /**

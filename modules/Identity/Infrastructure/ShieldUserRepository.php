@@ -169,73 +169,65 @@ final class ShieldUserRepository
     }
 
     /**
-     * Password reset request (AUTH-002: expiring token, stored hashed by
-     * Shield — never plaintext). Silent for unknown emails so the caller
-     * can respond generically (AUTH-001 no-enumeration).
+     * AUTH-002 password-reset seam: user id lookup by email (the reset
+     * surface must not reveal WHICH check failed — unknown email and bad
+     * token produce the same generic FALSE at the application layer).
      *
-     * Token delivery is the Notification module's job (ADR-0011 outbox);
-     * until it lands the token is generated and stored but no email is
-     * sent — the token VALUE is never logged (AUTH-005).
-     *
-     * @todo NEEDS_REVIEW (ADR-0014): Shield's reset-token generation API
-     *       (User::generateResetToken + findByEmail on the provider) —
-     *       verify at install; email copy/content is a Notification-module
-     *       decision (DEC register: no invented business wording).
+     * @return int|null users.id, null when no user owns the address
      */
-    public function requestPasswordReset(string $email): void
+    public function userIdByEmail(string $email): ?int
     {
         try {
-            $provider = service('auth')->getProvider();
+            // findByCredentials(['email' => …]) is Shield's documented
+            // email→user lookup (joins the email identity, case-insensitive).
+            $user = service('auth')->getProvider()->findByCredentials(['email' => $email]);
 
-            $user = $provider->findByEmail($email);
-
-            if ($user === null) {
-                return; // silent: no user enumeration
-            }
-
-            $user->generateResetToken();
-            $provider->save($user);
+            return $user === null ? null : (int) $user->id;
         } catch (Throwable $failure) {
-            log_message('error', '[identity] password reset request failure: {msg}', [
+            log_message('error', '[identity] user lookup failure: {msg}', [
                 'msg' => $failure->getMessage(),
             ]);
+
+            return null;
         }
     }
 
     /**
-     * Consumes a reset token and sets the new hashed password (AUTH-002:
-     * expiring, single-use-per-policy token verified by Shield).
+     * AUTH-002 password change: Shield re-hashes on entity save — the
+     * `fill(['password' => …])` + `save()` path routes through Shield's
+     * afterUpdate email-identity hook, which stores the new hash in the
+     * `auth_identities` row (verified against Shield 1.2 vendor source
+     * 2026-12-20; the plaintext is never stored or logged).
      *
-     * @return bool TRUE when the token was valid and the password changed
+     * NOTE: the historical requestPasswordReset()/resetPassword() methods
+     * that lived here called Shield User APIs that DO NOT EXIST
+     * (generateResetToken/verifyResetToken — Shield 1.2 has no such
+     * methods; the calls were silently swallowed by the catch below and
+     * the flow was a no-op). The real token mechanism is Identity-owned:
+     * Application\Commands\{RequestPasswordReset,ResetPassword} + the
+     * identity_tokens table. Session invalidation on password change is
+     * PRD-silent and deliberately NOT done (owner-side hardening item).
+     *
+     * @return bool TRUE when the new password was persisted
      */
-    public function resetPassword(string $email, string $token, string $password): bool
+    public function changePassword(int $userId, string $newPassword): bool
     {
-        /**
-         * @todo NEEDS_REVIEW (ADR-0014): Shield's token verification +
-         *       password reset API (User::verifyResetToken + password
-         *       re-hashed on save). Exact signatures verified at the
-         *       composer install gate; drift fix is isolated here.
-         */
         try {
             $provider = service('auth')->getProvider();
 
-            $user = $provider->findByEmail($email);
+            $user = $provider->find($userId);
 
-            if ($user === null || ! method_exists($user, 'verifyResetToken')) {
+            if ($user === null) {
                 return false;
             }
 
-            if (! $user->verifyResetToken($token)) {
-                return false;
-            }
-
-            $user->fill(['password' => $password]);
-            $user->clearResetToken();
+            $user->fill(['password' => $newPassword]);
             $provider->save($user);
 
             return true;
         } catch (Throwable $failure) {
-            log_message('error', '[identity] password reset failure: {msg}', [
+            log_message('error', '[identity] password change failed for user#{id}: {msg}', [
+                'id'  => $userId,
                 'msg' => $failure->getMessage(),
             ]);
 

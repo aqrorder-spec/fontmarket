@@ -63,9 +63,20 @@ final class DatabaseProvider
             self::notificationTemplateRepository(),
             self::notificationAttemptRepository(),
             UserQueryProvider::userQuery(),
-            new CiEmailSender(),
+            self::emailSender(),
             service('clock'),
         );
+    }
+
+    /**
+     * Email transport (Common\Contracts\EmailSenderInterface since the
+     * AUTH-002 batch — the kernel contract the Identity security-email
+     * commands consume too). CiEmailSender re-reads service('email') per
+     * send, so no state leaks between messages.
+     */
+    public static function emailSender(): \Common\Contracts\EmailSenderInterface
+    {
+        return new CiEmailSender();
     }
 
     public static function templateAdminQuery(): TemplateAdminQueryInterface
