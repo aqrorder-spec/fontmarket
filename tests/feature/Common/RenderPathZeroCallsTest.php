@@ -32,9 +32,11 @@ use Tests\Support\TestCase;
  *     — ZERO calls expected.
  *
  * The static token guard (NoSideEffectsInViewTest) is the companion
- * evidence; this lane proves the runtime side.
+ * evidence; this lane proves the runtime side. The detail-page case also
+ * carries CAT-005 coverage: the interactive specimen block (client-side,
+ * resources/js/specimen.js) must be present in the rendered markup.
  *
- * @covers PRD PERF-DATA-05 (render-path side-effect freedom, runtime)
+ * @covers CAT-005 PRD PERF-DATA-05 (render-path side-effect freedom, runtime)
  */
 final class RenderPathZeroCallsTest extends TestCase
 {
@@ -135,6 +137,9 @@ final class RenderPathZeroCallsTest extends TestCase
 
             $result->assertStatus(200);
             $result->assertSee(sprintf('Render Style %02d', $rowShape));
+            // CAT-005: the interactive specimen block (progressive
+            // enhancement over resources/js/specimen.js) renders.
+            $result->assertSee('Try it');
 
             $counts[$rowShape] = $this->dbQueries;
 

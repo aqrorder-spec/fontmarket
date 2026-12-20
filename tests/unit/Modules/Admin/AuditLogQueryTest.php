@@ -18,7 +18,7 @@ use Tests\Support\TestCase;
  * since), newest-first ordering, bounded paging, and the 30-day
  * actionSummary window.
  *
- * @covers ADM (audit viewer query filters + paging)
+ * @covers AUTH-005 ADM (audit viewer query filters + paging)
  */
 final class AuditLogQueryTest extends TestCase
 {

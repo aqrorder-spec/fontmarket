@@ -40,7 +40,7 @@ use Tests\Support\TestCase;
  *
  * @group Database
  *
- * @covers FIN-001 FIN-002 FIN-003 FIN-004 FIN-006
+ * @covers PAY-006 FIN-001 FIN-002 FIN-003 FIN-004 FIN-006
  */
 final class FinanceRepositoryTest extends TestCase
 {

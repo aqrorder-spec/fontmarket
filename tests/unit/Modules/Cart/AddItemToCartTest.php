@@ -23,7 +23,7 @@ use Tests\Support\TestCase;
  * resolution, single-currency guard, merge upsert with cap, quantity floor,
  * and the ownership (IDOR) gate.
  *
- * @covers CHK-001 CHK-002 CHK-003
+ * @covers LIC-002 CHK-001 CHK-002 CHK-003
  */
 final class AddItemToCartTest extends TestCase
 {

@@ -8,6 +8,8 @@ namespace Modules\Identity\Domain;
  * MFA policy seam — AUTH-006 (PRD: "Sistem mendukung MFA untuk akun
  * privileged", SHOULD priority).
  *
+ * @covers AUTH-006
+ *
  * Shield 1.2 has NO built-in MFA mechanism, and this branch deliberately
  * invents none: the policy ONLY answers "does this Shield group require
  * MFA?" from a config-driven required-groups list (default EMPTY — the PRD

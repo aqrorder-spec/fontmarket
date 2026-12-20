@@ -25,7 +25,7 @@ use Tests\Support\TestCase;
  *  - insert failures are NEVER swallowed (transactional integrity, invariant
  *    13/15 analogue).
  *
- * @covers ADM (audit writer scrubbing, actor context, failure propagation)
+ * @covers AUTH-005 ADM (audit writer scrubbing, actor context, failure propagation)
  */
 final class DatabaseAuditWriterTest extends TestCase
 {

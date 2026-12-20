@@ -26,7 +26,7 @@ use Tests\Support\TestCase;
  * session ref (CHK-004 double-submit guard); the initiation emits
  * checkout.started through the outbox and stamps the TTL window.
  *
- * @covers CHK-001 CHK-002
+ * @covers LIC-002 CHK-001 CHK-002
  */
 final class InitiateCheckoutTest extends TestCase
 {
