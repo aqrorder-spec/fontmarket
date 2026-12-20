@@ -29,6 +29,7 @@
 | ADR-0014 | Vendor API drift risk: code authored from documented CI4/Shield public APIs; first owner action = `composer install && php spark migrate && phpunit` verification gate | ACCEPTED-RISK | Mitigates untestable-authoring environment. |
 | ADR-0015 | English for all repo docs/commits (client choice); PRD source docs kept in Bahasa Indonesia verbatim | ACCEPTED | Client instruction. |
 | ADR-0016 | Platform skeleton based on the REAL appstarter v4.7.7 (client-uploaded zip with vendor/ as reference); stock composer.lock not committed because require adds shield/queue/tasks/settings; phpunit pinned ^10.5.16 | PROPOSED | Eliminates hand-guessed config drift; owner's first `composer install` generates the authoritative lock. |
+| ADR-0017 | Commit `composer.lock` (the offline-lane resolution) for reproducible CI/deployments — supersedes the interim uncommitted-lock policy | ACCEPTED | ERN-9 decision; trade-offs documented (deliberate lock-refresh commits; PHP-bump refresh); vendor/ stays untracked. |
 
 ## 2. Business TBD register (NEVER decided by code)
 

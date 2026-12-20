@@ -32,10 +32,15 @@
 ## Git / PR
 - Branches `feature/<module>`, `docs/*`; commits conventional (`feat(catalog): …`, `docs(plan): …`), English.
 - PR body: requirement IDs, files added, migration impact, security impact, tests authored, evidence note (current tier: CI-passed; owner verification pending WAV-01).
-- Never commit: `vendor/`, `node_modules/`, `writable/`, `.env`, `public/build/`, `composer.lock` (policy below).
+- Never commit: `vendor/`, `node_modules/`, `writable/`, `.env`, `public/build/`.
 
-## composer.lock policy (decision 2026-12-20)
-- The lock is intentionally UNCOMMITTED: CI resolves fresh each run (`codeigniter4/framework ^4.7` → 4.7.7 consistently). Trade-off: dependency resolution is not byte-reproducible. Committing the lock for reproducible CI/deployments is a tracked decision item (docs/ROADMAP.md ERN-9); the offline repro lane keeps the local lock untracked.
+## composer.lock policy (DECIDED 2026-12-20, ADR-0017 — external-review item ERN-9)
+- `composer.lock` IS COMMITTED: the offline-lane lock (PHP 8.4 platform, `codeigniter4/framework` 4.7.7,
+  Shield/Queue/Tasks/Settings pinned, phpunit 10.5.x) is the authoritative resolution — CI and deployments
+  install the exact locked set, so results are byte-reproducible from the repo.
+- Dependency updates require a deliberate `composer update` + lock-refresh commit (visible in review).
+- A PHP version bump (`^8.4` today) also requires refreshing the lock.
+- `vendor/` stays untracked; the lock is the only reproducibility artifact.
 
 ## Pre-push checklist (CI-audit-derived static sweeps)
 1. Workflow YAML parses (no unquoted colons in step names).

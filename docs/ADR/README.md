@@ -17,3 +17,4 @@
 | [ADR-13](ADR-0013-views-centralized-app-views.md) | Views centralized in app/Views/{storefront,account,creator,admin} | PROPOSED |
 | [ADR-14](ADR-0014-vendor-api-drift-install-gate.md) | Vendor API drift risk handled by owner install gate | PROPOSED |
 | [ADR-15](ADR-0015-docs-language-english.md) | Repository docs, ADRs and commit messages in English | PROPOSED |
+| [ADR-17](ADR-0017-composer-lock-committed.md) | Commit composer.lock for reproducible CI/deployments | ACCEPTED (2026-12-20, ERN-9) |

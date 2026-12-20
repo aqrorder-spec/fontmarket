@@ -75,10 +75,10 @@ php_errors.log
 # Composer
 #-------------------------
 vendor/
-# note: composer.lock is NOT ignored — commit it after the first `composer install`
-# (the stock appstarter lock is not committed because FontMarket adds
-#  shield/queue/tasks/settings to the require list; the owner's first
-#  `composer install` generates the authoritative lockfile.)
+# composer.lock IS committed (ADR-0017, 2026-12-20, ERN-9): the exact
+# resolved dependency set of CI/deployments is reproducible from the repo.
+# The stock appstarter lock was replaced by the FontMarket lock (shield/
+# queue/tasks/settings + phpunit) at the first offline `composer install`.
 
 #-------------------------
 # Node / Vite (FontMarket)
