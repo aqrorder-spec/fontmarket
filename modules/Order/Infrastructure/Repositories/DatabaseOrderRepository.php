@@ -34,7 +34,7 @@ final class DatabaseOrderRepository implements OrderRepositoryInterface
     /** Entity-hydration projection (full aggregate row). */
     private const PROJECTION = 'id, order_number, buyer_id, status, currency, '
         . 'subtotal_minor, discount_minor, fee_minor, tax_minor, total_minor, '
-        . 'idempotency_key, commission_config_snapshot, placed_at, paid_at, created_at, updated_at';
+        . 'idempotency_key, commission_config_snapshot, coupon_snapshot, placed_at, paid_at, created_at, updated_at';
 
     /** Listing projection (summaries need the money/status/identity core only). */
     private const LIST_PROJECTION = 'orders.id, orders.order_number, orders.buyer_id, orders.status, '

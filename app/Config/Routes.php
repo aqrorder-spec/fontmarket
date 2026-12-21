@@ -34,7 +34,7 @@ $routes->get('/', '\App\Controllers\Home::index');
 $moduleRoutes = [
     'Identity', 'Creator', 'License', 'Catalog', 'Asset', 'Search',
     'Cart', 'Order', 'Checkout', 'Payment', 'Delivery', 'Finance',
-    'Notification', 'Analytics', 'Admin', 'Settings',
+    'Notification', 'Analytics', 'Promotion', 'Admin', 'Settings',
 ];
 
 foreach ($moduleRoutes as $module) {

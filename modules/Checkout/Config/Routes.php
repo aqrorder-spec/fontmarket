@@ -17,6 +17,8 @@ declare(strict_types=1);
  *
  *   POST /checkout/sessions                 initiate from the cart   (checkout-start)
  *   POST /checkout/sessions/{ref}/confirm   place order + pay handoff (checkout-confirm)
+ *   POST /checkout/sessions/{ref}/coupon     apply a coupon code     (checkout-coupon-apply)
+ *   POST /checkout/sessions/{ref}/coupon/remove  detach coupon        (checkout-coupon-remove)
  *   POST /checkout/sessions/{ref}/abandon   buyer-initiated abandon  (checkout-abandon)
  *   GET  /checkout/{ref}                    session landing page      (checkout-show)
  *   GET  /checkout/{ref}/return             provider return landing   (checkout-return)
@@ -38,6 +40,14 @@ $routes->group('checkout', ['filter' => 'session', 'namespace' => 'Modules\Check
 
     // POST /checkout/sessions/{ref}/confirm — confirm (PRD §11.2 exact path).
     $routes->post('sessions/(:segment)/confirm', 'CheckoutController::confirm/$1', ['as' => 'checkout-confirm']);
+
+    // POST /checkout/sessions/{ref}/coupon — apply a coupon to the session
+    // (PRD §6.10 MKT; server-side validation through the frozen Promotion
+    // seam — the session page form posts the typed code here).
+    $routes->post('sessions/(:segment)/coupon', 'CheckoutController::applyCoupon/$1', ['as' => 'checkout-coupon-apply']);
+
+    // POST /checkout/sessions/{ref}/coupon/remove — detach the coupon.
+    $routes->post('sessions/(:segment)/coupon/remove', 'CheckoutController::removeCoupon/$1', ['as' => 'checkout-coupon-remove']);
 
     // POST /checkout/sessions/{ref}/abandon — buyer-initiated abandon
     // (same /sessions/{ref}/action shape as confirm).

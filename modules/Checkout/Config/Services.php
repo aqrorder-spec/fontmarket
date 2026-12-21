@@ -7,8 +7,10 @@ namespace Modules\Checkout\Config;
 use Modules\Cart\Application\Contracts\CartReadQueryInterface;
 use Modules\Catalog\Application\Contracts\ProductPricingQueryInterface;
 use Modules\Checkout\Application\Commands\AbandonCheckout;
+use Modules\Checkout\Application\Commands\ApplyCouponToCheckout;
 use Modules\Checkout\Application\Commands\ConfirmCheckout;
 use Modules\Checkout\Application\Commands\InitiateCheckout;
+use Modules\Checkout\Application\Commands\RemoveCouponFromCheckout;
 use Modules\Checkout\Application\Contracts\CheckoutSessionQueryInterface;
 use Modules\Checkout\Application\Queries\CheckoutSessionQuery;
 use Modules\Checkout\Domain\Contracts\CheckoutAssetVersionResolverInterface;
@@ -115,6 +117,27 @@ final class Services
                 PaymentProvider::initiatePayment(),
                 service('authorizer'),
                 service('outbox'),
+                \Modules\Promotion\Config\Services::cartPromotion(),
+                \Modules\Promotion\Config\Services::couponRedemptionRecorder(),
+            ),
+        );
+
+        self::factory(
+            'applyCouponToCheckout',
+            static fn (): ApplyCouponToCheckout => new ApplyCouponToCheckout(
+                self::checkoutSessionRepository(),
+                \Modules\Promotion\Config\Services::cartPromotion(),
+                service('authorizer'),
+                self::checkoutSessionQuery(),
+            ),
+        );
+
+        self::factory(
+            'removeCouponFromCheckout',
+            static fn (): RemoveCouponFromCheckout => new RemoveCouponFromCheckout(
+                self::checkoutSessionRepository(),
+                service('authorizer'),
+                self::checkoutSessionQuery(),
             ),
         );
 
@@ -171,6 +194,16 @@ final class Services
     public static function abandonCheckout(bool $fresh = true): AbandonCheckout
     {
         return self::resolve('abandonCheckout', AbandonCheckout::class, $fresh);
+    }
+
+    public static function applyCouponToCheckout(bool $fresh = true): ApplyCouponToCheckout
+    {
+        return self::resolve('applyCouponToCheckout', ApplyCouponToCheckout::class, $fresh);
+    }
+
+    public static function removeCouponFromCheckout(bool $fresh = true): RemoveCouponFromCheckout
+    {
+        return self::resolve('removeCouponFromCheckout', RemoveCouponFromCheckout::class, $fresh);
     }
 
     /**

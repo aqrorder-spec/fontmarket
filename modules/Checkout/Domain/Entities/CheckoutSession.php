@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Checkout\Domain\Entities;
 
 use InvalidArgumentException;
+use Modules\Checkout\Config\CheckoutRules;
 use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
 
 /**
@@ -15,8 +16,13 @@ use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
  * identity columns are IMMUTABLE after insert — the recorded initiation is
  * a fact; the AUTHORITATIVE purchase snapshot is recomputed live at
  * confirm time and lives on the ORDER (CHK-002/CHK-003 discipline). Only
- * status, order_id, payment_attempt_ref and updated_at mutate after insert,
- * through the repository's single update path exclusively.
+ * status, order_id, payment_attempt_ref, coupon_code, discount_minor,
+ * total_minor and updated_at mutate after insert — the coupon-apply lane
+ * (MKT) being the one money exception: attaching/removing a coupon
+ * re-derives the session's DISPLAY totals from the stored snapshot
+ * subtotal, exclusively through the repository's two dedicated methods
+ * (updateCoupon/clearCoupon); the confirm path always re-prices live
+ * regardless (CHK-002).
  *
  * Pure PHP (no CI4 dependencies) per ARCHITECTURE.md Domain layering;
  * persistence lives in the repository implementations.
@@ -40,6 +46,7 @@ final class CheckoutSession
      *                                         PlaceOrder idempotency key at confirm)
      * @param int|null    $orderId             order placed at confirm (null until then)
      * @param string|null $paymentAttemptRef   latest payment attempt reference (null until confirm)
+     * @param string|null $couponCode          coupon code attached by the buyer (null until apply)
      * @param string|null $expiresAt           payment-window TTL anchor (storage datetime string)
      */
     private function __construct(
@@ -57,6 +64,7 @@ final class CheckoutSession
         public readonly string $idempotencyKey,
         public readonly ?int $orderId,
         public readonly ?string $paymentAttemptRef,
+        public readonly ?string $couponCode,
         public readonly ?string $createdAt,
         public readonly ?string $updatedAt,
         public readonly ?string $expiresAt,
@@ -65,6 +73,10 @@ final class CheckoutSession
             || $this->taxMinor < 0 || $this->totalMinor < 0
         ) {
             throw new InvalidArgumentException('Checkout session money fields must be non-negative minor units.');
+        }
+
+        if ($this->discountMinor > $this->subtotalMinor) {
+            throw new InvalidArgumentException('Checkout session discount cannot exceed the subtotal.');
         }
 
         if ($this->sessionRef === '' || $this->idempotencyKey === '') {
@@ -95,6 +107,9 @@ final class CheckoutSession
             orderId: isset($row['order_id']) && $row['order_id'] !== null ? (int) $row['order_id'] : null,
             paymentAttemptRef: isset($row['payment_attempt_ref']) && $row['payment_attempt_ref'] !== null
                 ? (string) $row['payment_attempt_ref']
+                : null,
+            couponCode: isset($row['coupon_code']) && $row['coupon_code'] !== null
+                ? (string) $row['coupon_code']
                 : null,
             createdAt: $row['created_at'] ?? null,
             updatedAt: $row['updated_at'] ?? null,
@@ -148,6 +163,7 @@ final class CheckoutSession
             null,
             null,
             null,
+            null,
             $expiresAt,
         );
     }
@@ -185,6 +201,65 @@ final class CheckoutSession
             $this->idempotencyKey,
             $this->orderId,
             $this->paymentAttemptRef,
+            $this->couponCode,
+            $this->createdAt,
+            $this->updatedAt,
+            $this->expiresAt,
+        );
+    }
+
+    /**
+     * Coupon-attach move (MKT-001; apply lane ONLY — initiated status):
+     * store the validated code and re-derive the session display totals
+     * from the SNAPSHOT subtotal (informational; confirm re-prices live
+     * regardless — CHK-002).
+     */
+    public function withCoupon(string $couponCode, int $discountMinor): self
+    {
+        return new self(
+            $this->id,
+            $this->sessionRef,
+            $this->buyerId,
+            $this->cartSnapshot,
+            $this->currency,
+            $this->subtotalMinor,
+            $discountMinor,
+            $this->feeMinor,
+            $this->taxMinor,
+            $this->subtotalMinor - $discountMinor + $this->feeMinor + $this->taxMinor,
+            $this->statusValue,
+            $this->idempotencyKey,
+            $this->orderId,
+            $this->paymentAttemptRef,
+            $couponCode,
+            $this->createdAt,
+            $this->updatedAt,
+            $this->expiresAt,
+        );
+    }
+
+    /**
+     * Coupon-detach move (apply lane ONLY): reset the discount share to
+     * the no-promotion default and re-derive the display total.
+     */
+    public function withoutCoupon(): self
+    {
+        return new self(
+            $this->id,
+            $this->sessionRef,
+            $this->buyerId,
+            $this->cartSnapshot,
+            $this->currency,
+            $this->subtotalMinor,
+            CheckoutRules::DISCOUNT_MINOR_DEFAULT,
+            $this->feeMinor,
+            $this->taxMinor,
+            $this->subtotalMinor + $this->feeMinor + $this->taxMinor,
+            $this->statusValue,
+            $this->idempotencyKey,
+            $this->orderId,
+            $this->paymentAttemptRef,
+            null,
             $this->createdAt,
             $this->updatedAt,
             $this->expiresAt,
@@ -226,6 +301,7 @@ final class CheckoutSession
             'idempotency_key'      => $this->idempotencyKey,
             'order_id'             => $this->orderId,
             'payment_attempt_ref'  => $this->paymentAttemptRef,
+            'coupon_code'          => $this->couponCode,
             'expires_at'           => $this->expiresAt,
         ];
     }
@@ -251,6 +327,7 @@ final class CheckoutSession
             'idempotency_key'      => $this->idempotencyKey,
             'order_id'             => $this->orderId,
             'payment_attempt_ref'  => $this->paymentAttemptRef,
+            'coupon_code'          => $this->couponCode,
             'created_at'           => $this->createdAt,
             'updated_at'           => $this->updatedAt,
             'expires_at'           => $this->expiresAt,

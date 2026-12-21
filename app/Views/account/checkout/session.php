@@ -86,12 +86,43 @@
         <table class="fm-checkout__totals" summary="Checkout totals">
             <tbody>
             <tr><th scope="row">Subtotal</th><td><?= esc($session['subtotal_display']) ?></td></tr>
-            <tr><th scope="row">Discount</th><td><?= esc($session['discount_display']) ?></td></tr>
+            <tr>
+                <th scope="row">Discount</th>
+                <td>
+                    <?= esc($session['discount_display']) ?>
+                    <?php if (! empty($session['coupon_code'])): ?>
+                        <span class="fm-badge fm-badge--ok"><?= esc($session['coupon_code']) ?></span>
+                    <?php endif; ?>
+                </td>
+            </tr>
             <tr><th scope="row">Platform fee</th><td><?= esc($session['fee_display']) ?></td></tr>
             <tr><th scope="row">Tax</th><td><?= esc($session['tax_display']) ?></td></tr>
             <tr><th scope="row">Total (<?= esc($currency) ?>)</th><td><strong><?= esc($session['total_display']) ?></strong></td></tr>
             </tbody>
         </table>
+
+        <?php if ($session['can_confirm'] ?? false): ?>
+            <section class="fm-checkout__coupon">
+                <h2>Coupon</h2>
+                <?php if (empty($session['coupon_code'])): ?>
+                    <form method="post" action="<?= esc(route_to('checkout-coupon-apply', $ref)) ?>">
+                        <?= csrf_field() ?>
+                        <label for="coupon-code">Coupon code</label>
+                        <input id="coupon-code" type="text" name="coupon_code" maxlength="32" placeholder="SAVE20" required>
+                        <button type="submit" class="fm-btn fm-btn--small">Apply coupon</button>
+                    </form>
+                <?php else: ?>
+                    <form method="post" action="<?= esc(route_to('checkout-coupon-remove', $ref)) ?>">
+                        <?= csrf_field() ?>
+                        <p>
+                            Coupon <strong><?= esc($session['coupon_code']) ?></strong> applied —
+                            the discount is re-validated at confirmation.
+                        </p>
+                        <button type="submit" class="fm-btn fm-btn--small">Remove coupon</button>
+                    </form>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
 
         <?php if ($session['order_id'] !== null): ?>
             <div class="fm-checkout__placed">

@@ -76,6 +76,7 @@ class Modules extends BaseModules
         'Finance',
         'Notification',
         'Analytics',
+        'Promotion',
         'Admin',
         'Settings',
     ];

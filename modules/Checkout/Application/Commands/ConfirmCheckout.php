@@ -22,12 +22,17 @@ use Modules\Checkout\Domain\Events\CheckoutConfirmed;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
 use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
 use Modules\Order\Application\Contracts\PlaceOrderInterface;
 use Modules\Order\Application\DTO\PlaceOrderItemRequest;
 use Modules\Order\Application\DTO\PlaceOrderRequest;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\DTO\InitiatePaymentRequest;
+use Modules\Promotion\Application\Contracts\CartPromotionInterface;
+use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
+use Modules\Promotion\Application\DTO\CouponEvaluation;
+use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Throwable;
 
 /**
@@ -74,6 +79,18 @@ use Throwable;
  *      reference) and append the checkout.confirmed outbox event INSIDE
  *      one database transaction (invariant 15).
  *
+ * MKT coupon lane (PRD §6.10, approved 2026-12-21): when the session
+ * carries a coupon_code, step 4 re-evaluates the coupon LIVE through
+ * the frozen Promotion seam (CHK-002 discipline — the apply-time verdict
+ * is never trusted) and the computed discount enters the order snapshot
+ * (PlaceOrderRequest couponSnapshot — PRD: every promo is stored in the
+ * order snapshot). A refusal at confirm time (expired/exhausted/…)
+ * fails LOUD (CouponNoLongerValidException) — the buyer removes the
+ * coupon or restarts; the price never changes silently. The redemption
+ * row itself is recorded through the idempotent recorder seam INSIDE
+ * the step-9 transaction (one atomic move: session state + outbox +
+ * usage ledger).
+ *
  * Parallel-wave note: until the Payment module's registrar merges, step 8
  * throws the guarded provider's descriptive RuntimeException — the
  * session stays 'initiated' and the (idempotent) retry succeeds once the
@@ -96,6 +113,8 @@ final class ConfirmCheckout
         private readonly InitiatePaymentInterface $initiatePayment,
         private readonly Authorizer $authorizer,
         private readonly OutboxInterface $outbox,
+        private readonly ?CartPromotionInterface $promotions = null,
+        private readonly ?CouponRedemptionRecorderInterface $redemptionRecorder = null,
     ) {
     }
 
@@ -105,6 +124,7 @@ final class ConfirmCheckout
      * @throws \Common\State\InvalidTransitionException          session not in 'initiated'
      * @throws CartNotCheckable                                 no purchasable line left after revalidation
      * @throws CheckoutCurrencyMismatch                         live line currency != session currency
+     * @throws CouponNoLongerValid                              attached coupon refused at LIVE re-evaluation
      * @throws \RuntimeException                                guarded seam unavailable / persistence failure
      */
     public function handle(int $userId, string $sessionRef): ConfirmCheckoutResult
@@ -141,7 +161,39 @@ final class ConfirmCheckout
             $subtotal += $item->unitPriceMinor * $item->quantity;
         }
 
+        // MKT-002: LIVE coupon re-evaluation (CHK-002 discipline). The
+        // apply-time verdict is never trusted; a confirm-time refusal is
+        // LOUD — the buyer removes the coupon or restarts checkout.
         $discount = CheckoutRules::DISCOUNT_MINOR_DEFAULT;
+        $couponSnapshot = null;
+        $couponEvaluation = null;
+
+        if ($session->couponCode !== null && $this->promotions !== null) {
+            $templateIds = [];
+
+            foreach ($orderItems as $item) {
+                $templateId = (int) ($item->licenseSnapshot['template_id'] ?? 0);
+
+                if ($templateId > 0 && ! in_array($templateId, $templateIds, true)) {
+                    $templateIds[] = $templateId;
+                }
+            }
+
+            try {
+                $couponEvaluation = $this->promotions->evaluate(
+                    $session->couponCode,
+                    $userId,
+                    $subtotal,
+                    $templateIds,
+                );
+            } catch (InvalidCoupon $refused) {
+                throw CouponNoLongerValid::fromRefusal($refused);
+            }
+
+            $discount        = $couponEvaluation->discountMinor;
+            $couponSnapshot  = $couponEvaluation->snapshot;
+        }
+
         $fee      = CheckoutRules::FEE_MINOR_DEFAULT;
         $tax      = CheckoutRules::TAX_MINOR_DEFAULT;
         $total    = $subtotal - $discount + $fee + $tax;
@@ -162,6 +214,7 @@ final class ConfirmCheckout
             $tax,
             $total,
             $orderItems,
+            $couponSnapshot,
         ));
 
         // (9) Guarded payment initiation — fresh OpaqueId key per attempt
@@ -179,7 +232,10 @@ final class ConfirmCheckout
             OpaqueId::generate()->value,
         ));
 
-        // (10) Atomic persist + event (invariant 15).
+        // (10) Atomic persist + event (invariant 15) — the coupon
+        // redemption row joins the SAME transaction through the
+        // idempotent recorder seam (UNIQUE(order_id): a replayed confirm
+        // never double-counts a usage slot).
         $db = db_connect();
         $db->transBegin();
 
@@ -190,6 +246,10 @@ final class ConfirmCheckout
                 $creation->orderId,
                 $instruction->attemptReference,
             );
+
+            if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
+                $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
+            }
 
             $this->outbox->append(new CheckoutConfirmed(
                 $sessionRef,

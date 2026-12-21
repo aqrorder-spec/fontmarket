@@ -179,6 +179,7 @@ final class InitiateCheckout
             itemCount: count($activeItems),
             orderId: null,
             paymentAttemptRef: null,
+            couponCode: null,
             expiresAt: $stored->expiresAt,
             createdAt: $stored->createdAt,
             items: $snapshot['items'],

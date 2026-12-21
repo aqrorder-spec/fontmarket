@@ -55,6 +55,7 @@ final class OrderModel extends Model
         'total_minor',
         'idempotency_key',
         'commission_config_snapshot',
+        'coupon_snapshot',
         'placed_at',
         'paid_at',
     ];

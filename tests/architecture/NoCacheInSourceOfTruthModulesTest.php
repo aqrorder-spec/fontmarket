@@ -31,6 +31,7 @@ final class NoCacheInSourceOfTruthModulesTest extends TestCase
         'Order',
         'Delivery',
         'Finance',
+        'Promotion',
     ];
 
     /** @var array<string, string> forbidden token => label */

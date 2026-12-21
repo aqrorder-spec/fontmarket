@@ -24,6 +24,9 @@ final class PlaceOrderRequest
      * @param int                       $taxMinor        order-level tax share (TBD policy, default 0)
      * @param int                       $totalMinor      subtotal - discount + fee + tax
      * @param list<PlaceOrderItemRequest> $items         immutable item snapshots
+     * @param array<string, mixed>|null  $couponSnapshot promo rules snapshot at placement
+     *                                                    (PRD §6.10: stored in the order
+     *                                                    snapshot; null = no coupon applied)
      */
     public function __construct(
         public readonly int $buyerId,
@@ -35,6 +38,7 @@ final class PlaceOrderRequest
         public readonly int $taxMinor,
         public readonly int $totalMinor,
         public readonly array $items,
+        public readonly ?array $couponSnapshot = null,
     ) {
     }
 
@@ -52,6 +56,7 @@ final class PlaceOrderRequest
             'fee_minor'      => $this->feeMinor,
             'tax_minor'      => $this->taxMinor,
             'total_minor'    => $this->totalMinor,
+            'coupon_snapshot' => $this->couponSnapshot,
             'items'          => array_map(
                 static fn (PlaceOrderItemRequest $item): array => $item->toArray(),
                 $this->items,

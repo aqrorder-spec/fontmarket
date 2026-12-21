@@ -56,6 +56,7 @@ final class CheckoutSessionModel extends Model
         'idempotency_key',
         'order_id',
         'payment_attempt_ref',
+        'coupon_code',
         'expires_at',
     ];
 

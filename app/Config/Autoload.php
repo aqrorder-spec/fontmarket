@@ -45,6 +45,7 @@ class Autoload extends AutoloadConfig
         'Modules\\Finance\\'        => __DIR__ . '/../../modules/Finance',
         'Modules\\Notification\\'   => __DIR__ . '/../../modules/Notification',
         'Modules\\Analytics\\'       => __DIR__ . '/../../modules/Analytics',
+        'Modules\\Promotion\\'       => __DIR__ . '/../../modules/Promotion',
         'Modules\\Admin\\'          => __DIR__ . '/../../modules/Admin',
         'Modules\\Settings\\'       => __DIR__ . '/../../modules/Settings',
     ];

@@ -103,6 +103,9 @@ final class PlaceOrder implements PlaceOrderInterface
             $request->totalMinor,
             $request->idempotencyKey,
             $placedAt,
+            $request->couponSnapshot !== null
+                ? json_encode($request->couponSnapshot, JSON_THROW_ON_ERROR)
+                : null,
         );
 
         $items = array_map(
@@ -136,11 +139,12 @@ final class PlaceOrder implements PlaceOrderInterface
                 'order',
                 $orderId,
                 [
-                    'order_number' => $orderNumber->value,
-                    'buyer_id'     => $request->buyerId,
-                    'currency'     => $request->currency,
-                    'total_minor'  => $request->totalMinor,
-                    'item_count'   => count($request->items),
+                    'order_number'  => $orderNumber->value,
+                    'buyer_id'      => $request->buyerId,
+                    'currency'      => $request->currency,
+                    'total_minor'   => $request->totalMinor,
+                    'item_count'    => count($request->items),
+                    'coupon_code'  => $request->couponSnapshot['code'] ?? null,
                 ],
             );
 

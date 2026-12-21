@@ -1,0 +1,103 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Checkout\Application\Commands;
+
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
+use Modules\Checkout\Application\DTO\CheckoutSessionView;
+use Modules\Checkout\Application\Queries\CheckoutSessionQuery;
+use Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface;
+use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
+use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Throwable;
+
+/**
+ * Coupon-detach use case (PRD §6.10 MKT; the buyer-side remove lane).
+ *
+ * The mirror of ApplyCouponToCheckout: same permission floor, same IDOR
+ * floor, same 'initiated'-only state gate; then the repository's
+ * clearCoupon() write path (code to NULL, discount back to the
+ * no-promotion default, display total re-derived from the snapshot
+ * subtotal).
+ *
+ * @covers MKT-001 CHK-002
+ */
+final class RemoveCouponFromCheckout
+{
+    public function __construct(
+        private readonly CheckoutSessionRepositoryInterface $sessions,
+        private readonly Authorizer $authorizer,
+        private readonly CheckoutSessionQuery $sessionQuery,
+    ) {
+    }
+
+    /**
+     * @throws \Common\Authorization\AuthorizationDeniedException actor lacks CHECKOUT_EXECUTE
+     * @throws CheckoutSessionNotFound                          session unknown or foreign (IDOR)
+     * @throws \Common\State\InvalidTransitionException          session not in 'initiated'
+     */
+    public function handle(int $userId, string $sessionRef): CheckoutSessionView
+    {
+        // (1) Permission floor.
+        $this->authorizer->requirePermission(Permissions::CHECKOUT_EXECUTE);
+
+        // (2) Buyer-scoped load + state floor.
+        $session = $this->sessions->findByRefAndBuyer($sessionRef, $userId);
+
+        if ($session === null) {
+            throw CheckoutSessionNotFound::forRef($sessionRef);
+        }
+
+        // State floor (not a state-machine move): coupon state changes are
+        // exclusive to 'initiated' sessions — a confirmed/terminal session
+        // is immutable money history (CHK-003 discipline).
+        if ($session->status() !== CheckoutSessionStatus::INITIATED) {
+            throw new \Common\State\InvalidTransitionException(
+                $session->statusValue(),
+                CheckoutSessionStatus::INITIATED->value,
+                'checkout.remove_coupon',
+                'coupon state changes require the initiated status',
+            );
+        }
+
+        if ($session->couponCode === null) {
+            // Nothing attached: the state is already the target state —
+            // idempotent no-op (never an error the buyer must react to).
+            $view = $this->sessionQuery->findForBuyer($userId, $sessionRef);
+
+            if ($view === null) {
+                throw CheckoutSessionNotFound::forRef($sessionRef);
+            }
+
+            return $view;
+        }
+
+        $updated = $session->withoutCoupon();
+
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $this->sessions->clearCoupon(
+                (int) $session->id,
+                $updated->discountMinor,
+                $updated->totalMinor,
+            );
+
+            $db->transCommit();
+        } catch (Throwable $exception) {
+            $db->transRollback();
+            throw $exception;
+        }
+
+        $view = $this->sessionQuery->findForBuyer($userId, $sessionRef);
+
+        if ($view === null) {
+            throw CheckoutSessionNotFound::forRef($sessionRef);
+        }
+
+        return $view;
+    }
+}

@@ -43,6 +43,9 @@ final class Permissions
     public const FINANCE_PAYOUTS_APPROVE = 'finance.payouts.approve';
     public const FINANCE_REFUNDS_PROCESS = 'finance.refunds.process';
 
+    // ---- Promotion -----------------------------------------------------------
+    public const PROMOTIONS_COUPONS_MANAGE = 'promotions.coupons.manage';
+
     // ---- Admin --------------------------------------------------------------
     public const ADMIN_USERS_MANAGE = 'admin.users.manage';
     public const ADMIN_SETTINGS_MANAGE = 'admin.settings.manage';
@@ -79,6 +82,7 @@ final class Permissions
         self::ANALYTICS_READ,
         self::ASSETS_UPLOAD,
         self::NOTIFICATION_TEMPLATES_MANAGE,
+        self::PROMOTIONS_COUPONS_MANAGE,
     ];
 
     /**

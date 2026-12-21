@@ -28,7 +28,7 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
     /** Entity-hydration projection (full session row). */
     private const PROJECTION = 'id, session_ref, buyer_id, cart_snapshot, currency, '
         . 'subtotal_minor, discount_minor, fee_minor, tax_minor, total_minor, status, '
-        . 'idempotency_key, order_id, payment_attempt_ref, created_at, updated_at, expires_at';
+        . 'idempotency_key, order_id, payment_attempt_ref, coupon_code, created_at, updated_at, expires_at';
 
     public function __construct(
         private readonly CheckoutSessionModel $model,
@@ -112,6 +112,35 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
         }
 
         $this->model->update($sessionId, $data);
+    }
+
+    /**
+     * Coupon-attach mutation (MKT-001; the apply lane's ONLY write). The
+     * model timestamp layer refreshes updated_at automatically.
+     */
+    public function updateCoupon(
+        int $sessionId,
+        string $couponCode,
+        int $discountMinor,
+        int $totalMinor,
+    ): void {
+        $this->model->update($sessionId, [
+            'coupon_code'    => $couponCode,
+            'discount_minor' => $discountMinor,
+            'total_minor'    => $totalMinor,
+        ]);
+    }
+
+    /**
+     * Coupon-detach mutation (apply lane ONLY): code back to NULL,
+     * discount back to the no-promotion default.
+     */
+    public function clearCoupon(int $sessionId, int $discountMinor, int $totalMinor): void {
+        $this->model->update($sessionId, [
+            'coupon_code'    => null,
+            'discount_minor' => $discountMinor,
+            'total_minor'    => $totalMinor,
+        ]);
     }
 
     /**

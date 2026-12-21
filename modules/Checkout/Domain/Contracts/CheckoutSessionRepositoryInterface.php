@@ -60,6 +60,23 @@ interface CheckoutSessionRepositoryInterface
     ): void;
 
     /**
+     * Coupon-attach mutation (MKT-001; the apply lane's ONLY write): set
+     * the coupon code and the re-derived discount/total display pair.
+     */
+    public function updateCoupon(
+        int $sessionId,
+        string $couponCode,
+        int $discountMinor,
+        int $totalMinor,
+    ): void;
+
+    /**
+     * Coupon-detach mutation (apply lane ONLY): clear the coupon code and
+     * reset the discount share to the no-promotion default.
+     */
+    public function clearCoupon(int $sessionId, int $discountMinor, int $totalMinor): void;
+
+    /**
      * Actionable sessions (initiated|confirmed) whose expires_at is in
      * the past — the expiry scheduler's selection, bounded by $limit,
      * oldest first, deterministic id tie-breaker.

@@ -32,6 +32,8 @@ final class Order
      * @param int         $totalMinor               subtotal - discount + fee + tax
      * @param string      $idempotencyKey           UNIQUE checkout idempotency key (CHK-004)
      * @param string|null $commissionConfigSnapshot JSON config snapshot (NULL until Checkout fills; FIN-001)
+     * @param string|null $couponSnapshot           JSON promo rules snapshot (PRD §6.10 —
+     *                                                  written once by the placement path; NULL = no coupon)
      * @param string|null $placedAt                 placement timestamp (alias of created_at)
      * @param string|null $paidAt                   provider confirmation timestamp
      */
@@ -48,6 +50,7 @@ final class Order
         public readonly int $totalMinor,
         public readonly string $idempotencyKey,
         public readonly ?string $commissionConfigSnapshot,
+        public readonly ?string $couponSnapshot,
         public readonly ?string $placedAt,
         public readonly ?string $paidAt,
     ) {
@@ -77,6 +80,9 @@ final class Order
             idempotencyKey: (string) ($row['idempotency_key'] ?? ''),
             commissionConfigSnapshot: isset($row['commission_config_snapshot']) && $row['commission_config_snapshot'] !== null
                 ? (string) $row['commission_config_snapshot']
+                : null,
+            couponSnapshot: isset($row['coupon_snapshot']) && $row['coupon_snapshot'] !== null
+                ? (string) $row['coupon_snapshot']
                 : null,
             placedAt: isset($row['placed_at']) && $row['placed_at'] !== null ? (string) $row['placed_at'] : null,
             paidAt: isset($row['paid_at']) && $row['paid_at'] !== null ? (string) $row['paid_at'] : null,
@@ -109,6 +115,7 @@ final class Order
         int $totalMinor,
         string $idempotencyKey,
         string $placedAt,
+        ?string $couponSnapshot = null,
     ): self {
         return new self(
             null,
@@ -123,6 +130,7 @@ final class Order
             $totalMinor,
             $idempotencyKey,
             null,
+            $couponSnapshot,
             $placedAt,
             null,
         );
@@ -158,6 +166,7 @@ final class Order
             $this->totalMinor,
             $this->idempotencyKey,
             $this->commissionConfigSnapshot,
+            $this->couponSnapshot,
             $this->placedAt,
             $to === OrderStatus::PAID ? ($paidAt ?? $this->paidAt) : $this->paidAt,
         );
@@ -183,6 +192,7 @@ final class Order
             'total_minor'                 => $this->totalMinor,
             'idempotency_key'             => $this->idempotencyKey,
             'commission_config_snapshot'  => $this->commissionConfigSnapshot,
+            'coupon_snapshot'             => $this->couponSnapshot,
             'placed_at'                   => $this->placedAt,
             'paid_at'                     => $this->paidAt,
         ];
@@ -206,6 +216,7 @@ final class Order
             'total_minor'                => $this->totalMinor,
             'idempotency_key'            => $this->idempotencyKey,
             'commission_config_snapshot' => $this->commissionConfigSnapshot,
+            'coupon_snapshot'            => $this->couponSnapshot,
             'placed_at'                  => $this->placedAt,
             'paid_at'                    => $this->paidAt,
         ];

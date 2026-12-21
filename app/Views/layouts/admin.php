@@ -24,6 +24,7 @@ $title = $title ?? 'Admin';
         <nav class="fm-admin__nav" aria-label="Admin">
             <a href="/admin/moderation/products">Moderation</a>
             <a href="/admin/creators/applications">Creator applications</a>
+            <a href="/admin/promotions/coupons">Coupons</a>
             <a href="/">View storefront</a>
         </nav>
         <?php if (auth()->loggedIn()): ?>

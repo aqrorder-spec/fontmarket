@@ -17,6 +17,8 @@ use Modules\Checkout\Config\Services as CheckoutServices;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
+use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Throwable;
 
 /**
@@ -24,6 +26,8 @@ use Throwable;
  *
  *   POST /checkout/sessions                 initiate from the cart
  *   POST /checkout/sessions/{ref}/confirm   place order + payment handoff
+ *   POST /checkout/sessions/{ref}/coupon     apply a coupon code (MKT)
+ *   POST /checkout/sessions/{ref}/coupon/remove  detach the coupon (MKT)
  *   POST /checkout/sessions/{ref}/abandon   buyer-initiated abandon
  *   GET  /checkout/{ref}                     session landing page
  *   GET  /checkout/{ref}/return              provider return landing
@@ -104,6 +108,11 @@ final class CheckoutController extends Controller
                 ->with('error', 'This checkout session was already processed.');
         } catch (CartNotCheckable | CheckoutCurrencyMismatch $refused) {
             return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (CouponNoLongerValid $refused) {
+            // Loud refusal: the buyer removes the coupon and confirms again
+            // — the price never changes silently (PRD §6.10).
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', $refused->getMessage());
         } catch (AuthorizationDeniedException $refused) {
             return redirect()->to('/cart')->with('error', $refused->getMessage());
         } catch (Throwable $failure) {
@@ -126,6 +135,89 @@ final class CheckoutController extends Controller
 
         return redirect()->route('orders-index')
             ->with('message', sprintf('Order %s placed. Check its payment status in your orders.', $result->orderNumber));
+    }
+
+    // ----------------------------------------------------------------
+    // POST /checkout/sessions/{ref}/coupon — apply coupon (MKT-001)
+    // ----------------------------------------------------------------
+
+    public function applyCoupon(string $sessionRef): RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $couponCode = strtoupper(trim((string) (service('request')->getPost('coupon_code') ?? '')));
+
+        try {
+            CheckoutServices::applyCouponToCheckout()->handle($userId, $sessionRef, $couponCode);
+        } catch (CheckoutSessionNotFound) {
+            throw PageNotFoundException::forPageNotFound();
+        } catch (InvalidTransitionException $refused) {
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'This checkout session was already processed.');
+        } catch (InvalidCoupon $refused) {
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'Coupon refused: ' . $refused->reason . '.');
+        } catch (AuthorizationDeniedException $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] coupon apply failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'Applying the coupon failed. Please try again.');
+        }
+
+        return redirect()->to('/checkout/' . $sessionRef)
+            ->with('message', 'Coupon applied. The order total below reflects the discount.');
+    }
+
+    // ----------------------------------------------------------------
+    // POST /checkout/sessions/{ref}/coupon/remove — detach coupon (MKT-001)
+    // ----------------------------------------------------------------
+
+    public function removeCoupon(string $sessionRef): RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        try {
+            CheckoutServices::removeCouponFromCheckout()->handle($userId, $sessionRef);
+        } catch (CheckoutSessionNotFound) {
+            throw PageNotFoundException::forPageNotFound();
+        } catch (InvalidTransitionException $refused) {
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'This checkout session was already processed.');
+        } catch (AuthorizationDeniedException $refused) {
+            return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] coupon remove failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', 'Removing the coupon failed. Please try again.');
+        }
+
+        return redirect()->to('/checkout/' . $sessionRef)
+            ->with('message', 'Coupon removed.');
     }
 
     // ----------------------------------------------------------------
@@ -215,7 +307,7 @@ final class CheckoutController extends Controller
      */
     private function isValidRef(string $sessionRef): bool
     {
-        return preg_match('/^[A-Za-z0-9-]{1,' . CheckoutRules::SESSION_REF_MAX_LENGTH . ']+$/', $sessionRef) === 1;
+        return preg_match('/^[A-Za-z0-9-]{1,' . CheckoutRules::SESSION_REF_MAX_LENGTH . '}+$/', $sessionRef) === 1;
     }
 
     /**

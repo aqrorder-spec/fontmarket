@@ -48,15 +48,16 @@ final class MigrationsGateCommand extends BaseCommand
      * The full table manifest of the production `migrate --all` build
      * (MIG-CLEAN-02 evidence). Source: REA-MAP.md table ownership + vendor
      * tables (Shield auth tables and users, settings, queue) — mirrors the
-     * once-migrated reference schema (62 tables incl. the `migrations`
+     * once-migrated reference schema (64 tables incl. the `migrations`
      * history table itself; +`identity_tokens` since the AUTH-002 batch;
-     * +`collections`/`collection_products` since the CAT-009 batch).
+     * +`collections`/`collection_products` since the CAT-009 batch;
+     * +`coupons`/`coupon_redemptions` since the MKT coupon batch).
      * The `factories` table of the stock framework example migration is
      * deliberately absent: it exists only on the testing lane
      * (Tests\Support namespace), never in production discovery.
      *
-     * Reference counts for the constraint floors (same schema): 78
-     * foreign keys, 105 unique indexes — floors keep a safety margin.
+     * Reference counts for the constraint floors (same schema): 80
+     * foreign keys, 106 unique indexes — floors keep a safety margin.
      */
     private const EXPECTED_TABLES = [
         // vendor: Shield auth
@@ -81,6 +82,8 @@ final class MigrationsGateCommand extends BaseCommand
         // Cart / Checkout / Order
         'carts', 'cart_items', 'checkout_sessions', 'orders',
         'order_items', 'order_status_histories',
+        // Promotion (MKT coupon core)
+        'coupons', 'coupon_redemptions',
         // Payment / refunds
         'payment_attempts', 'payment_transactions', 'payment_webhook_events',
         'refunds',

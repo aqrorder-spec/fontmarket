@@ -79,6 +79,8 @@ final class Table
                 'notification_attempts', 'notification_templates', 'outbox_events',
                 // queue package rows
                 'queue_jobs', 'queue_jobs_failed',
+                // MKT coupon ledger + rules (child of coupons + orders)
+                'coupon_redemptions', 'coupons',
                 // order parents
                 'orders', 'checkout_sessions',
                 // cart

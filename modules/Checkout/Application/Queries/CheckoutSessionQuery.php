@@ -69,6 +69,7 @@ final class CheckoutSessionQuery implements CheckoutSessionQueryInterface
             itemCount: (int) ($snapshot['item_count'] ?? count($items)),
             orderId: $session->orderId,
             paymentAttemptRef: $session->paymentAttemptRef,
+            couponCode: $session->couponCode,
             expiresAt: $session->expiresAt,
             createdAt: $session->createdAt,
             items: $items,
