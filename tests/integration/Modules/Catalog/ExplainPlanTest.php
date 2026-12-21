@@ -6,6 +6,7 @@ namespace Tests\Integration\Modules\Catalog;
 
 use Modules\Catalog\Domain\Enums\ProductStatus;
 use Tests\Support\Catalog\CatalogTestDatabase;
+use Tests\Support\Explain\ExplainPlanAssertions;
 use Tests\Support\TestCase;
 
 /**
@@ -33,6 +34,10 @@ use Tests\Support\TestCase;
  * This lane found and fixed a real gap: the map joins scanned the map
  * tables for category/tag lookups on SQLite (PK serves product_id only) —
  * fixed by AddTaxonomyMapIndexes (2026-12-20-163000).
+ *
+ * Session 9: the driver-portable assertion moved to the shared
+ * Tests\Support\Explain\ExplainPlanAssertions core (one implementation
+ * for every ExplainPlan*Test lane: catalog, analytics reads, order list).
  *
  * @covers CAT-009 (related/collections read paths)
  */
@@ -93,7 +98,7 @@ final class ExplainPlanTest extends TestCase
             ->orderBy('products.published_at', 'DESC')
             ->getCompiledSelect();
 
-        $this->assertPlansUseIndexes('public listing base', $sql);
+        ExplainPlanAssertions::assertPlansUseIndexes('public listing base', $sql);
     }
 
     public function testRelatedDerivationCategorySideUsesIndexes(): void
@@ -103,7 +108,7 @@ final class ExplainPlanTest extends TestCase
             . ' m1 JOIN ' . db()->prefixTable('product_category_map')
             . ' m2 ON m2.category_id = m1.category_id WHERE m1.product_id = 1';
 
-        $this->assertPlansUseIndexes('related category side', $sql);
+        ExplainPlanAssertions::assertPlansUseIndexes('related category side', $sql);
     }
 
     public function testRelatedDerivationTagSideUsesIndexes(): void
@@ -113,7 +118,7 @@ final class ExplainPlanTest extends TestCase
             . ' t1 JOIN ' . db()->prefixTable('product_tag_map')
             . ' t2 ON t2.tag_id = t1.tag_id WHERE t1.product_id = 1';
 
-        $this->assertPlansUseIndexes('related tag side', $sql);
+        ExplainPlanAssertions::assertPlansUseIndexes('related tag side', $sql);
     }
 
     public function testCollectionOrderedReadUsesIndexes(): void
@@ -126,7 +131,7 @@ final class ExplainPlanTest extends TestCase
             ->orderBy('collection_products.sort_order', 'ASC')
             ->getCompiledSelect();
 
-        $this->assertPlansUseIndexes('collection ordered read', $sql);
+        ExplainPlanAssertions::assertPlansUseIndexes('collection ordered read', $sql);
     }
 
     public function testCollectionCountReadUsesIndexes(): void
@@ -138,56 +143,7 @@ final class ExplainPlanTest extends TestCase
             ->groupBy('collection_products.collection_id')
             ->getCompiledSelect();
 
-        $this->assertPlansUseIndexes('collection published count', $sql);
+        ExplainPlanAssertions::assertPlansUseIndexes('collection published count', $sql);
     }
 
-    /**
-     * Driver-portable index-usage assertion over an EXPLAIN of $sql.
-     *
-     * MySQL: every EXPLAIN row's access type must not be 'ALL' (a full
-     * table scan). SQLite: every QUERY PLAN detail must use an index — a
-     * SCAN that does not name an index fails.
-     */
-    private function assertPlansUseIndexes(string $label, string $sql): void
-    {
-        $driver = db()->DBDriver;
-
-        if ($driver === 'MySQLi') {
-            $rows = db()->query('EXPLAIN ' . $sql)->getResultArray();
-
-            foreach ($rows as $row) {
-                $type = (string) ($row['type'] ?? '');
-
-                self::assertNotSame(
-                    'ALL',
-                    $type,
-                    sprintf('%s: MySQL full table scan on table "%s" — index missing.', $label, (string) ($row['table'] ?? '?')),
-                );
-            }
-
-            return;
-        }
-
-        if ($driver === 'SQLite3') {
-            $rows = db()->query('EXPLAIN QUERY PLAN ' . $sql)->getResultArray();
-
-            self::assertNotSame([], $rows, sprintf('%s: no plan rows returned.', $label));
-
-            foreach ($rows as $row) {
-                $detail = (string) ($row['detail'] ?? '');
-
-                $isScanWithoutIndex = (str_contains($detail, 'SCAN'))
-                    && ! str_contains($detail, 'USING');
-
-                self::assertFalse(
-                    $isScanWithoutIndex,
-                    sprintf('%s: SQLite full table scan ("%s") — index missing.', $label, $detail),
-                );
-            }
-
-            return;
-        }
-
-        self::fail(sprintf('Unsupported driver %s for the EXPLAIN lane.', $driver));
-    }
 }

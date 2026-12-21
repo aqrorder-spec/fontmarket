@@ -18,6 +18,13 @@ use Modules\Analytics\Domain\Entities\AnalyticsEvent;
  * Rows are append-only: no UPDATE path exists, retention deletes whole
  * rows only.
  *
+ * Session-9 EXPLAIN-lane finding: the prune's inner batch orders by
+ * occurred_at (NOT id) so the occurred_at index serves BOTH the range
+ * filter and the ordering on both drivers — ORDER BY id forced SQLite
+ * into a bare rowid table scan despite the index (an append-only table
+ * makes the two orderings equivalent anyway; proven by
+ * AnalyticsReadsExplainPlanTest).
+ *
  * @covers ANA-003
  */
 final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepositoryInterface
@@ -80,7 +87,7 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
             . 'SELECT batch_id FROM ('
             . 'SELECT id AS batch_id FROM ' . db()->prefixTable(self::TABLE)
             . ' WHERE occurred_at < ?'
-            . ' ORDER BY id ASC LIMIT ' . $limit
+            . ' ORDER BY occurred_at ASC LIMIT ' . $limit
             . ') AS prune_batch'
             . ')',
             [$before->format('Y-m-d H:i:s')],
