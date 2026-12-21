@@ -2,7 +2,7 @@
 
 > Reconciliation date: 2026-12-20.
 > External sources (archived verbatim under `docs/external/`):
-> 1. `docs/external/GITHUB-PRD-CODE-COMPARISON.md` — repo inspection at commit `3aaa521` (2026-12-19), CI run #26 (`50449749519`).
+> 1. `docs/external/GITHUB-PRD-CODE-COMPARISON.md` — repo inspection at commit `3aaa521` (2026-12-19), CI run #26 (`50449749519`; the run link is dead since the 2026-12-21 Actions purge of the 35 historical failure runs — its metadata is preserved in `docs/history/ACTIONS-FAILURE-ARCHIVE-2026-12-21.json`).
 > 2. `docs/external/CODEIGNITER4-DOCS-MAP-FONTMARKET.md` — CI4 official User-Guide map into FontMarket policy.
 >
 > Reconciled against: `main @ 03f368d` (2026-12-20) — CI runs `50519341693` (ceebfb6) and `50519740494` (03f368d) both **`success`**: composer install → ADR-0014 gate → `migrate --all` (7 vendor + 17 module migrations on MySQL 8.4) → phpunit **897/897 green** → npm build.
