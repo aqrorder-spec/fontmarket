@@ -47,9 +47,14 @@ repository's own `php spark serve` (SQLite schema, development posture,
 cache-aside ACTIVE with the ADR-0018 file handler — the four catalog
 namespace entries were created during the run window). k6 is not
 installable in the sandbox; the scenario was executed by a byte-faithful
-Python driver (`scripts/load/k6_equivalent.py` in the workspace — same
-ramping-VUs shape 0→20 over 30s + 5m hold + 30s ramp-down, same request
-sequence and think-time distribution), reporting exactly the metrics the
+Python driver — `scripts/load/k6_equivalent.py`, committed alongside its
+staging companion `scripts/load/seed_loadtest.py` (61 deterministic
+published products + taxonomy signals + 2 visible collections on a
+migrated SQLite schema) so the rehearsal is reproducible from the
+repository alone: `php spark serve` on the seeded schema, then
+`scripts/load/k6_equivalent.py <BASE_URL> 20 300` — same ramping-VUs
+shape 0→20 over 30s + 5m hold + 30s ramp-down, same request
+sequence and think-time distribution, reporting exactly the metrics the
 gates consume.
 
 - **Gates: http_req_failed = 0.0% (< 1% PASS); p95 = 109.5 ms
