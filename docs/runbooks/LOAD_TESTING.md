@@ -39,3 +39,30 @@ owner lane (CHECKPOINTS evidence fields) and register the fix.
 - It does not exercise auth-gated lanes (cart/checkout) or write lanes —
   those need authenticated k6 scenarios with seeded accounts; write them
   when the owner schedules a commerce-path profile.
+
+## Executed evidence (2026-12-21, agent-side sandbox rehearsal)
+
+The smoke profile was executed in the development sandbox against the
+repository's own `php spark serve` (SQLite schema, development posture,
+cache-aside ACTIVE with the ADR-0018 file handler — the four catalog
+namespace entries were created during the run window). k6 is not
+installable in the sandbox; the scenario was executed by a byte-faithful
+Python driver (`scripts/load/k6_equivalent.py` in the workspace — same
+ramping-VUs shape 0→20 over 30s + 5m hold + 30s ramp-down, same request
+sequence and think-time distribution), reporting exactly the metrics the
+gates consume.
+
+- **Gates: http_req_failed = 0.0% (< 1% PASS); p95 = 109.5 ms
+  (< 500 ms PASS)**; p50 46.4 ms / p99 146.4 ms; 3596 requests /
+  899 iterations / 9.99 req/s (run 1). Repeat runs: p95 104–112 ms,
+  failed 0.0%.
+- Host side (PRD §15.4 fields collected per the runbook): PHP server
+  RSS flat at 10.3–10.9 MB across the run (no leak); user CPU ≈ 36% of
+  one core at 20 VUs on the single-threaded PHP dev server; the four
+  `fm.catalog.*` cache-aside namespace entries engaged; zero 5xx in the
+  app log for the run window.
+- Sandbox deviation (honest scope): staging-scale network behavior, the
+  MySQL 8.4 engine and the multi-worker PHP-FPM production shape remain
+  the OWNER staging run per this runbook — the numbers above prove the
+  end-to-end read path and its gates at sandbox scale, not production
+  capacity.

@@ -26,6 +26,7 @@ Roles = Shield groups. Deny-by-default: permission not listed = denied. One user
 | finance.refunds.process | — | — | — | ✓ | ✓ | refund workflow |
 | admin.users.manage | — | — | — | — | ✓ | user admin |
 | admin.settings.manage | — | — | — | — | ✓ | settings |
+| promotions.coupons.manage | — | — | — | — | ✓ | MKT coupon admin (create/update/activate/deactivate + redemption ledger; ADR-0019) |
 | admin.audit.read | — | — | — | ✓ | ✓ | audit viewer |
 | analytics.read | — | — | — | ✓ | ✓ | dashboards |
 | assets.upload (own) | — | ✓ | — | — | ✓ | upload intents |

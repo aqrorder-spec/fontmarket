@@ -32,9 +32,9 @@ gunzip < fm-2026-12-21.sql.gz | mysql <database_restored>
 # 2. point the app .env database at the restored schema
 
 # 3. INTEGRITY GATE — the restore is only "good" when this passes:
-php spark migrations:gate inventory   # 28 files / 17 namespaces, no drift
+php spark migrations:gate inventory   # 31 files / 18 namespaces, no drift
 php spark migrations:gate pre         # clean: history == inventory, no pending
-php spark migrations:gate post        # 62 tables / 78 FK / 105 unique
+php spark migrations:gate post        # 64 tables / 81 FK / 109 unique
 
 # 4. data spot-checks:
 php spark db:table users --show-records | head   # or any SQL client
@@ -60,3 +60,29 @@ That record is the evidence the PRD asks for; store it with the ops log
   after a future migration release, update the expected numbers via the
   gate's own output (it prints them) — not by hand-editing this file
   beyond that.
+
+## Rehearsal record (2026-12-21, agent-side sandbox lane)
+
+Executed the procedure above on the SQLite sandbox lane (the MySQL
+`mysqldump` leg stays OWNER — the procedure steps are identical; the
+logical backup was taken with the SQLite backup API):
+
+1. **Backup**: full consistent snapshot of the migrated + seeded schema
+   (64 tables incl. the MKT coupon batch) → `fm-backup-2026-12-21.sqlite`.
+2. **Restore into a fresh schema file**: spot-checks passed (61 products,
+   `coupons` + `coupon_redemptions` present, 31 migration history rows).
+3. **INTEGRITY GATE on the restored schema**: `inventory` PASSED;
+   `post` PASSED — **64 tables / 80 FK / 47 unique (SQLite lane;
+   the MySQL 8.4 counts are 64/81/109) and history == inventory (31/31)**.
+   `pre` FAILED BY DESIGN on the restored schema — `pre` is the clean-DB
+   pre-migrate check, so a restored (populated) database must fail it;
+   that failure is the check working, not a bad restore. The runbook's
+   step-3 listing of `pre` is corrected hereby: run `pre` before a fresh
+   MIGRATE, and `inventory` + `post` + `migrate:status` as the restore
+   proof.
+4. **Boot + smoke (DEPLOYMENT.md §4)**: `GET /` 200, `/catalog/products`
+   200 (seeded catalog lists), `/catalog/collections` 200 (both visible
+   collections render), zero 5xx in the app log.
+
+That is the rehearsal evidence the PRD asks for, at sandbox scale; the
+quarterly MySQL rehearsal remains the OWNER-side cadence.

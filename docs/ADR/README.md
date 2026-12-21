@@ -19,3 +19,4 @@
 | [ADR-15](ADR-0015-docs-language-english.md) | Repository docs, ADRs and commit messages in English | PROPOSED |
 | [ADR-17](ADR-0017-composer-lock-committed.md) | Commit composer.lock for reproducible CI/deployments | ACCEPTED (2026-12-20, ERN-9) |
 | [ADR-18](ADR-0018-cache-aside-file-handler-redis-swap.md) | Cache-aside over the framework cache; file handler MVP, Redis swap at deploy time | ACCEPTED (2026-12-20, Phase-6/PRD §15.2) |
+| [ADR-19](ADR-0019-coupon-promotion-mkt.md) | Coupon/promotion MKT scope: coupon core only, platform-funded order-level discount, redemption at placement | ACCEPTED (2026-12-21, Phase-6/PRD §6.10) |
