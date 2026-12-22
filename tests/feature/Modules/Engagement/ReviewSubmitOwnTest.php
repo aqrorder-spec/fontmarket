@@ -68,11 +68,21 @@ final class ReviewSubmitOwnTest extends TestCase
         self::assertNotNull($row, 'the review row exists');
         self::assertSame('pending', $row['status'], 'pre-moderation: submissions start pending');
 
-        // And the public page does NOT render it yet.
+        // The OWNER sees their own block ("awaiting moderation") — the
+        // pending title lives there (edit form), which is by design.
+        $owner = $this->get("catalog/products/{$slug}/reviews");
+        $owner->assertStatus(200);
+        $owner->assertSee('awaiting moderation');
+
+        // A GUEST sees neither the pending review nor its title — the
+        // public listing lane (approved + non-deleted only).
+        $this->resetAuthState();
+
         $public = $this->get("catalog/products/{$slug}/reviews");
         $public->assertStatus(200);
         $public->assertDontSee('Gorgeous display cut');
-        $public->assertSee('awaiting moderation');
+        $public->assertDontSee('awaiting moderation');
+        $public->assertSee('No reviews yet.');
     }
 
     public function testUnentitledBuyerIsRefusedWithASafeMessage(): void
@@ -197,6 +207,36 @@ final class ReviewSubmitOwnTest extends TestCase
 
         $after = $this->get("catalog/products/{$slug}/reviews");
         $after->assertDontSee('To be withdrawn');
+    }
+
+    /**
+     * Clears the memoized Shield logged-in state + session payload so the
+     * next feature request behaves as anonymous (mirror of
+     * ResetPasswordFlowTest::resetAuthState).
+     */
+    private function resetAuthState(): void
+    {
+        helper('auth');
+
+        $field = setting('Auth.sessionConfig')['field'] ?? 'user';
+        session()->remove($field);
+
+        try {
+            session()->destroy();
+        } catch (\Throwable $sessionUnavailable) {
+            // Lanes without a booted session skip.
+        }
+
+        $auth = service('auth');
+
+        if ($auth instanceof \CodeIgniter\Shield\Auth) {
+            $prop = new \ReflectionProperty($auth, 'authenticate');
+            $authentication = $prop->getValue($auth);
+
+            if ($authentication !== null) {
+                (new \ReflectionProperty($authentication, 'instances'))->setValue($authentication, []);
+            }
+        }
     }
 
     // ----------------------------------------------------------------
