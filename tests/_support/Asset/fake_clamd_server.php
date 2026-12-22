@@ -23,9 +23,22 @@ if ($port <= 0) {
     exit(1);
 }
 
+// Self-diagnostics so CI failures explain themselves: argv, listen result.
+file_put_contents(__DIR__ . '/' . $port . '.err', sprintf(
+    "argv=%s listen=...\n",
+    json_encode([$argv]),
+));
+
 $server = @stream_socket_server('tcp://127.0.0.1:' . $port, $errno, $errstr);
 
 if ($server === false) {
+    file_put_contents(__DIR__ . '/' . $port . '.err', sprintf(
+        "listen failed: (%d) %s argv=%s php=%s\n",
+        $errno,
+        $errstr,
+        json_encode($argv),
+        PHP_BINARY,
+    ), FILE_APPEND);
     fwrite(STDERR, "fake clamd: listen failed: $errstr\n");
     exit(1);
 }
@@ -33,10 +46,12 @@ if ($server === false) {
 // Ready marker so tests can wait for the listener without consuming
 // the single connection slot.
 file_put_contents(__DIR__ . '/' . $port . '.ready', 'up');
+file_put_contents(__DIR__ . '/' . $port . '.err', "ready marker written\n", FILE_APPEND);
 
 $connection = @stream_socket_accept($server, 10);
 
 if ($connection === false) {
+    file_put_contents(__DIR__ . '/' . $port . '.err', "accept failed/timed out\n", FILE_APPEND);
     exit(1);
 }
 

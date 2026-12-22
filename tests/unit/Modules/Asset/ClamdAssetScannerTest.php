@@ -25,6 +25,9 @@ final class ClamdAssetScannerTest extends TestCase
 {
     private string $stagingFile;
 
+    /** @var array<int, string> ports started this test (cleanup in tearDown) */
+    private array $startedPorts = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -37,6 +40,12 @@ final class ClamdAssetScannerTest extends TestCase
     protected function tearDown(): void
     {
         @unlink($this->stagingFile);
+
+        foreach ($this->startedPorts as $port) {
+            @unlink(__DIR__ . '/../../../_support/Asset/' . $port . '.ready');
+            @unlink(__DIR__ . '/../../../_support/Asset/' . $port . '.received');
+            @unlink(__DIR__ . '/../../../_support/Asset/' . $port . '.err');
+        }
 
         parent::tearDown();
     }
@@ -52,38 +61,58 @@ final class ClamdAssetScannerTest extends TestCase
         );
     }
 
-    /** Start the fake clamd and wait for its ready marker (no probe connection — the server accepts exactly one). */
+    /**
+     * Start the fake clamd as a REAL child process (proc_open, the very
+     * PHP_BINARY running the suite — works identically in the local
+     * sandbox and on the GitHub runner) and wait for its ready marker.
+     * The server self-logs to <port>.err; on a readiness timeout the
+     * failure message carries those diagnostics.
+     */
     private function fakeClamd(int $port, string $mode): void
     {
-        $php = '/home/z/my-project/scripts/php.sh';
-
-        if (! is_file($php)) {
-            $php = 'php'; // fall back to the PATH php inside CI
-        }
+        $this->startedPorts[] = $port;
 
         $serverScript = realpath(__DIR__ . '/../../../_support/Asset/fake_clamd_server.php');
         $readyMarker  = __DIR__ . '/../../../_support/Asset/' . $port . '.ready';
+        $errorFile    = __DIR__ . '/../../../_support/Asset/' . $port . '.err';
 
         @unlink($readyMarker);
+        @unlink($errorFile);
 
-        $command = sprintf('%s php %s %d %s > /dev/null 2>&1 &', $php, escapeshellarg((string) $serverScript), $port, escapeshellarg($mode));
+        $process = proc_open(
+            [PHP_BINARY, (string) $serverScript, (string) $port, $mode],
+            [
+                1 => ['file', '/dev/null', 'w'], // stdout: discarded
+                2 => ['file', '/dev/null', 'w'], // stderr: server self-logs to .err instead
+            ],
+            $pipes,
+        );
 
-        exec($command);
+        $this->assertIsResource($process, 'fake clamd server process failed to spawn');
 
-        // Wait (bounded) for the listener's ready marker.
-        $deadline = microtime(true) + 10;
+        $deadline = microtime(true) + 15;
 
         while (microtime(true) < $deadline) {
-            if (is_file($readyMarker)) {
-                clearstatcache();
+            clearstatcache(); // fresh stat every poll — never a cached negative
 
+            if (is_file($readyMarker)) {
                 return;
             }
 
             usleep(50000);
         }
 
-        $this->fail('fake clamd server did not become ready');
+        $diagnostics = is_file($errorFile)
+            ? (string) file_get_contents($errorFile)
+            : '(no .err file — the server never even booted)';
+
+        $this->fail(sprintf(
+            'fake clamd server did not become ready (port %d, mode %s, php %s). Server self-log: %s',
+            $port,
+            $mode,
+            PHP_BINARY,
+            $diagnostics,
+        ));
     }
 
     private static function freePort(): int
