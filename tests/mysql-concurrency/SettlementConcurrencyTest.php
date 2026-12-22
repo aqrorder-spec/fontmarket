@@ -327,7 +327,10 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
     private function insertAttempt(int $orderId, string $providerReference): int
     {
         db()->table('payment_attempts')->insert([
-            'attempt_ref'       => 'PA-' . substr(uniqid('', true), 0, 22),
+            // 'PA-' + 22 base62 chars (the entity's REFERENCE_PATTERN —
+            // uniqid() contains a DOT and is NOT base62; the child's
+            // PaymentAttempt::fromRow hydration enforces the shape).
+            'attempt_ref'       => 'PA-' . substr(bin2hex(random_bytes(16)), 0, 22),
             'order_id'         => $orderId,
             'provider'         => 'fake',
             'amount_minor'     => self::AMOUNT,
