@@ -145,7 +145,12 @@ final class WishlistCommandsTest extends TestCase
         $remove->handle($this->actor(self::OWNER), $wishlistId, self::PRODUCT);
 
         self::assertFalse($this->wishlists->containsProduct($wishlistId, self::PRODUCT));
-        self::assertSame(['engagement.wishlist_item_removed'], $this->audit->actions());
+        // The audit sequence covers the staging add AND the single removal
+        // (the second removal is idempotent and audits nothing).
+        self::assertSame(
+            ['engagement.wishlist_item_added', 'engagement.wishlist_item_removed'],
+            $this->audit->actions(),
+        );
     }
 
     public function testVisibilitySwitchIsAuditedAndIdempotent(): void

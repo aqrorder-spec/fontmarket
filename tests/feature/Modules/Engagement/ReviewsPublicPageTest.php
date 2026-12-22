@@ -59,11 +59,15 @@ final class ReviewsPublicPageTest extends TestCase
         $productId = EngagementTestDatabase::publishedProduct('eng-feat-reviews-hidden');
         EngagementTestDatabase::user(212);
         EngagementTestDatabase::user(213);
+        EngagementTestDatabase::user(214);
+        EngagementTestDatabase::user(215);
 
+        // One buyer per review: UNIQUE(buyer_id, product_id) — one review
+        // per buyer/product (ADR-0026 §4).
         EngagementTestDatabase::review($productId, 212, 5, 'pending', ['title' => 'Pending title']);
-        EngagementTestDatabase::review($productId, 212, 4, 'rejected', ['title' => 'Rejected title']);
-        EngagementTestDatabase::review($productId, 213, 2, 'suspended', ['title' => 'Suspended title']);
-        EngagementTestDatabase::review($productId, 213, 1, 'approved', [
+        EngagementTestDatabase::review($productId, 213, 4, 'rejected', ['title' => 'Rejected title']);
+        EngagementTestDatabase::review($productId, 214, 2, 'suspended', ['title' => 'Suspended title']);
+        EngagementTestDatabase::review($productId, 215, 1, 'approved', [
             'title'      => 'Deleted title',
             'deleted_at' => '2026-12-23 09:00:00',
         ]);

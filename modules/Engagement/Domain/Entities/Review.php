@@ -331,6 +331,8 @@ final class Review
             'body'              => $this->body,
             'status'            => $this->status->value,
             'moderation_reason' => $this->moderationReason,
+            'moderated_by'      => $this->moderatedBy,
+            'moderated_at'      => $this->moderatedAt,
             'created_at'        => $this->createdAt,
             'updated_at'        => $this->updatedAt,
             'deleted_at'        => $this->deletedAt,

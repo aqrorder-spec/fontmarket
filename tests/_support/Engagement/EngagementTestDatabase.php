@@ -44,10 +44,13 @@ final class EngagementTestDatabase
 
     /**
      * Published product (review/wishlist target); idempotent on the slug.
+     * Each product gets its OWN family (products.font_family_id is UNIQUE
+     * — one product per family on this marketplace), keyed by the slug so
+     * repeated staging of the same slug stays idempotent.
      */
     public static function publishedProduct(string $slug, int $creatorId = 3): int
     {
-        $familyId = CatalogTestDatabase::family('Engagement Fixture Family');
+        $familyId = CatalogTestDatabase::family('Engagement Family ' . $slug);
 
         return CatalogTestDatabase::product($creatorId, $familyId, $slug, 'published');
     }
@@ -74,7 +77,6 @@ final class EngagementTestDatabase
         self::user($buyerId);
         self::user(3); // fixture creator (order_items.creator_id FK)
 
-        $familyId   = CatalogTestDatabase::family('Engagement Fixture Family');
         $templateId = CatalogTestDatabase::licenseTemplate(1);
         $optionId   = CatalogTestDatabase::licenseOption($productId, $templateId);
         $slug       = (string) db()->table('products')->select('slug')->where('id', $productId)->limit(1)->get()->getRowArray()['slug'];
@@ -160,12 +162,15 @@ final class EngagementTestDatabase
     }
 
     /**
-     * Stage a review row; returns the review id.
+     * Stage a review row; returns the review id. Stages the buyer user row
+     * (reviews.buyer_id FK anchor).
      *
      * @param array<string, mixed> $overrides
      */
     public static function review(int $productId, int $buyerId, int $rating, string $status, array $overrides = []): int
     {
+        self::user($buyerId);
+
         db()->table('reviews')->insert(array_merge([
             'product_id' => $productId,
             'buyer_id'   => $buyerId,
@@ -211,12 +216,22 @@ final class EngagementTestDatabase
     }
 
     /**
-     * Stage a review report row; returns the report id.
+     * Stage a review report row; returns the report id. Stages the
+     * reporter AND the review's buyer user rows (both are FK anchors of
+     * review_reports).
      *
      * @param array<string, mixed> $overrides
      */
     public static function report(int $reviewId, int $reporterId, array $overrides = []): int
     {
+        self::user($reporterId);
+
+        $review = db()->table('reviews')->select('buyer_id')->where('id', $reviewId)->limit(1)->get()->getRowArray();
+
+        if ($review !== null) {
+            self::user((int) $review['buyer_id']);
+        }
+
         db()->table('review_reports')->insert(array_merge([
             'review_id'   => $reviewId,
             'reporter_id' => $reporterId,

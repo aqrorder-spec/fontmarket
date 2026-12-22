@@ -166,7 +166,8 @@ final class WishlistFlowTest extends TestCase
 
         $result->assertStatus(302);
 
-        // Strangers get 404 semantics again (guest read).
+        $this->resetAuthState();
+
         $guest = $this->get("wishlists/{$wishlistId}");
         $guest->assertStatus(404);
     }
@@ -234,9 +235,41 @@ final class WishlistFlowTest extends TestCase
         $this->loginShieldUser($user);
     }
 
+    /**
+     * Clears the memoized Shield logged-in state + session payload so the
+     * next feature request behaves as anonymous (mirror of the internals
+     * of Tests\Support\TestCase::loginShieldUser /
+     * ResetPasswordFlowTest::resetAuthState).
+     */
+    private function resetAuthState(): void
+    {
+        helper('auth');
+
+        $field = setting('Auth.sessionConfig')['field'] ?? 'user';
+        session()->remove($field);
+
+        try {
+            session()->destroy();
+        } catch (\Throwable $sessionUnavailable) {
+            // Lanes without a booted session skip.
+        }
+
+        $auth = service('auth');
+
+        if ($auth instanceof \CodeIgniter\Shield\Auth) {
+            $prop = new \ReflectionProperty($auth, 'authenticate');
+            $authentication = $prop->getValue($auth);
+
+            if ($authentication !== null) {
+                (new \ReflectionProperty($authentication, 'instances'))->setValue($authentication, []);
+            }
+        }
+    }
+
     private function draftProduct(string $slug): int
     {
-        $familyId = \Tests\Support\Catalog\CatalogTestDatabase::family('Engagement Fixture Family');
+        // Own family per product: products.font_family_id is UNIQUE.
+        $familyId = \Tests\Support\Catalog\CatalogTestDatabase::family('Engagement Family ' . $slug);
 
         return \Tests\Support\Catalog\CatalogTestDatabase::product(3, $familyId, $slug, 'draft');
     }

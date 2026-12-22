@@ -102,12 +102,16 @@ final class ReviewRepositoryTest extends TestCase
     {
         EngagementTestDatabase::user(110);
         EngagementTestDatabase::user(111);
+        EngagementTestDatabase::user(117);
+        EngagementTestDatabase::user(118);
+        EngagementTestDatabase::user(119);
 
+        // One buyer per review: UNIQUE(buyer_id, product_id).
         $this->stageReview(110, 5, 'approved');
         $this->stageReview(111, 3, 'pending');
-        $this->stageReview(111, 4, 'rejected');
-        $this->stageReview(110, 2, 'suspended');
-        $this->stageReview(111, 1, 'approved', ['deleted_at' => '2026-12-23 09:00:00']);
+        $this->stageReview(117, 4, 'rejected');
+        $this->stageReview(118, 2, 'suspended');
+        $this->stageReview(119, 1, 'approved', ['deleted_at' => '2026-12-23 09:00:00']);
 
         $page  = new ReviewQuery($this->reviews)->listPublicForProduct(
             $this->productId,
@@ -125,11 +129,12 @@ final class ReviewRepositoryTest extends TestCase
         EngagementTestDatabase::user(112);
         EngagementTestDatabase::user(113);
         EngagementTestDatabase::user(114);
+        EngagementTestDatabase::user(115);
 
         $this->stageReview(112, 5, 'approved');
         $this->stageReview(113, 5, 'approved');
         $this->stageReview(114, 2, 'approved');
-        $this->stageReview(114, 1, 'pending');
+        $this->stageReview(115, 1, 'pending');
 
         $counts = $this->reviews->ratingCountsForProduct($this->productId);
 
@@ -154,10 +159,11 @@ final class ReviewRepositoryTest extends TestCase
 
     public function testModerationQueueListsNonDeletedReviews(): void
     {
-        EngagementTestDatabase::user(117);
+        EngagementTestDatabase::user(120);
+        EngagementTestDatabase::user(121);
 
-        $pending = $this->stageReview(117, 4, 'pending');
-        $this->stageReview(117, 5, 'approved', ['deleted_at' => '2026-12-23 09:00:00']);
+        $pending = $this->stageReview(120, 4, 'pending');
+        $this->stageReview(121, 5, 'approved', ['deleted_at' => '2026-12-23 09:00:00']);
 
         $queue = $this->reviews->listForModeration(null, 1, 20);
 

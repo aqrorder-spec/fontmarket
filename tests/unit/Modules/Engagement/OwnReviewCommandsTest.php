@@ -53,7 +53,7 @@ final class OwnReviewCommandsTest extends TestCase
         $this->reviews = new InMemoryReviewRepository();
         $this->reports = new InMemoryReviewReportRepository();
         $this->audit   = new SpyAuditWriter();
-        $this->clock   = new FixedClock('2026-12-23 12:00:00');
+        $this->clock   = new FixedClock(); // 2026-12-23 12:00:00 (default)
     }
 
     private function actor(int $userId, array $permissions = []): ActorContext
