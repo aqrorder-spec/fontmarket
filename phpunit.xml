@@ -18,6 +18,47 @@
         <testsuite name="Tests">
             <directory>./tests</directory>
         </testsuite>
+        <!-- W1 security harness (session-13; docs/audit/handoff/
+             SECURITY-HARNESS.md): the curated security-relevant lanes —
+             run as a NAMED, fast-feedback suite in CI
+             (phpunit, testsuite "Security"). Same files as the main
+             suite (a subset, never an exclusion) — the main run stays
+             on testsuite "Tests", so nothing is skipped or weakened. -->
+        <testsuite name="Security">
+            <file>./tests/feature/Common/RateLimitFilterTest.php</file>
+            <file>./tests/feature/Common/CsrfProtectionTest.php</file>
+            <file>./tests/feature/Common/SecureHeadersTest.php</file>
+            <file>./tests/feature/Common/ActorContextSingleBuildTest.php</file>
+            <file>./tests/unit/Common/ProductionPostureGuardTest.php</file>
+            <file>./tests/unit/Common/Pagination/PageRequestTest.php</file>
+            <file>./tests/feature/Modules/Payment/WebhookRouteTest.php</file>
+            <file>./tests/unit/Modules/Payment/FakeGatewayHmacTest.php</file>
+            <file>./tests/unit/Modules/Payment/ProcessWebhookTest.php</file>
+            <file>./tests/unit/Modules/Search/SearchTermSanitizationTest.php</file>
+            <file>./tests/feature/Modules/Asset/AssetNeverReadyBeforeScanTest.php</file>
+            <file>./tests/feature/Modules/Asset/QuarantineRejectPathTest.php</file>
+            <file>./tests/feature/Modules/Asset/UploadPermissionGateTest.php</file>
+            <file>./tests/feature/Modules/Delivery/DownloadAccessTest.php</file>
+            <file>./tests/feature/Modules/Admin/AdminAccessTest.php</file>
+            <file>./tests/feature/Modules/Analytics/AnalyticsAccessTest.php</file>
+            <file>./tests/feature/Modules/Cart/CartAccessTest.php</file>
+            <file>./tests/feature/Modules/Checkout/CheckoutAccessTest.php</file>
+            <file>./tests/feature/Modules/Catalog/CollectionsAuthzTest.php</file>
+            <file>./tests/feature/Modules/Catalog/CreatorProductIdorTest.php</file>
+            <file>./tests/feature/Modules/Catalog/TaxonomyAdminAuthzTest.php</file>
+            <file>./tests/feature/Modules/Creator/CreatorApplicationDecisionAuthzTest.php</file>
+            <file>./tests/feature/Modules/Creator/CreatorStoreIdorTest.php</file>
+            <file>./tests/feature/Modules/Finance/FinanceAccessTest.php</file>
+            <file>./tests/feature/Modules/License/LibraryAccessTest.php</file>
+            <file>./tests/feature/Modules/License/LicenseTemplatesAdminAuthzTest.php</file>
+            <file>./tests/feature/Modules/Notification/TemplateAdminAccessTest.php</file>
+            <file>./tests/feature/Modules/Order/OrderAccessTest.php</file>
+            <file>./tests/feature/Modules/Promotion/CouponsAdminTest.php</file>
+            <file>./tests/feature/Modules/Settings/SettingsAccessTest.php</file>
+            <file>./tests/unit/Modules/Settings/SettingsCatalogTest.php</file>
+            <file>./tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php</file>
+            <file>./tests/integration/Modules/Admin/AuditLogStableTiePaginationTest.php</file>
+        </testsuite>
     </testsuites>
 
     <source>

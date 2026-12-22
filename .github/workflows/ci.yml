@@ -93,10 +93,23 @@ jobs:
             build-migrate.log
             build-gate-post.log
             build-migrate-status.log
+            build-composer-audit.log
           if-no-files-found: warn
 
       - name: Run tests
-        run: php vendor/bin/phpunit
+        run: php vendor/bin/phpunit --testsuite Tests
+
+      - name: "Security harness suite (W1; docs/audit/handoff/SECURITY-HARNESS.md — fails the job on any regression)"
+        run: php vendor/bin/phpunit --testsuite Security
+
+      - name: "Dependency advisories — composer audit (RECORD-ONLY: advisory triage is an owner security decision per docs/audit/README.md; deliberately NOT release-blocking)"
+        run: |
+          set +e
+          composer audit --locked 2>&1 | tee build-composer-audit.log
+          status=${PIPESTATUS[0]}
+          echo "composer-audit exit status: ${status} (recorded; triage = owner decision)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::composer audit exit status ${status} (recorded, not release-blocking)"
+          exit 0
 
       - name: "Frontend build (runs even when tests fail — ERN-8, audit P1-6)"
         if: always()

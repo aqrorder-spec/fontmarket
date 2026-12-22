@@ -15,6 +15,7 @@ use CodeIgniter\Filters\SecureHeaders;
 use CodeIgniter\Shield\Filters\SessionAuth;
 use App\Filters\NoAuth;
 use Common\Filter\ActorContextFilter;
+use Common\Filter\RateLimitFilter;
 
 /**
  * Filters Configuration (FontMarket).
@@ -48,6 +49,9 @@ class Filters extends BaseFilters
         'noauth'        => NoAuth::class,
         // FontMarket shared kernel
         'actorcontext'  => ActorContextFilter::class,
+        // Route-level rate limiting (PRD §14.1; session-13 security
+        // harness) — wired per route as 'ratelimit:capacity,window'.
+        'ratelimit'     => RateLimitFilter::class,
     ];
 
     /**

@@ -6,7 +6,7 @@
 
 | ID | Waiver | Consequence |
 |---|---|---|
-| WAV-01 | Test suite is authored but **not executed** in the authoring environment (client: "create all code and test, hanya skip pengujiannya"). | All checkpoints → `NEEDS_REVIEW` (PRD §27.8). CI workflow ships to run suite on owner side. |
+| WAV-01 | Test suite authored-but-not-executed in the authoring environment (client: "create all code and test, hanya skip pengujiannya"). **Superseded in its execution half 2026-12-20 (W0 reconciliation 2026-12-22/session-13)**: the suite now runs on GitHub Actions on every push — 34 consecutive green runs through `24c1842` (run 50824470965: 1075/4563 on MySQL 8.4, full migration gate chain), and after the session-13 security-harness batch the suite is 1093/4636 locally with the CI run recorded in PROGRESS. The REMAINING open half is owner-side only: staging/production execution + WAV-01 sign-off (docs/runbooks/WAV-01-HANDOFF.md). | Checkpoint statuses upgraded to **CI-GREEN** (distinct from owner-verified DONE — PRD §27.8 tiers preserved). |
 | WAV-02 | Branch-per-module + PR; PRs merged by the agent as progress log. | PR audit trail = progress log; owner can revert/re-review any module independently. |
 
 ## 1. Decision log (technical ADRs; business TBDs remain OPEN)
@@ -39,24 +39,25 @@ DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default)
 
 | Checkpoint | Status | Note |
 |---|---|---|
-| Phase 0 foundation docs | NEEDS_REVIEW | WAV-01 |
-| Phase 1 platform skeleton | NEEDS_REVIEW | WAV-01 |
-| Phase 2 creator & catalog | NEEDS_REVIEW | WAV-01 |
-| Phase 3 asset & delivery | NEEDS_REVIEW | WAV-01 |
-| Phase 4 commerce & payment | NEEDS_REVIEW | WAV-01 |
-| Phase 5 finance & admin | NEEDS_REVIEW | WAV-01 |
-| Phase 6 hardening | DEFERRED (post-MVP session) | |
+| Phase 0 foundation docs | CI-GREEN | suite executes green in CI (WAV-01 execution half closed; owner sign-off pending) |
+| Phase 1 platform skeleton | CI-GREEN | same |
+| Phase 2 creator & catalog | CI-GREEN | same |
+| Phase 3 asset & delivery | CI-GREEN | same |
+| Phase 4 commerce & payment | CI-GREEN | same |
+| Phase 5 finance & admin | CI-GREEN | same |
+| Phase 6 hardening | **EXECUTED, CI-GREEN** (sessions 7–12: cache-aside, analytics funnel + event coverage, EXPLAIN evidence lanes, MKT coupon core, load/backup rehearsals, Actions board purge) + session-13 security-harness batch (rate limiting per PRD §14.1/ADR-0020, CSRF/headers/pagination-contract lanes, named Security CI testsuite, docs/audit pack ingestion, Settings DB persistence lane) | owner staging execution remains (WAV-01-HANDOFF) |
 
 ## 4. Risk register (live)
 
 | Risk | Sev | Mitigation | Owner step |
 |---|---|---|---|
-| Authored-not-run code defects | High | owner runs phpunit on receipt; CI workflow; NEEDS_REVIEW statuses | README §Verification |
-| CI4 4.7/Shield API drift | Med | ADR-0014 install gate; adapters thin | first composer install |
+| Authored-not-run code defects | ~~High~~ **Low (CI executes every push)** | 34 consecutive green runs through 24c1842 (run 50824470965); suite 1075/4563 → 1093/4636 with the session-13 security-harness batch | owner staging verification (WAV-01-HANDOFF) |
+| CI4 4.7/Shield API drift | Med | ADR-0014 install gate; adapters thin; **the vendor settings package seam is now suite-verified** (SettingsDatabasePersistenceTest drives the real DatabaseHandler) | first composer install |
 | SigV4 signer correctness | Med | unit tests + local adapter default in dev | owner test run |
 | FK ordering across separately-merged migrations | Med | fixed timestamp prefixes per PLAN §3 | migrate run |
 | Guest-checkout ambiguity (DEC-009) | Low | authenticated-only enforced; explicit TBD note in checkout module | PO decision |
-| Scope creep toward post-MVP | Med | Promotion/Engagement remain inert stubs | reviewer |
+| Scope creep toward post-MVP | Med | Promotion: coupon core REAL (ADR-0019, CP-19 CI-GREEN); Engagement: post-MVP inert placeholder — **formal disposition recorded 2026-12-22 (docs/audit/README.md): MISSING status in the implementation audit is the DESIGNED state; wishlist/reviews/follow open only on a PO scope change** | reviewer |
+| Abuse/bot traffic unthrottled (PRD §14.1) | ~~High~~ **CLOSED 2026-12-22 (ADR-0020)**: RateLimitFilter on auth + sensitive POSTs; 429 + Retry-After; Security testsuite regression gate | webhook throttling deferred with DEC-006 (provider retry tolerance unknown) |
 
 ## 5. Change log
 
@@ -77,3 +78,5 @@ DEC-001 (brand), DEC-002 (market), DEC-006 (gateway), DEC-008 (currency default)
 | 2026-12-21 (session 9 closeout) | **Phase-6 EXPLAIN evidence completion CLOSED and CI-verified — every EXPLAIN field named by PRD §19 / the external review is now SUITE-PRODUCED** — commit 781e031, CI run 50720810290 `success`: 1023 tests / 4397 assertions (MySQL 8.4 CI lane) with the full migration gate chain (28 files / 62 tables / 78 FK / 105 unique / history==inventory) and the vite build. The lane found and fixed a REAL performance defect on its first run: `deleteOlderThan`'s inner batch ordered BY id ASC which forced SQLite into a bare rowid table scan despite the occurred_at index — the batch now orders by occurred_at so the index serves the range filter AND the ordering on both drivers (an append-only table makes the orderings equivalent; the count-based prune batching tests are unchanged). Suite grew 1013 → 1023 (+10 tests). Remaining open items are owner-side only: coupon/promotion (PRD approval gate), load-test execution + backup-restore rehearsal (owner-run per the runbooks), WAV-01 owner verification. |
 | 2026-12-21 (session 10, Phase-6 batch opened) | MKT coupon core batch (the PRD §6.10 approval-gated Phase-6 item — approval exercised by the owner's execution instruction): the coupon CORE only per ADR-0019 (campaign pages, abandoned-cart mail, referral/affiliate stay post-MVP); platform-funded discount (order-level `orders.discount_minor` + `coupon_snapshot`, per-item creator payables untouched — Finance/commission basis unchanged); redemption slot consumed at ORDER placement (UNIQUE(order_id) ledger row — an unpaid-but-placed order conservatively holds its slot); evaluation is a PURE READ through the frozen seam (recording joins the confirm transaction); inactive codes are indistinguishable from unknown ones (no enumeration leak); coupon lanes deliberately UNCACHED (Promotion is a source-of-truth module — NoCacheInSourceOfTruthModulesTest scope). Checkout column additions are Promotion-driven but module-owned (coupon_code on checkout_sessions via the Checkout module's own 164500; coupon_snapshot on orders via Order's 165000 — cross-module schema changes respect table ownership). |
 | 2026-12-21 (session 10 closeout) | **MKT coupon core + owner-rehearsal lanes CLOSED and CI-verified — the entire PRD-gated Phase-6 scope is executed** — commit f1b1008 (75 files), CI run 50797013040 `success`: 1075 tests / 4563 assertions on MySQL 8.4 with the full migration gate chain (31 files / 64 tables / 81 FK / 109 unique / history==inventory) and the vite build. REAL DEFECT FIXED: CheckoutController::isValidRef's latent quantifier typo (']' instead of '}') 404'd every authenticated checkout path — exposed by the first authed HTTP coupon lane. The session also executed the load-test smoke profile (gates PASS: failed 0.0%, p95 109.5 ms — k6-equivalent driver, evidence in LOAD_TESTING.md) and the backup-restore rehearsal (post gate PASSED on the restored schema; evidence in BACKUP_RESTORE.md, incl. the pre-on-restored clarification). The remaining owner-side scope is consolidated in docs/runbooks/WAV-01-HANDOFF.md (staging load test, quarterly MySQL rehearsal, WAV-01 sign-off, posture acknowledgments, TBD ratifications). |
+
+| 2026-12-22 (session 13) | **Owner audit-pack ingestion + W0/W1/W2/W5 agent-half executed** under the owner order "Pelajari dokumen attach terbaru, buat rencana yang matang, dan eksekusi semua nya": the three owner-supplied audit packages (agent-continuation/security-harness, implementation-level audit, business-flow blueprint) ingested into `docs/audit/` with the W0–W6 disposition table; FLOW-TEST-MATRIX evidence columns filled (62 rows, ingest-baseline run 50824470965). W0 reconciliation: WAV-01 execution half formally superseded (34 green runs through 24c1842; owner staging remains), §3 checkpoint statuses upgraded to CI-GREEN, risk register corrected (Promotion real / Engagement designed-MISSING disposition; abuse risk CLOSED). W1 security harness: ADR-0020 route-filter rate limiting (Common\Filter\RateLimitFilter over the CI4 Throttler; auth register/login/forgot/reset/resend 10/60, checkout confirm 10/60, download grants 20/60 per path, specimen beacon 30/60) + RateLimitFilterTest (429 + Retry-After, controller unreached, bucket-reset recovery) + CsrfProtectionTest (token-less POST aborted by the global CSRF filter with NO state change; webhooks/* the only exemption, still 401 without signature) + SecureHeadersTest (X-Frame-Options/X-Content-Type-Options/Referrer-Policy on public pages) + PageRequestTest (the shared pagination contract) + AuditLogStableTiePaginationTest (identical-timestamp deterministic pagination) + phpunit Security testsuite (33 curated lanes) + CI steps (named Security suite run, composer audit record-only per disposition) + base-TestCase throttle isolation (production untouched). W5: SettingsDatabasePersistenceTest drives the REAL vendor DatabaseHandler (settings table from the vendor migration on the migrated schema; set→fresh-instance→get restart semantics; typed service over persistence with audit + catalog validation) — closes the ADR-0014 vendor-seam question for the Marketplace.* call pattern. Suite 1075→1093 tests / 4563→4636 assertions, local full suite + Security suite + migration gate chain green; CI run for the pushed batch recorded in PROGRESS. |

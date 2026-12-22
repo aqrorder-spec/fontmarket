@@ -39,7 +39,10 @@ $routes->group('checkout', ['filter' => 'session', 'namespace' => 'Modules\Check
     $routes->post('sessions', 'CheckoutController::start', ['as' => 'checkout-start']);
 
     // POST /checkout/sessions/{ref}/confirm — confirm (PRD §11.2 exact path).
-    $routes->post('sessions/(:segment)/confirm', 'CheckoutController::confirm/$1', ['as' => 'checkout-confirm']);
+    // Rate limited per PRD §14.1 "sensitive actions" (session-13 security
+    // harness): 10 confirms / 60 s (double-submit protection beyond the
+    // session-state machine).
+    $routes->post('sessions/(:segment)/confirm', 'CheckoutController::confirm/$1', ['as' => 'checkout-confirm', 'filter' => 'ratelimit:10,60']);
 
     // POST /checkout/sessions/{ref}/coupon — apply a coupon to the session
     // (PRD §6.10 MKT; server-side validation through the frozen Promotion

@@ -1,0 +1,40 @@
+{
+  "repository": "aqrorder-spec/fontmarket",
+  "branch": "main",
+  "audited_commit_snapshot": "49b38ad",
+  "audited_ci_run_snapshot": "50822044498",
+  "source_of_truth": [
+    "README.md",
+    "docs/PRD-v2.2.md",
+    "docs/ARCHITECTURE.md",
+    "docs/CONVENTIONS.md",
+    "docs/permission-matrix.md",
+    "docs/TRACEABILITY.md",
+    "docs/CHECKPOINTS.md",
+    "docs/SDD_LEDGER.md",
+    "docs/runbooks/WAV-01-HANDOFF.md"
+  ],
+  "reported_ci_snapshot": {
+    "php": "8.4",
+    "codeigniter": "4.7",
+    "mysql": "8.4",
+    "phpunit_tests": 1075,
+    "assertions": 4563,
+    "errors": 0,
+    "failures": 0,
+    "vite_build": "green"
+  },
+  "status_caveat": "Snapshot only; re-fetch current main before acting. Counts are repository README claims, not independently rerun in this task.",
+  "mvp_modules": 16,
+  "promotion": "coupon core implemented; campaign/referral/affiliate deferred",
+  "engagement": "post-MVP inert placeholder",
+  "owner_gated": [
+    "staging load test",
+    "quarterly MySQL backup/restore rehearsal",
+    "scheduler cron installation and first-24h observation",
+    "production deployment/post-migration gates",
+    "WAV-01 owner sign-off",
+    "real S3 and antivirus adapter deployment unless subsequently changed"
+  ],
+  "new_artifacts_are_proposed": true
+}

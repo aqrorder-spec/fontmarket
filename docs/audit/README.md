@@ -1,0 +1,53 @@
+# Audit Pack Index & Execution Disposition
+
+> Ingested 2026-12-22 from three owner-supplied audit packages (session 13).
+> Ingestion commit baseline: `main @ 24c1842` (Actions run 50824470965,
+> 1075 tests / 4563 assertions / 0E/0F, MySQL 8.4 gate chain green, board
+> 100% green after the session-12 failure-archive purge).
+
+## Packages
+
+| Path | Origin | Nature |
+|---|---|---|
+| `docs/audit/handoff/` | fontmarket-agent-continuation-security-harness | Agent continuation pack: execution plan W0–W6, operating rules, SECURITY-HARNESS spec, E2E-ESC matrix, sanity-check commands, manifest. |
+| `docs/audit/implementation/` | fontmarket-implementation-level-audit | Implementation-level audit at `24c1842`: 18-module evidence table, resource CRUD/read matrix, blockers register. |
+| `docs/audit/flow/` | fontmarket-complete-business-flow-audit | Business-flow blueprint: master Mermaid flows, module CRUD audit matrix, scenario-level FLOW-TEST-MATRIX. |
+
+## Evidence vocabulary (all three packs, normalized)
+
+`VERIFIED-CI` (named test/gate exists and latest green CI includes it — not
+production-verified) · `TEST-PRESENT` · `CODE-ONLY` · `MANUAL-REQUIRED`
+(owner/staging/provider) · `MISSING` · `TBD` (never invented) · `N/A`
+(explicitly out of scope). Every filled matrix row carries: source path +
+symbol/route + test path + CI run + evidence tier. The flow matrix's
+`CI run/status` column cites the ingest-baseline run `50824470965` and, for
+rows whose tests landed with this session, the follow-up run recorded in
+`docs/PROGRESS.md` (session 13 row).
+
+## Disposition of the W0–W6 work queue (executed session 13)
+
+| Item | Disposition | Evidence |
+|---|---|---|
+| W0 reconcile baseline (docs agree on latest SHA/run/counts; stale status text) | **EXECUTED** — SDD_LEDGER WAV-01 row + §3 checkpoint table + §4 risk register reconciled (the "authored-not-executed" era ended 2026-12-20; 34 consecutive green runs through 24c1842 after the purge); README banner latest-run line refreshed; old audit claims marked superseded by this pack. | `docs/SDD_LEDGER.md` change log; `README.md` banner |
+| W1 security harness (negative-path tests + dedicated CI step) | **EXECUTED (agent half)** — gap analysis vs SECURITY-HARNESS layers A–F found: rate limiting entirely absent (PRD §14.1 line 1101, threat-model rows), no CSRF negative-path lane, no SecureHeaders lane, no PageRequest contract unit lane. All four landed this session: `Common\Filter\RateLimitFilter` (CI4 Throttler token-bucket over the shared cache) wired on the PRD §14.1 named surfaces (login/register/forgot/reset/resend + sensitive POSTs) with feature lanes proving 429 + no state change; CSRF negative path; SecureHeaders; PageRequest unit lane; dedicated `Security` phpunit testsuite + named CI step; `composer audit` recorded (record-only: advisory triage is an owner security decision — deliberately not release-blocking, documented). Owner-half remains: MFA end-to-end enrollment, staging header/cookie verification, secret-scanning tooling adoption. | `app/Common/Filter/RateLimitFilter.php`; `tests/feature/Common/*`; `tests/unit/Common/Pagination/PageRequestTest.php`; `phpunit.xml` Security suite; `.github/workflows/ci.yml` |
+| W2 storefront read-path / pagination audit | **EXECUTED (audit + gap tests)** — route→controller→query survey: all 16 list surfaces parse through the shared `Common\Pagination\PageRequest` (page≥1, perPage clamped 1..100 default 24, sort allowlist throws, composite `id` tie-breakers on every repository listing — survey table in MEMORY session 13). Contract now unit-proven (`PageRequestTest`); stable-tie integration lane added on the audit-log listing (identical `occurred_at` timestamps paginate without dup/loss). EXPLAIN/query-budget lanes already suite-produced (catalog hot set, order-list, analytics — sessions 6/9). Remaining owner half: production-MySQL plan review + k6 staging numbers (WAV-01). | `tests/unit/Common/Pagination/PageRequestTest.php`; tie-breaker lane; `docs/audit/flow/` survey note |
+| W3 asset production integration (real S3 + real AV) | **OWNER-GATED (unchanged)** — no provider/credentials decided (DEC-015 posture); local/fake adapters remain test-only; production boot stays fail-closed behind `FONTMARKET_ACK_UNSAFE_POSTURE`. | `docs/runbooks/WAV-01-HANDOFF.md` |
+| W4 payment/finance/license business closure | **OWNER-GATED (unchanged)** — DEC-006/008/010/011/012/013/014 remain open; no policy invented. Fake-gateway/HMAC/replay/refund/ledger-balance lanes stay the agent-side evidence tier. | `docs/SDD_LEDGER.md` §2 |
+| W5 settings persistence verification | **EXECUTED (agent half)** — code-level inspection recorded: persistence = codeigniter4/settings vendor package (own `settings` table via vendor migration, applied by the same `migrate --all` gate chain; module owns no migration by design — `SettingStoreInterface` docblock). New integration lane drives the vendor `DatabaseHandler` against the real test schema: set → fresh-handler-instance → get (restart semantics), unset, context-qualified `Marketplace.*` keys, and the typed `SettingsService` over a persistent store with audit + cache invalidation. MySQL-specific proof rides the CI migration gate (the phpunit lane is SQLite by design). | `tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php` |
+| W6 owner WAV-01 staging | **OWNER-GATED (unchanged)** — staging load test, quarterly MySQL rehearsal, cron 24h observation, production post-gate, sign-off. | `docs/runbooks/WAV-01-HANDOFF.md` |
+
+## Engagement (implementation audit status: MISSING) — formal disposition
+
+`MISSING` is the **designed** state, not a defect: Engagement is a post-MVP
+inert placeholder (PRD §4.2 scope gate; TRACEABILITY note 2026-12-20; module
+README declares INERT with activation steps). Wishlist/reviews/follow stay
+deferred until the PO opens an engagement scope; do not re-flag as an MVP gap
+without a fresh PRD scope change. Recorded in `docs/SDD_LEDGER.md` change log.
+
+## Superseded-history note
+
+Historical audit claims from 2026-12-18/19 documents under `docs/external/`
+predating the wave-3 remediation are superseded by the implementation
+evidence in `docs/audit/implementation/` and by 34 consecutive green CI runs.
+Dead links to the 35 purged historical failure runs resolve to
+`docs/history/ACTIONS-FAILURE-ARCHIVE-2026-12-21.json`.

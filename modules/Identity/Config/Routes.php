@@ -19,16 +19,20 @@ use CodeIgniter\Router\RouteCollection;
 // --------------------------------------------------------------------
 $routes->group('auth', ['filter' => 'noauth'], static function (RouteCollection $routes): void {
     $routes->get('register', '\Modules\Identity\Presentation\Auth\RegisterController::show', ['as' => 'auth-register']);
-    $routes->post('register', '\Modules\Identity\Presentation\Auth\RegisterController::attempt', ['as' => 'auth-register-action']);
+    // Rate limit per PRD §14.1 (session-13 security harness): 10 attempts / 60 s
+    $routes->post('register', '\Modules\Identity\Presentation\Auth\RegisterController::attempt', ['as' => 'auth-register-action', 'filter' => 'ratelimit:10,60']);
 
     $routes->get('login', '\Modules\Identity\Presentation\Auth\LoginController::show', ['as' => 'auth-login']);
-    $routes->post('login', '\Modules\Identity\Presentation\Auth\LoginController::attempt', ['as' => 'auth-login-action']);
+    // Rate limit per PRD §14.1 (session-13 security harness): 10 attempts / 60 s
+    $routes->post('login', '\Modules\Identity\Presentation\Auth\LoginController::attempt', ['as' => 'auth-login-action', 'filter' => 'ratelimit:10,60']);
 
     $routes->get('forgot', '\Modules\Identity\Presentation\Auth\ForgotPasswordController::show', ['as' => 'auth-forgot']);
-    $routes->post('forgot', '\Modules\Identity\Presentation\Auth\ForgotPasswordController::attempt', ['as' => 'auth-forgot-action']);
+    // Rate limit per PRD §14.1 (session-13 security harness): 10 attempts / 60 s
+    $routes->post('forgot', '\Modules\Identity\Presentation\Auth\ForgotPasswordController::attempt', ['as' => 'auth-forgot-action', 'filter' => 'ratelimit:10,60']);
 
     $routes->get('reset', '\Modules\Identity\Presentation\Auth\ResetPasswordController::show', ['as' => 'auth-reset']);
-    $routes->post('reset', '\Modules\Identity\Presentation\Auth\ResetPasswordController::attempt', ['as' => 'auth-reset-action']);
+    // Rate limit per PRD §14.1 (session-13 security harness): 10 attempts / 60 s
+    $routes->post('reset', '\Modules\Identity\Presentation\Auth\ResetPasswordController::attempt', ['as' => 'auth-reset-action', 'filter' => 'ratelimit:10,60']);
 });
 
 // --------------------------------------------------------------------
@@ -59,6 +63,7 @@ $routes->group('account', ['filter' => 'session'], static function (RouteCollect
     $routes->post('', '\Modules\Identity\Presentation\Account\ProfileController::update', ['as' => 'account-profile-update']);
 
     // AUTH-002: self-service verification-email resend (session-owned
-    // recipient — the actor id never comes from input).
-    $routes->post('verify', '\Modules\Identity\Presentation\Account\ResendVerificationController::resend', ['as' => 'account-verify-resend']);
+    // recipient — the actor id never comes from input). Rate limited per
+    // PRD §14.1 "sensitive actions" (session-13 security harness): 10 / 60 s.
+    $routes->post('verify', '\Modules\Identity\Presentation\Account\ResendVerificationController::resend', ['as' => 'account-verify-resend', 'filter' => 'ratelimit:10,60']);
 });

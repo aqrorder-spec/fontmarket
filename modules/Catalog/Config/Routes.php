@@ -39,8 +39,9 @@ $routes->group('catalog', ['namespace' => 'Modules\Catalog\Presentation'], stati
     // §6.12 specimen interaction beacon (CAT-005 engagement side): POST
     // only; CSRF validated by the global filter (the page embeds the
     // session-stable hash — Security::$tokenRandomize = false); the
-    // controller whitelists product_id + control kind.
-    $routes->post('specimens/interaction', 'SpecimenController::interaction', ['as' => 'catalog-specimens-interaction']);
+    // controller whitelists product_id + control kind. Rate limited per
+    // SECURITY-HARNESS layer F (session-13): 30 beacons / 60 s.
+    $routes->post('specimens/interaction', 'SpecimenController::interaction', ['as' => 'catalog-specimens-interaction', 'filter' => 'ratelimit:30,60']);
 });
 
 // --------------------------------------------------------------------

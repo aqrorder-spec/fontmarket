@@ -42,7 +42,10 @@ $routes->group(
     'account/downloads',
     ['filter' => 'session', 'namespace' => 'Modules\Delivery\Presentation'],
     static function ($routes): void {
-        $routes->post('(:num)', 'DownloadsController::request/$1', ['as' => 'delivery-request']);
+        // Rate limited per PRD §14.1 "sensitive actions" (session-13
+        // security harness): 20 grant requests / 60 s per entitlement path
+        // (each (:num) path holds its own bucket).
+        $routes->post('(:num)', 'DownloadsController::request/$1', ['as' => 'delivery-request', 'filter' => 'ratelimit:20,60']);
 
         $routes->get('(:num)/latest', 'DownloadsController::stream/$1', ['as' => 'delivery-stream']);
     }

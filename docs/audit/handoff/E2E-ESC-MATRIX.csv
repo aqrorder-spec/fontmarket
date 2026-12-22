@@ -1,0 +1,27 @@
+Area,Scenario,Expected result,Evidence type,Priority
+Auth,Anonymous GET protected creator/admin route,Redirect/401/403 per route contract; no data,Feature test,P0
+AuthZ,Authenticated user without permission mutates resource,403; no DB state change,Feature + integration,P0
+IDOR,Creator A reads/updates Creator B asset/product,404/403; no data leakage or mutation,Feature test,P0
+IDOR,Buyer A reads Buyer B order/receipt/entitlement,404/403; no data leakage,Feature test,P0
+CSRF,Browser POST without token,Rejected; state unchanged,Feature test,P0
+Webhook,Webhook without/with invalid signature,Rejected; no payment/order mutation,Feature test,P0
+Webhook,Same valid provider event replayed,Exactly one financial state transition,Integration test,P0
+Payment,Valid signature but wrong amount/currency/order ref,Rejected/quarantined; no entitlement,Integration test,P0
+Asset,Upload spoofed MIME/double extension/path traversal,Rejected; remains quarantined or absent,Feature test,P0
+Asset,Scanner error/timeout/unknown verdict,Never transitions to ready,Unit + integration,P0
+Delivery,Download without entitlement/expired grant,Denied; no private object URL leaked,Feature test,P0
+Secrets,"Exception/log contains token, password, webhook secret or signed URL",Redacted,Unit + log assertion,P0
+XSS,Stored HTML/script in catalog/profile/specimen/settings,Rendered as text or sanitized safe markup,Feature test,P1
+SQLi,Search/filter/sort/page values contain SQL payload,Bound/allowlisted; no query structure change,Feature test,P1
+Abuse,Login/reset/register/download/specimen rate limit,429/throttle per policy; no service crash,Feature test,P1
+Headers,Production response headers and session cookie flags,Expected hardening headers and secure cookie flags,Staging smoke,P1
+Pagination,"Huge, negative, malformed page/perPage",Clamped/rejected; bounded query,Unit + feature,P1
+Pagination,Rows share identical created_at timestamps,Stable order with unique tie-breaker,Integration test,P1
+Consistency,Order paid but entitlement absent/duplicated,Invariant violation detectable and reconciled,Integration test,P0
+Consistency,Finance ledger debit/credit imbalance,Invariant assertion fails,Unit + integration,P0
+Settings,Unauthorized setting update / invalid type,403 / validation error; no persistence,Feature + integration,P1
+Settings,Valid setting update survives process restart,Persisted value and audit record visible,MySQL integration,P1
+Runtime,Unsafe storage/scanner in production boot (web and CLI),Boot blocked unless explicit documented acknowledgement,Process-level test,P0
+Observability,Analytics beacon failure,Page flow unaffected; event failure observable,Feature test,P2
+Ops,Restore database backup into clean MySQL,Migration/history/schema gates and smoke pass,Owner staging evidence,P0
+Ops,Scheduled worker/cron executes,Expected queue/sweep effects observed over 24h,Owner staging evidence,P1

@@ -20,3 +20,4 @@
 | [ADR-17](ADR-0017-composer-lock-committed.md) | Commit composer.lock for reproducible CI/deployments | ACCEPTED (2026-12-20, ERN-9) |
 | [ADR-18](ADR-0018-cache-aside-file-handler-redis-swap.md) | Cache-aside over the framework cache; file handler MVP, Redis swap at deploy time | ACCEPTED (2026-12-20, Phase-6/PRD §15.2) |
 | [ADR-19](ADR-0019-coupon-promotion-mkt.md) | Coupon/promotion MKT scope: coupon core only, platform-funded order-level discount, redemption at placement | ACCEPTED (2026-12-21, Phase-6/PRD §6.10) |
+| [ADR-20](ADR-0020-route-filter-rate-limiting.md) | Route-filter rate limiting (token bucket, per-ip+path keys, tunable engineering defaults) on the PRD §14.1 abuse surfaces | ACCEPTED (2026-12-22, session-13 security harness) |

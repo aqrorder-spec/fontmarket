@@ -117,6 +117,24 @@ abstract class TestCase extends CIUnitTestCase
         \Config\Services::resetSingle('authorizer');
         \Config\Services::resetSingle('actorContext');
 
+        // Rate-limit isolation (session-13 security harness): every test
+        // starts with CLEAN throttle buckets. The throttler + its (Mock)
+        // cache are PROCESS-shared, so buckets would otherwise accumulate
+        // ACROSS test classes and throttle legitimate later lanes (an
+        // identity-flow run legitimately registers ~10 users through the
+        // same ip+path key). Production semantics are untouched — this
+        // only resets test-lane state, and only the throttler_* keys.
+        \Config\Services::resetSingle('throttler');
+        $testCache = service('cache');
+        if ($testCache instanceof \CodeIgniter\Test\Mock\MockCache) {
+            $throttleKeys = new \ReflectionProperty($testCache, 'cache');
+            foreach (array_keys($throttleKeys->getValue($testCache)) as $rawKey) {
+                if (\is_string($rawKey) && \str_starts_with($rawKey, 'throttler_')) {
+                    $testCache->delete($rawKey);
+                }
+            }
+        }
+
         // Deterministic clock injection seam for domain services under test.
         \Config\Services::clock(false);
 
