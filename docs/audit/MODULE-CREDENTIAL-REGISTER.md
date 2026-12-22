@@ -1,4 +1,4 @@
-# Module Credential Register (session 14; session-15 update; session-16 re-verification)
+# Module Credential Register (session 14; session-15 update; session-16 re-verification; session-17 note)
 
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22) + session-15 update (owner order
@@ -14,7 +14,12 @@
 > `359fc72` (1165/4837 + Security 212/634) — zero secret values in
 > tree RE-VERIFIED this session (no `.env` committed); every name row
 > below re-checked against the landed adapters
-> (SESSION-16-RECONCILIATION §3).
+> (SESSION-16-RECONCILIATION §3). **Session-17 note**: the checkout
+> payment-route preflight (ADR-0025) requires NO new credential — the
+> capability lookup reads the adapters' own declared currency lists
+> with no credentials, no transport, and no OAuth token; the zero-secrets
+> posture is unchanged at the session-17 code-carrying run `50965150340`
+> @ `9d498ce`.
 >
 > Rule enforced: every credential below is recorded as a NAME + owner +
 > lifecycle stage. **Session-15 change:** the REAL adapter env names for

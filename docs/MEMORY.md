@@ -431,3 +431,51 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   no-redirect, then fetch the Location blob URL WITHOUT the auth header
   (a 401 "Server failed to authenticate" from the blob endpoint means
   the Authorization header leaked onto the signed URL).
+
+## Session 17 — checkout payment-route safety facts worth remembering
+
+- **Move refusals EARLIER, never bypass them**: the session-16 F-1 fix
+  (PayPal x IDR orphaned orders) landed as a PRE-ORDER preflight — a
+  new additive seam (`ProviderCapabilityQueryInterface`) consulted
+  between the money floor and `placeOrder`. The discipline that made
+  this safe: the capability map lives in `DatabaseProvider` beside the
+  adapter registry it mirrors (registering an adapter = declaring its
+  capability set in the same change), the marketplace floor is
+  re-asserted first (same gate as `InitiatePayment` 2b), and the
+  provider-side check inside `createPayment` STAYS as the second belt.
+- **A feature lane's crash poisons the whole suite process**: one
+  mid-request ErrorException (an unguarded view key,
+  `product_display_name` on session.php:68) cascaded 31 failures into
+  later lanes (Identity/License/Search/Settings/Promotion) through
+  shared process state. When a new HTTP lane fails, read the cascade
+  START, not just the victim lanes — and fix the trigger. Also: stage
+  the FULL `CartItemView::toArray` shape in checkout snapshots; the
+  landing view renders `product_display_name` with NO null guard.
+- **Shield user staging in tests**: Shield's real `users` table keeps
+  email in `auth_identities` — a test-added `users.email` column is
+  never populated by Shield's `save()`, so email-column lookups always
+  miss and fixed usernames collide `UNIQUE(username)`. FRESH
+  random-suffix user per test is the safe pattern (Analytics lane);
+  users are never truncated (base TestCase policy).
+- **`failOnRisky` is enforced in this repo** — pure-acceptance tests
+  (a void method that must simply not throw) need
+  `self::expectNotToPerformAssertions()` or they fail the suite.
+- **TestResponse::assertSee/assertDontSee's second argument is an
+  element SELECTOR**, not a comment — passing prose there makes
+  DOMParser choke ("length on false"). Keep single-argument form for
+  whole-page text assertions.
+- **CI4 services are process-cached**: `Services::$shared` survives
+  across tests; env changes only affect SHARED instances built lazily
+  AFTER them. A lane that switches `payment.provider` mid-suite must
+  (a) re-resolve the shared seam with `$fresh=true` AND (b) restore +
+  re-resolve in tearDown — and (c) tolerate the fail-closed refusal
+  when the new provider id is unregistered (the rebuild itself throws
+  `GatewayUnavailable` from the adapter registry).
+- **Exception-translation must cover ALL resolution points**: the
+  confirm path can throw `GatewayUnavailable` at THREE places — the
+  pre-order preflight (translated in the use case), the post-placement
+  handoff (translated in the use case), and the SEAM RESOLUTION while
+  `confirmCheckout()` itself is being built (raw — caught only at the
+  controller's generic arm until session 17 fixed it). The full-stack
+  HTTP lane caught this real defect; unit lanes with fakes never see
+  resolution-time failures.

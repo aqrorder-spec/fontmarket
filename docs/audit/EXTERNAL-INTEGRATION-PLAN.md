@@ -1,14 +1,18 @@
-# External Integration Plan (session 15)
+# External Integration Plan (session 15; sessions 16–17 updates)
 
 > Owner order: "Fontmarket — Owner Decisions, Production Integration &
 > Release Readiness" (2026-12-22). Confirmed decisions implemented
 > here: **DEC-006 = PayPal** (ADR-0021), **storage = AWS S3 + local
 > ClamAV** (ADR-0022/ADR-0023), **currencies = IDR/USD** (ADR-0024).
 > Code baseline: session-15 batch `1173b12` + CI-fix `359fc72`;
-> current green evidence run `50946738866` @ `359fc72` (main suite
-> 1165/4837 + Security 212/634). Session-16 reconciliation note:
-> implementation claims below re-verified against code this session
-> (SESSION-16-RECONCILIATION §3).
+> current green evidence run `50965150340` @ `9d498ce` (session-17
+> checkout payment-route safety batch — main suite 1186/4933 +
+> Security 228/701; the session-16 baseline was `50946738866` @
+> `359fc72` with 1165/4837 + Security 212/634). Session-16
+> reconciliation note: implementation claims below re-verified against
+> code that session (SESSION-16-RECONCILIATION §3). Session-17 note:
+> the IDR consequences + owner IDR-flow steps below are refreshed to
+> the pre-order refusal posture (ADR-0025).
 >
 > Evidence tiers used below (never blurred):
 > - **MOCK-CONTRACT** — automated, in CI: adapter request/response
@@ -50,21 +54,27 @@ PayPal's official REST currency list
 IDR**. Consequences (enforced in code, no invented policy):
 
 - USD orders: PayPal route fully implemented; sandbox-verifiable.
-- IDR orders: `createPayment` refuses with
-  `UnsupportedCurrency::forProvider` BEFORE any provider call — the
-  order stays unpaid, correctly. **TBD DEC-IDR-PAYMENT-ROUTE** (owner
-  decision, options stated in ADR-0021 §3; never invented by the
-  agent).
-- Session-16 flow audit (observable behavior, code-traced): the order
-  IS placed first (`ConfirmCheckout` step 7/8) and payment initiation
-  then refuses (step 9); no payment attempt row is persisted; the
-  order remains `pending_payment` (unpaid, eventually reaped by
-  `order:expire`); the checkout session stays pre-confirm so the
-  buyer can retry (idempotent placement returns the SAME order). The
-  buyer-facing flash is the GENERIC "Confirming your order failed.
-  Please try again." — the accurate reason (currency/provider) lands
-  in `writable/logs/` only (finding F-1, tied to DEC-IDR-PAYMENT-ROUTE;
-  see SESSION-16-RECONCILIATION §5).
+- IDR orders: the capability is checked at the PRE-ORDER preflight —
+  `ConfirmCheckout` consults `ProviderCapabilityQueryInterface`
+  (session-17, ADR-0025) BEFORE placing the order, and the route is
+  refused with `PaymentRouteRefused` (buyer-safe: names the currency,
+  no order placed, nothing charged) — NO order row and NO provider
+  call. The provider-side gate inside `createPayment` remains as the
+  second belt. **TBD DEC-IDR-PAYMENT-ROUTE** (owner decision, options
+  stated in ADR-0021 §3; never invented by the agent).
+- Session-17 observable behavior (CI-proven by
+  `CheckoutConfirmPaymentRouteTest`): the confirm of an IDR cart under
+  `payment.provider=paypal` is refused BEFORE any order row exists —
+  no order, no payment attempt, the checkout session stays
+  `initiated` (retry-safe), and the buyer sees the currency-specific
+  flash ("Payment in IDR is not available through the payment provider
+  configured for this store. No order was placed and you have not
+  been charged.") with the accurate reason in `writable/logs/` only.
+  A misconfigured/unknown provider id is likewise refused pre-order
+  ("The payment provider is not available for this store right
+  now."). [Supersedes the session-16 flow audit's "order placed then
+  payment refused" observation — F-1 remedied at the pre-order
+  layer.]
 
 ### OWNER-SANDBOX steps (PayPal) — exact procedure
 
@@ -186,10 +196,10 @@ IDR**. Consequences (enforced in code, no invented policy):
 
 ### OWNER verification steps
 
-- IDR flow: price a product in IDR → cart → checkout → order placed
-  (amounts in IDR minor units) → payment initiation refuses with
-  `UnsupportedCurrency` while DEC-IDR-PAYMENT-ROUTE is open (expected
-  fail-closed behavior, not a bug).
+- IDR flow: price a product in IDR → cart → checkout → confirm
+  REFUSED pre-order (no order row; buyer-safe flash; checkout session
+  stays `initiated`) while DEC-IDR-PAYMENT-ROUTE is open (expected
+  fail-closed behavior, not a bug — session-17 ADR-0025 posture).
 - USD flow: full USD order → PayPal sandbox payment → webhook →
   `paid` (once §1 sandbox steps are done).
 - Mismatch drill: tamper the amount in a signed webhook replay →

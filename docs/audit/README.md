@@ -42,6 +42,28 @@ rows whose tests landed with this session, the follow-up run recorded in
 | W5 settings persistence verification | **EXECUTED (agent half)** — code-level inspection recorded: persistence = codeigniter4/settings vendor package (own `settings` table via vendor migration, applied by the same `migrate --all` gate chain; module owns no migration by design — `SettingStoreInterface` docblock). New integration lane drives the vendor `DatabaseHandler` against the real test schema: set → fresh-handler-instance → get (restart semantics), unset, context-qualified `Marketplace.*` keys, and the typed `SettingsService` over a persistent store with audit + cache invalidation. MySQL-specific proof rides the CI migration gate (the phpunit lane is SQLite by design). | `tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php` |
 | W6 owner WAV-01 staging | **OWNER-GATED (unchanged)** — staging load test, quarterly MySQL rehearsal, cron 24h observation, production post-gate, sign-off. | `docs/runbooks/WAV-01-HANDOFF.md` |
 
+## Session-17 checkout payment-route safety (fixes the Session-16 finding F-1; ADR-0025)
+
+> Code batch (application code + regression lanes): commits `5aba5ca`
+> (the seam + preflight + buyer-safe failures + tests) → `1cbbbdd` /
+> `8960f7d` / `1cd7916` / `9d498ce` (the honest-debugging fixes found
+> by the new lanes — full root-cause register in PROGRESS session 17).
+> Current code-carrying run: `50965150340` @ `9d498ce` (main suite
+> 1186/4933 + Security 228/701, gates 31/18/64/81/109 unchanged,
+> composer audit exit 0, vite build green); three intermediate failing
+> runs (`50959887123`/`50962714457`/`50963448598`) kept as history.
+> DEC-IDR-PAYMENT-ROUTE stays OPEN; the ladder is unchanged.
+
+| Document | Session-17 change |
+|---|---|
+| `ADR-0025` | **NEW** — the pre-order payment-route capability preflight decision record (seam semantics, capability-map home, never-a-conversion rule, the three refusal surfaces) |
+| `OWNER-VERIFICATION-CHECKLIST.md` | §A credential-free line now distinguishes the 11 credential-free modules from the 6 harness-verified ones (17 in-MVP CI-VERIFIED counts BOTH, never implying live credential evidence); §B5 expected IDR observables refreshed to the pre-order refusal; header baseline = the session-17 code-carrying run |
+| `MODULE-RELEASE-GATES.md` | header sessions 15–17; G1 refreshed (current code-carrying `50965150340` @ `9d498ce`; tip-run lineage incl. `a8f73a6` + session-17 fix commits; the 3 intermediate failures recorded as history; doc-only runs never counted as new-app-test evidence); Checkout/Payment per-module gate notes record the preflight |
+| `MODULE-COMPLETION-MATRIX.md` | header session-17 baseline; Checkout/Payment rows record the pre-order refusal + the new lanes |
+| `EXTERNAL-INTEGRATION-PLAN.md` | IDR consequences + owner IDR-flow steps refreshed to the pre-order refusal posture |
+| `SESSION-16-RECONCILIATION.md` | session-17 postscript appended (F-1 remedied; the session-16 text preserved as history) |
+| `SDD_LEDGER.md` / `PROGRESS.md` / `README.md` / `MEMORY.md` | session-17 entries: decision-note on DEC-IDR-PAYMENT-ROUTE (refusal half remedied, decision still open), the full push/CI record with the honest failure lineage, the banner + latest-run line, the memory facts |
+
 ## Session-16 audit reconciliation (owner order "Fontmarket — Session 16 Audit Reconciliation & Evidence Consistency")
 
 > Baseline re-established fresh: main @ `236b1b9`; code-carrying run

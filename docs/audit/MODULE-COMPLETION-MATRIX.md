@@ -1,5 +1,17 @@
-# Module Completion Audit Matrix (session 14; session-15 update; session-16 reconciliation)
+# Module Completion Audit Matrix (session 14; sessions 15–17 updates)
 
+> **Session-17 update** (2026-12-22, ADR-0025 — the F-1 remedial code
+> batch): the Checkout/Payment rows' IDR-flow notes are refreshed —
+> an unsupported provider x currency route is now refused at the
+> PRE-ORDER preflight (no order row, no payment attempt, buyer-safe
+> domain message), superseding the session-16 "order placed then
+> payment refused" observation. Current code-carrying evidence run:
+> `50965150340` @ `9d498ce` (1186/4933 + Security 228/701; gates
+> 31/18/64/81/109 unchanged; the 3 intermediate session-17 failing
+> runs are honest history — see PROGRESS session 17). Ladder
+> UNCHANGED: 17 in-MVP modules CI-VERIFIED, Engagement N/A —
+> POST-MVP, COMPLETE = 0; DEC-IDR-PAYMENT-ROUTE stays OPEN.
+>
 > **Owner order**: "MODULE COMPLETION AUDIT — FONTMARKET" (2026-12-22).
 > **Session-15 update** under the owner order "Fontmarket — Owner
 > Decisions, Production Integration & Release Readiness" (2026-12-22):
@@ -73,8 +85,8 @@ ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
 | Search | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI (MySQL FULLTEXT adapter is the REAL MVP engine; SQLite LIKE fallback for tests) | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: staging relevance/perf review (W2); engine swap seam documented (ADR-0009) |
 | Cart | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL repricing/concurrency verification |
 | Order | VERIFIED-CI | TBD on refund policy subset (DEC-012) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Refund policy rides DEC-012 (Finance/Payment) |
-| Checkout | VERIFIED-CI | TBD on guest checkout (DEC-009; auth-only enforced) | VERIFIED-CI | N/A — gateway handoff is Payment's | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | DEC-009 ratification; real-gateway handoff rides Payment |
-| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness; PayPal USD path implemented, IDR path fails closed per PayPal's REST currency list — DEC-IDR-PAYMENT-ROUTE TBD) | VERIFIED-CI (+23 PayPal mock-contract lanes `1173b12`) | PARTIAL-MOCK — real PayPal adapter registered (ADR-0021; mock-labeled contract tests only; sandbox + live evidence owner-gated) | CREDENTIALS-NAMED — `payment.paypal.clientId/clientSecret/webhookId` values owner-set (sandbox first; live explicit base URL) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: PayPal sandbox drills (EXTERNAL-INTEGRATION-PLAN §1); DEC-IDR-PAYMENT-ROUTE decision for IDR orders |
+| Checkout | VERIFIED-CI | TBD on guest checkout (DEC-009; auth-only enforced) | VERIFIED-CI (session-17: pre-order payment-route preflight + buyer-safe refusal vocabulary, full-stack HTTP lane) | N/A — gateway handoff is Payment's | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | DEC-009 ratification; real-gateway handoff rides Payment |
+| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness; PayPal USD path implemented; session-17 preflight: the unsupported-provider×currency route — e.g. PayPal x IDR — is refused BEFORE the order row exists (ADR-0025), buyer-safe message; DEC-IDR-PAYMENT-ROUTE TBD) | VERIFIED-CI (+23 PayPal mock-contract lanes `1173b12`; session-17: ProviderCapabilityQuery verdict matrix + Security-suite fail-closed lanes) | PARTIAL-MOCK — real PayPal adapter registered (ADR-0021; mock-labeled contract tests only; sandbox + live evidence owner-gated) | CREDENTIALS-NAMED — `payment.paypal.clientId/clientSecret/webhookId` values owner-set (sandbox first; live explicit base URL) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: PayPal sandbox drills (EXTERNAL-INTEGRATION-PLAN §1); DEC-IDR-PAYMENT-ROUTE decision for IDR orders |
 | Delivery | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | PARTIAL-MOCK — presign/download contracts of the real S3 adapter proven (mock transport); private-S3 signed-URL/streaming on live storage owner-gated (W3) | rides `asset.s3.*` (owner-gated values) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: delivery presigned-URL drill on staging (EXTERNAL-INTEGRATION-PLAN §2 drill 5) |
 | Finance | VERIFIED-CI | TBD on commission/payout/hold (DEC-008/010/011/012/014); currency support set now gated to IDR/USD at pricing write (ADR-0024) | VERIFIED-CI | N/A in module scope (transfer/reconciliation provider decisions remain owner TBD DEC-011) | provider credentials TBD with DEC-011 decision | MANUAL-REQUIRED | **CI-VERIFIED** | Ratify DEC-008/010/011/014; transfer provider evidence when ratified |
 | Notification | VERIFIED-CI | VERIFIED-CI (fake transport) | VERIFIED-CI | TEST-PRESENT — queue/outbox real (DB driver); email transport is Null sender | **BLOCKED** — SMTP credentials owner-set at deploy | MANUAL-REQUIRED | **CI-VERIFIED** | Real SMTP deliverability + bounce/complaint + queue cron observation (W6) |

@@ -311,3 +311,30 @@ W1/W2/W3/W4/W6 and WAV-01 untouched; DEC-IDR-PAYMENT-ROUTE open.
 Ladder after this session: 17 in-MVP modules CI-VERIFIED, Engagement
 N/A — POST-MVP, COMPLETE = 0 — unchanged from session 15, now with
 every citation pointing at the SAME verified baseline.
+
+## Session-17 postscript (2026-12-22) — finding F-1 remedied at the pre-order layer
+
+This document is the SESSION-16 record and is preserved unchanged above
+(reconcile-not-erase). Session 17 (ADR-0025) executed F-1's remedy
+without closing the underlying owner decision:
+
+- The refusal moved to a PRE-ORDER capability preflight: the NEW
+  additive seam `ProviderCapabilityQueryInterface` (Payment module;
+  frozen contracts untouched) is consulted between the money floor and
+  `placeOrder`, so an unsupported provider x currency route (PayPal x
+  IDR) no longer places the order first — no orphaned `pending_payment`
+  row, no doomed provider call, checkout session stays `initiated`.
+- The buyer-facing flash is now domain-specific and buyer-safe
+  (`PaymentRouteRefused` — names the currency, states no order placed /
+  nothing charged); provider ids + capability lists stay in the log
+  lane. §B5 of the owner checklist records the new expected
+  observables.
+- **DEC-IDR-PAYMENT-ROUTE remains OPEN** — nothing about the route was
+  decided; the fail-closed half simply moved earlier. The session-16
+  F-1 text above is the historical record of the pre-session-17
+  behavior.
+- Session-17 evidence: code-carrying run `50965150340` @ `9d498ce`
+  (1186/4933 + Security 228/701, gates unchanged 31/18/64/81/109,
+  history==inventory); three intermediate failing runs
+  (`50959887123`/`50962714457`/`50963448598`) kept as honest history —
+  see PROGRESS session 17 for the root-cause register.

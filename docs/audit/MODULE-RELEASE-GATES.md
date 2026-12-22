@@ -1,4 +1,4 @@
-# Module Release Gates (session 14; session-15 update)
+# Module Release Gates (session 14; sessions 15–17 updates)
 
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22). Canonical owner handoff remains
@@ -19,12 +19,28 @@
 > per-module gates below are reshaped into the owner drill set of the
 > external integration plan; PayPal's currency capability is CHECKED
 > (IDR NOT on PayPal's REST list → DEC-IDR-PAYMENT-ROUTE opened).
+>
+> **Session-16 changes** (owner order "Session 16 Audit Reconciliation
+> & Evidence Consistency", 2026-12-22): G1's evidence cell re-baselined
+> to the current code-carrying run with the gate manifest independently
+> recounted; the tip-run lineage separated from code-carrying evidence
+> (doc-only runs are board-green lineage, never new-application-test
+> evidence).
+>
+> **Session-17 changes** (2026-12-22, ADR-0025): Checkout's per-module
+> gate note below records the pre-order payment-route capability
+> preflight — a misrouted provider x currency combination can no longer
+> reach placement, so the payment-relevant buyer-facing failure
+> vocabulary is now domain-specific (the release-gate RELEVANT delta:
+> the W4/W6 drill set is unchanged; only the pre-drill fail-closed
+> posture moved earlier). G1 refreshed to the session-17 code-carrying
+> run.
 
 ## 1. Mandatory release conditions (global, all modules)
 
 | # | Condition | Evidence required | Status |
 |---|---|---|---|
-| G1 | CI green at the release SHA: main suite + named Security suite + composer audit record + migration gate chain on MySQL 8.4 + vite build | Actions run ID + SHA (current code-carrying: `50946738866` @ `359fc72` — 1165/4837 + Security 212/634; tip runs green through the doc-only commits `f4bb30f`/`d9ca847`/`236b1b9`; gate manifest re-verified session 16 — see SESSION-16-RECONCILIATION §1; session-14 runs `50930673550`/`50932609291` are historical) | CI-GREEN (agent) |
+| G1 | CI green at the release SHA: main suite + named Security suite + composer audit record + migration gate chain on MySQL 8.4 + vite build | Actions run ID + SHA (current code-carrying: `50965150340` @ `9d498ce` — session-17 checkout payment-route safety batch: 1186/4933 + Security 228/701; previous code-carrying `50946738866` @ `359fc72` — 1165/4837 + Security 212/634; gate manifest re-verified session 16 and unchanged session 17 — 31 files / 18 namespaces / 64 tables / 81 FK / 109 unique / history==inventory; tip runs green through the doc-only commits `f4bb30f`/`d9ca847`/`236b1b9`/`a8f73a6` and the session-17 fix commits `1cbbbdd`/`8960f7d`/`1cd7916`; the three session-17 intermediate failing runs `50959887123`/`50962714457`/`50963448598` are kept as honest history — doc-only and intermediate runs are NEVER counted as new-application-test evidence; session-14 runs `50930673550`/`50932609291` are historical) | CI-GREEN (agent) |
 | G2 | `composer install --no-dev` from the committed `composer.lock` (ADR-0017) + `php spark list` install-gate probe (ADR-0014) | deploy log | MANUAL-REQUIRED (owner, W6) |
 | G3 | `php spark migrate --all` + `migrations:gate inventory\|pre\|post` green (expected 31 files / 18 namespaces / 64 tables / 81 FK / 109 unique / history==inventory) + `migrate:status` no-pending + `RolePermissionSeeder` | gate output archived | MANUAL-REQUIRED (owner, W6) |
 | G4 | `.env` production set: `CI_ENVIRONMENT=production`, `database.default.*`, `email.SMTP*` | deploy checklist | MANUAL-REQUIRED (owner, W6) |
@@ -47,8 +63,8 @@
 | Search | Staging relevance/perf review on production data | W2 owner |
 | Cart | Production-MySQL repricing/concurrency verification | W6 owner |
 | Order | Refund policy rides DEC-012 (Payment/Finance) | TBD (owner PO) |
-| Checkout | DEC-009 guest-checkout ratification; real-gateway handoff rides Payment W4 | TBD (owner PO) |
-| Payment | PayPal sandbox drills green (checkout round-trip, webhook verified/duplicate/tampered, refund) — then live base URL + live app verification when going live; **DEC-IDR-PAYMENT-ROUTE decided before live commerce** (IDR is not on PayPal's REST currency list — checked 2026-12-22) | **W4 (drills + PO)** |
+| Checkout | DEC-009 guest-checkout ratification; real-gateway handoff rides Payment W4. Session-17 (ADR-0025): the pre-order payment-route capability preflight refuses misrouted provider x currency combinations BEFORE placement — a buyer-safe refusal vocabulary is now on the confirm surface (nothing for the owner to verify that was not already CI-proven; the W4/W6 drill set is unchanged) | TBD (owner PO) |
+| Payment | PayPal sandbox drills green (checkout round-trip, webhook verified/duplicate/tampered, refund) — then live base URL + live app verification when going live; **DEC-IDR-PAYMENT-ROUTE decided before live commerce** (IDR is not on PayPal's REST currency list — checked 2026-12-22; session-17's ADR-0025 preflight moved the refusal to the pre-order layer and is the fail-closed half — the route decision remains the owner's) | **W4 (drills + PO)** |
 | Delivery | Presigned download drill on staging storage (EXTERNAL-INTEGRATION-PLAN §2 drill 5) + TTL behavior observed | **W3 (drill)** |
 | Finance | DEC-008/010/011/012/014 ratifications + real transfer/reconciliation provider evidence | **W4 (policy + provider)** |
 | Notification | Real SMTP deliverability + bounce/complaint observability + cron observation | W6 owner |

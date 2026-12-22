@@ -1,14 +1,19 @@
-# Owner Verification Checklist (session 15; session-16 reconciliation)
+# Owner Verification Checklist (session 15; session-16 reconciliation; session-17 update)
 
 > Final verification packet for the owner, per the owner order
 > "Fontmarket — Owner Decisions, Production Integration & Release
 > Readiness" (2026-12-22), §10. Every agent-side (GitHub-verifiable)
-> box in **Section A** is closed with recorded CI evidence at main
-> `359fc72` (green run `50946738866` — the `1173b12` run `50945591405`
-> is the recorded failure history; citation corrected session 16).
-> Sections B–D are owner-only: the agent does NOT check them on the owner's
-> behalf; they exist so the owner can execute and initial each item
-> exactly once, with the expected result and the evidence to record.
+> box in **Section A** is closed with recorded CI evidence at the current
+> code-carrying run `50965150340` @ `9d498ce` (session-17 checkout
+> payment-route safety batch — 1186/4933 + Security 228/701; the
+> session-16 baseline was `50946738866` @ `359fc72` with 1165/4837 +
+> Security 212/634; the `1173b12` run `50945591405` remains the recorded
+> failure history). Sections B–D are owner-only: the agent does NOT
+> check them on the owner's behalf; they exist so the owner can execute
+> and initial each item exactly once, with the expected result and the
+> evidence to record. Session-17 update (ADR-0025): §B5's expected IDR
+> observables below are refreshed to the pre-order refusal behavior —
+> the IDR order is NO LONGER placed before the refusal.
 > Companion documents: `docs/audit/EXTERNAL-INTEGRATION-PLAN.md`
 > (exact procedures), `docs/audit/MODULE-RELEASE-GATES.md` (gates),
 > `docs/runbooks/WAV-01-HANDOFF.md` (deploy/ops runbook set),
@@ -23,12 +28,20 @@
   passthrough, Money precision, currency allowlist)
 - [x] Authorization and permission checks verified — Security testsuite
   green in CI (authz/IDOR lanes per module; named suite step)
-- [x] All credential-free module flows completed — 17 in-MVP modules
-  CI-VERIFIED with the fake/local harness (session-14 matrix, unchanged
-  in the session-15 update where superseded)
+- [x] All credential-free module flows completed — the **11
+  credential-free modules** (Creator, License, Catalog, Search, Cart,
+  Order, Checkout, Analytics, Promotion, Admin, Settings — see
+  MODULE-CREDENTIAL-REGISTER §4) are CI-VERIFIED on their applicable
+  lanes through the suite's real DB drivers; the remaining 6 in-MVP
+  modules (Identity+Notification on shared platform SMTP, Payment,
+  Asset, Delivery, Finance) are equally CI-VERIFIED but through the
+  fake/local harness — their REAL credential values are owner-set at
+  deploy and their live integration evidence is §B–§C below. The
+  "17 in-MVP modules CI-VERIFIED" summary (session-14 matrix) counts
+  BOTH groups and never implies live credential evidence.
 - [x] All applicable automated tests passing — full suite + Security
   suite + migration gate chain + composer audit record + vite build
-  at the baseline commit (see PROGRESS session 15 for the run)
+  at the baseline commit (see PROGRESS session 17 for the run)
 - [x] Database migrations verified — migration gate chain (inventory /
   pre / post / status no-pending) is a CI step; no new migration this
   session (schema untouched by the integration batch)
@@ -71,19 +84,24 @@
   quarantined in `scanning` (never silently passed). Procedure: §3.
   Evidence: `asset_scan_results` rows, freshclam log, drill outcomes.
 - [ ] **B5. IDR and USD payment behavior verified** — USD pays through
-  PayPal sandbox (B1); IDR order payment initiation refuses
-  (fail-closed behavior while DEC-IDR-PAYMENT-ROUTE is open).
-  Observable per the session-16 flow audit: with
-  `payment.provider=paypal`, confirming an IDR cart PLACES the order
-  (stays `pending_payment`, no payment attempt row persisted, retry
-  safe via idempotent placement) and the buyer sees the generic flash
-  "Confirming your order failed. Please try again."; the accurate
-  reason (`UnsupportedCurrency … not supported by payment provider
-  "paypal"`, wrapped in `GatewayUnavailable`) lands in
-  `writable/logs/` only. Evidence: both order numbers + the IDR
-  refusal log line. (The generic flash is the current design — finding
-  F-1; buyer-facing wording is tied to the owner's
-  DEC-IDR-PAYMENT-ROUTE choice, not pre-decided by code.)
+  PayPal sandbox (B1); IDR checkout confirmation is REFUSED before the
+  order exists (fail-closed behavior while DEC-IDR-PAYMENT-ROUTE is
+  open; session-17 ADR-0025 moved the refusal to the PRE-ORDER layer).
+  Observable per the session-17 code (CI-proven by
+  CheckoutConfirmPaymentRouteTest): with `payment.provider=paypal`, the
+  confirm of an IDR cart is REFUSED BEFORE any order row exists — NO
+  order row, NO payment attempt row, the checkout session stays
+  `initiated`, and the buyer sees the currency-specific flash
+  "Payment in IDR is not available through the payment provider
+  configured for this store. No order was placed and you have not been
+  charged." with NO provider ids or capability lists in the page (the
+  accurate refusal detail lands in `writable/logs/` only). A
+  misconfigured/unknown provider id is likewise refused pre-order with
+  "The payment provider is not available for this store right now."
+  Evidence to record: the IDR session ref + the refusal log line + the
+  checkout session row's `initiated` status. (Session-16 F-1's
+  post-placement IDR refusal — order placed then payment refused — is
+  superseded by this behavior; the route decision remains the owner's.)
 - [ ] **B6. External failure scenarios tested** — S3 wrong credentials
   (fail-closed exception), clamd outage (quarantine posture), PayPal
   transport failure during create (attempt not persisted as paid);
