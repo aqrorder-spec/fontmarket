@@ -292,9 +292,11 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
 
     private function insertUser(): int
     {
+        // The production users schema (Shield) carries NO email column
+        // (emails live in auth_identities; users.email exists only on the
+        // SQLite test lane's staging shim) — insert the minimal real row.
         db()->table('users')->insert([
-            'id'    => null,
-            'email' => 'conc-' . uniqid('', true) . '@example.test',
+            'username' => 'conc-' . substr(uniqid('', true), 0, 25),
         ]);
 
         return (int) db()->insertID();
