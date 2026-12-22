@@ -1,0 +1,439 @@
+# Module Completion Audit Matrix (session 14)
+
+> **Owner order**: "MODULE COMPLETION AUDIT — FONTMARKET" (2026-12-22).
+> **Audit baseline**: repository main @ `497e2ec` (tip == remote main, tracked
+> tree clean). CI evidence runs: tip run **`50932609291`** (`497e2ec`,
+> `success`, 2026-12-22T00:12Z) and the code-carrying run
+> **`50930673550`** (`6b4d3e8`, `success`: main suite **1093 tests / 4637
+> assertions / 0E/0F on MySQL 8.4**, Security testsuite **209/625**, composer
+> audit exit 0, migration gate chain green — 31 files / 64 tables / 81 FK /
+> 109 unique / history==inventory — vite build green). Flow-matrix
+> ingest-baseline: `50824470965` (`24c1842`, 1075/4563).
+> **Method**: code-level inspection (routes → controllers → application
+> commands/queries → domain → infrastructure → migrations), NOT directory or
+> class existence; every flow traced entry-point → persistence → side
+> effects; tests matched per flow and verified as members of the CI suites
+> that ran green above. Authoritative requirement source: `docs/PRD-v2.2.md`
+> + approved PO decisions (ADR-0019 coupon core, WAV-01/02 waivers) + ADR
+> register `docs/ADR/`.
+>
+> **Completion policy (user-specified, enforced)**: a module is COMPLETE only
+> when required behavior is *proven* — code + business flows meeting PRD
+> acceptance, tests green in CI, real provider integration verified where
+> applicable, credentials safely configured, staging/production checks
+> passed, and owner approval recorded. Green CI alone NEVER implies COMPLETE.
+> Post-MVP modules are "N/A — POST-MVP", never COMPLETE. Deferred provider
+> integrations are "BLOCKED — OWNER-GATED", never COMPLETE.
+
+## 1. Summary matrix (18 modules × six dimensions)
+
+Dimension keys: A = code completeness, B = business-flow completeness,
+C = test coverage, D = provider integration, E = credentials,
+F = production readiness. Statuses use ONLY the audit vocabulary
+(`VERIFIED-CI` / `TEST-PRESENT` / `CODE-ONLY` / `MANUAL-REQUIRED` /
+`BLOCKED` / `TBD` / `N/A` / `MISSING`); overall status uses ONLY the module
+ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
+`INTEGRATION-VERIFIED` / `STAGING-VERIFIED` / `OWNER-VERIFIED` / `COMPLETE`).
+
+| Module | A Code | B Business flow | C Tests | D Provider | E Credentials | F Prod-readiness | Overall | Primary blocker / owner action |
+|---|---|---|---|---|---|---|---|---|
+| Identity | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | TEST-PRESENT (auth: Shield real; email: Null sender) | N/A — module owns no secret; rides platform SMTP | MANUAL-REQUIRED | **CI-VERIFIED** | W1 owner half: MFA E2E enrollment, staging header/cookie verification, secret scanning |
+| Creator | VERIFIED-CI | VERIFIED-CI (payout EXECUTION = Finance) | VERIFIED-CI | N/A — no external provider in module scope | N/A — payout info stored encrypted-at-rest only | MANUAL-REQUIRED | **CI-VERIFIED** | KYC policy DEC-014; payout execution gated on Finance DEC-011 |
+| License | VERIFIED-CI | TBD on revocation/taxonomy policy (DEC-012/013) | VERIFIED-CI | N/A — no external provider | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner ratifies DEC-012 refund/revocation + DEC-013 taxonomy; no policy invented in code |
+| Catalog | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A — reads own DB; no provider | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: moderation ops + staging pagination/cache verification (W2) |
+| Asset | VERIFIED-CI | VERIFIED-CI (lifecycle w/ fakes) | VERIFIED-CI | **BLOCKED** — real S3 + real AV owner-gated (W3); local adapter + NoopScanner are test/dev-only; prod boots fail-closed | **BLOCKED** — S3 credential set TBD with W3 | MANUAL-REQUIRED | **CI-VERIFIED** (fake/local harness) | W3: provider + credentials + `FONTMARKET_ACK_UNSAFE_POSTURE` removal |
+| Search | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI (MySQL FULLTEXT adapter is the REAL MVP engine; SQLite LIKE fallback for tests) | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: staging relevance/perf review (W2); engine swap seam documented (ADR-0009) |
+| Cart | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL repricing/concurrency verification |
+| Order | VERIFIED-CI | TBD on refund policy subset (DEC-012) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Refund policy rides DEC-012 (Finance/Payment) |
+| Checkout | VERIFIED-CI | TBD on guest checkout (DEC-009; auth-only enforced) | VERIFIED-CI | N/A — gateway handoff is Payment's | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | DEC-009 ratification; real-gateway handoff rides Payment |
+| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness) | VERIFIED-CI | **BLOCKED** — only `FakePaymentGateway` registered; any other `payment.provider` throws `GatewayUnavailable`; real adapter + sandbox owner-gated | **BLOCKED** — gateway merchant/webhook credentials TBD with DEC-006 | MANUAL-REQUIRED | **CI-VERIFIED** (fake harness) | DEC-006 provider choice → real adapter implementation + sandbox evidence (W4) |
+| Delivery | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | **BLOCKED** — real private object storage + signed URL/streaming need staging (W3) | **BLOCKED** — rides S3 credential set (W3) | MANUAL-REQUIRED | **CI-VERIFIED** | W3 storage + streaming staging proof |
+| Finance | VERIFIED-CI | TBD on commission/currency/payout/hold (DEC-008/010/011/012/014) | VERIFIED-CI | **BLOCKED** — external transfer/reconciliation needs provider | **BLOCKED** — provider credentials TBD | MANUAL-REQUIRED | **CI-VERIFIED** | Ratify DEC-008/010/011/014; provider evidence for transfers |
+| Notification | VERIFIED-CI | VERIFIED-CI (fake transport) | VERIFIED-CI | TEST-PRESENT — queue/outbox real (DB driver); email transport is Null sender | **BLOCKED** — SMTP credentials owner-set at deploy | MANUAL-REQUIRED | **CI-VERIFIED** | Real SMTP deliverability + bounce/complaint + queue cron observation (W6) |
+| Analytics | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A — self-contained projection | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: retention/consent policy + staging instrumentation depth |
+| Promotion | VERIFIED-CI | VERIFIED-CI (coupon core per ADR-0019) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: first live coupon rules; campaign/referral/affiliate stay post-MVP |
+| Admin | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner ops; no code-side blocker |
+| Settings | VERIFIED-CI | VERIFIED-CI (vendor DB persistence suite-proven) | VERIFIED-CI | VERIFIED-CI (vendor settings package = real persistence) | N/A — by design non-secret catalog only; secrets MUST stay env/secret-manager | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL persisted-settings verification (MySQL rides gate; phpunit lane is SQLite) |
+| Engagement | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | **N/A — POST-MVP** | Designed inert placeholder (module README); activation = new PO scope |
+
+**Counts (in-MVP = 17; Engagement counted separately per policy §5):**
+CI-VERIFIED = 17; N/A — POST-MVP = 1; COMPLETE / STAGING-VERIFIED /
+OWNER-VERIFIED / INTEGRATION-VERIFIED = **0** (none has staging or owner
+sign-off evidence yet — claiming so would violate the policy). Blocked on
+provider integration (dimension D or E): **Payment, Asset, Delivery,
+Finance** (4). Carrying open business-decision dimensions (B or policy
+register): **Payment, Checkout, Order, License, Finance, Creator,
+Promotion** (7). Modules requiring external credentials when providers
+land: **Payment, Asset, Delivery, Finance, Notification** (5; Identity
+verification emails ride the shared platform SMTP).
+
+## 2. Per-module detail
+
+Evidence shorthand: run **50930673550** = code-carrying CI run (6b4d3e8);
+run **50932609291** = tip run (497e2ec, re-ran the same suites green);
+run **50824470965** = flow-matrix ingest baseline (24c1842).
+
+### 2.1 Identity — CI-VERIFIED
+
+- **A Code**: 8 controllers (register/login/logout/forgot/reset/verify/
+  profile/resend), 5 commands, 2 queries, Shield-based auth, 3 module
+  migrations (`user_profiles`, `identity_tokens`, `email_verified_at`),
+  rate-limit wiring on all auth POSTs (10/60). Routes:
+  `modules/Identity/Config/Routes.php`.
+- **B Business flow**: registration → email verification (single-use 24h
+  tokens), login/session, forgot/reset (single-use 1h), profile update,
+  creator-group grant (audited). Negative paths: bad credentials, expired
+  tokens, enumeration-safe responses, throttling 429 before controller.
+  PRD: AUTH-001..006. TBD: none module-owned.
+- **C Tests**: 7 module lanes + shared security lanes
+  (`RegisterLoginFlowTest`, `EmailVerificationFlowTest`,
+  `ResetPasswordFlowTest`, `IdentityTokenPolicyTest`, `MfaPolicyTest`,
+  `RateLimitFilterTest`, `CsrfProtectionTest`) — in main suite + several in
+  the named Security suite (run 50930673550).
+- **D Provider**: Shield (real framework, in-repo) — TEST-PRESENT as "real"
+  in-process auth. Email: `EmailSenderInterface` kernel seam with
+  NullEmailSender default — real SMTP is the owner's.
+- **E Credentials**: none module-owned; verification email rides platform
+  SMTP credentials at deploy (see MODULE-CREDENTIAL-REGISTER).
+- **F Prod-readiness**: MANUAL-REQUIRED — staging login/verification
+  round-trip, real SMTP, MFA enrollment E2E (W1 owner half: MfaPolicy is a
+  unit-proven policy, not an enrolled-2FA proof).
+
+### 2.2 Creator — CI-VERIFIED
+
+- **A Code**: 5 controllers (apply/store/payout profile/admin decisions/
+  public store), 4 commands (`SubmitApplication`, `DecideApplication`,
+  `UpdateStore`, `SavePayoutProfile`), 2 queries, 1 migration.
+- **B Business flow**: application → review → approve/reject with valid
+  transitions + reviewer/reason/timestamp; public store visibility;
+  payout-profile encrypted at rest. Payout EXECUTION belongs to Finance.
+  PRD: CRT-001..005. TBD: KYC (DEC-014) — never invented.
+- **C Tests**: 7 lanes (authz, IDOR, transitions, payout encryption, slug
+  rules, migration, public visibility) — run 50930673550.
+- **D Provider**: N/A — no external provider in module scope.
+- **E Credentials**: N/A — payout info is encrypted-at-rest data only.
+- **F Prod-readiness**: MANUAL-REQUIRED — owner ratifies KYC posture
+  (DEC-014) before payout flows go live.
+
+### 2.3 License — CI-VERIFIED (policy TBDs preserved)
+
+- **A Code**: 2 controllers (admin templates, account library), 2 commands
+  (`IssueEntitlementsForOrder`, `ChangeEntitlementStatus`), 3 queries, 2
+  migrations (templates; snapshots+entitlements).
+- **B Business flow**: entitlement issuance on payment success; library
+  list/detail/receipt with content-hashed receipts; entitlement status
+  transitions guarded. TBD: revocation/refund interplay (DEC-012) and
+  taxonomy ratification (DEC-013) — templates are data-driven, no invented
+  terms; status-change lane tests the transition guard, not a policy.
+  PRD: LIC-001..006.
+- **C Tests**: 8 lanes (library access, templates admin authz,
+  entitlement repo, migration, entitlement status, issuance, template
+  rules, receipt hash) — run 50930673550.
+- **D Provider**: N/A. **E Credentials**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — owner ratifies DEC-012/013.
+
+### 2.4 Catalog — CI-VERIFIED
+
+- **A Code**: 11 controllers (public catalog/collections/specimen; creator
+  products/styles/metadata/pricing; admin taxonomy/moderation/versions/
+  collections), 24 commands, 7 queries, 4 migrations (catalog tables,
+  license options, collections, taxonomy-map indexes).
+- **B Business flow**: product CRUD with status machine
+  draft→submitted→review→published/rejected/archived (+suspension), style/
+  metadata/pricing/taxonomy, versioned snapshots, moderation queue,
+  specimen interaction beacon (no master-file exposure). PRD: CAT-001..009.
+- **C Tests**: 25 lanes incl IDOR, moderation workflow, public visibility,
+  EXPLAIN hot-set, collections, version history — run 50930673550.
+- **D Provider**: N/A (self-contained DB). **E**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — staging pagination/cache
+  verification (W2) + moderation ops.
+
+### 2.5 Asset — CI-VERIFIED (provider BLOCKED per W3)
+
+- **A Code**: 5 commands (upload intent/session complete/attach/process/
+  download-request), 27 domain files (Asset, AssetVersion, UploadSession,
+  ScanResult, scanner/validator/storage contracts), 20 infra files, 1
+  migration, queue command `asset:process-queue`.
+- **B Business flow**: upload-intent → controlled upload → validation
+  (extension/MIME/magic/size/checksum) → scan → never-ready-before-scan
+  (suite-proven) → quarantine/reject; preview separated from master;
+  versioning + audit. PRD: STR-001..009.
+- **C Tests**: 11 lanes (never-ready-before-scan, quarantine reject,
+  permission gate, lifecycle-with-fakes, local adapter, validators, keys,
+  status transitions, migration, batch reads) — run 50930673550.
+- **D Provider**: **BLOCKED — OWNER-GATED (W3)**: `LocalFilesystemAdapter`
+  (local/dev), `S3SigV4UnavailableAdapter` (fail-closed stand-in — no real
+  S3 calls, no env keys), `NoopAssetScanner` (dev). Production boot is
+  fail-closed behind `FONTMARKET_ACK_UNSAFE_POSTURE` (ProductionPostureGuard
+  + `ProductionPostureGuardTest`).
+- **E Credentials**: **BLOCKED** — real S3 credential set + AV service
+  credentials are part of W3 owner work; names to be defined at
+  real-adapter implementation (never invented here).
+- **F Prod-readiness**: MANUAL-REQUIRED — W3 real S3/AV + posture flag
+  removal day.
+
+### 2.6 Search — CI-VERIFIED
+
+- **A Code**: 1 controller, 1 query, `MySqlFulltextSearchAdapter` (REAL
+  MySQL MATCH…AGAINST over the catalog FULLTEXT index + tag EXISTS…LIKE;
+  LIKE fallback for non-MySQL test connection), `SearchAdapterInterface`
+  seam for a future engine swap (ADR-0009), 0 migrations (N/A — reads the
+  Catalog published projection; documented in module + audit packs).
+- **B Business flow**: query → sanitized term → filters/sort/pagination
+  (PageRequest) → projection read → `SearchPerformed` event; suggest
+  endpoint. PRD: SRC-001..005.
+- **C Tests**: 8 lanes (results page feature, fake-adapter integration,
+  criteria/filters/term units, sanitization, event, filter composition) —
+  run 50930673550.
+- **D Provider**: VERIFIED-CI — the MVP "provider" is the DB itself; the
+  real MySQL FULLTEXT branch executes on the CI MySQL lane.
+- **E Credentials**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — staging relevance/perf review
+  (W2 owner half); swap-to-dedicated-engine remains a documented seam.
+
+### 2.7 Cart — CI-VERIFIED
+
+- **A Code**: 1 controller, 5 commands (add/update/remove/clear/cleanup),
+  1 query, 1 migration + CLI `cart:cleanup` (scheduler daily 03:00).
+- **B Business flow**: add/update/remove/clear with product/price
+  projection freeze; expiry cleanup. PRD: CHK rows (cart half).
+- **C Tests**: 6 lanes — run 50930673550. **D/E**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — owner production-MySQL
+  repricing/concurrency verification (per previous-audit note, retained).
+
+### 2.8 Order — CI-VERIFIED (refund-policy TBD rides Payment/Finance)
+
+- **A Code**: 1 controller, 2 commands (`PlaceOrder`, `ExpireOrders`),
+  2 queries, 2 migrations (order tables; coupon snapshot column —
+  cross-module schema respects table ownership), scheduler `order:expire`
+  every 5 min.
+- **B Business flow**: placement (price snapshot, coupon slot), status
+  machine + history, expiry. Refund = policy TBD (DEC-012), mechanism
+  tested under Finance/Payment lanes. PRD: PAY order rows.
+- **C Tests**: 6 lanes incl `OrderListExplainPlanTest` — run 50930673550.
+- **D/E**: N/A. **F**: MANUAL-REQUIRED.
+
+### 2.9 Checkout — CI-VERIFIED (guest-checkout TBD)
+
+- **A Code**: 1 controller, 5 commands (initiate/confirm/apply-coupon/
+  remove-coupon/abandon), 1 query, 3 migrations (sessions, order FK,
+  coupon code column), rate-limit on confirm (10/60), scheduler
+  `checkout:expire-sessions` every 15 min.
+- **B Business flow**: cart → session initiate (double-submit guarded) →
+  coupon evaluate (frozen read) → confirm → order placement + handoff;
+  abandon/expire. Authenticated-only is the enforced safe subset; guest
+  checkout = DEC-009 TBD (recorded in module, not decided by code).
+- **C Tests**: 8 lanes (access, coupon flow feature, repository, coupon
+  commands, session status, confirm+coupon, initiate) — run 50930673550.
+- **D**: N/A — gateway handoff is Payment's. **E**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — DEC-009 ratification + real
+  gateway handoff rides Payment.
+
+### 2.10 Payment — CI-VERIFIED (fake harness; real provider BLOCKED)
+
+- **A Code**: 2 controllers (Webhook, Sandbox), 4 commands (`InitiatePayment`,
+  `ProcessWebhook`, `ProcessRefund`, `ReconcilePayments` + CLI
+  `payment:reconcile` hourly), 2 queries, 1 migration; webhook surface
+  CSRF-exempt but signature-gated.
+- **B Business flow**: initiate → fake hosted sandbox → webhook
+  (HMAC-SHA256 over raw body, `payment.fakeWebhookSecret`, constant-time
+  compare) → idempotent processing (webhook_events dedupe) → payment
+  machine transitions → order settlement + entitlement trigger; refund
+  mechanism; reconciliation sweep. PRD: PAY-001..007. Business TBDs:
+  DEC-006 (provider), refund/settlement policies (DEC-012) — harness
+  proves mechanism, never policy.
+- **C Tests**: 8 lanes (webhook route — incl unsigned 401, fake HMAC,
+  process-webhook idempotency/out-of-order, payment machine, refund,
+  status query, initiate, migration) — run 50930673550; WebhookRouteTest +
+  FakeGatewayHmacTest + ProcessWebhookTest also in the Security suite.
+- **D Provider**: **BLOCKED — OWNER-GATED (W4/DEC-006)**:
+  `DatabaseProvider::paymentGateway()` registers ONLY
+  `FakePaymentGateway` (provider id `fake`); any other `payment.provider`
+  value throws `GatewayUnavailable` (fail-closed). NO real provider adapter
+  exists in the tree — the interface seam (`PaymentGatewayInterface`) is
+  the integration point; real adapter + provider sandbox evidence is owner
+  work after DEC-006.
+- **E Credentials**: **BLOCKED** — real gateway merchant keys + provider
+  webhook signing secret TBD with DEC-006 (see credential register);
+  `payment.fakeWebhookSecret` is dev/test-only (default 'dev-secret').
+- **F Prod-readiness**: MANUAL-REQUIRED — sandbox, settlement, refund and
+  webhook signature proof on the real provider (W4 owner set).
+
+### 2.11 Delivery — CI-VERIFIED (real storage BLOCKED per W3)
+
+- **A Code**: 1 controller (request + latest stream), 2 commands
+  (`RequestDownload`, `RedeemGrant`), 3 queries, 1 migration, rate-limit
+  20/60 per entitlement path, scheduler `delivery:expire-grants`.
+- **B Business flow**: entitlement authorization → download grant
+  (bounded, redeem-counted) → stream via storage adapter; denial arms emit
+  `delivery.download_failed`. PRD: STR download rows.
+- **C Tests**: 6 lanes (access, repository, entitlement authz, grant
+  status, redeem, request) — run 50930673550.
+- **D Provider**: **BLOCKED — OWNER-GATED (W3)**: streaming/signed URLs
+  over real private S3 need staging; current streaming rides the same
+  storage adapter seam (local adapter in dev/test).
+- **E Credentials**: **BLOCKED** — rides the W3 S3 credential set.
+- **F Prod-readiness**: MANUAL-REQUIRED.
+
+### 2.12 Finance — CI-VERIFIED (policy TBDs preserved)
+
+- **A Code**: 2 controllers (creator sales, admin finance), 7 commands
+  (`RecordOrderSettlement`, `RecordRefundAdjustment`, `RequestPayout`,
+  `ApprovePayout`, `ProcessPayout`, `ReconcilePayouts`,
+  `GenerateCreatorStatement`), 3 queries, 1 migration; commission rules
+  table EMPTY by default (DEC-010 posture — no invented rates).
+- **B Business flow**: settlement recording (per-item payables,
+  platform-funded coupon discount leaves creator payables untouched),
+  refund adjustments, payout request→approve→process machine with
+  concurrency guards, reconciliation, statements. PRD: FIN-001..006.
+  Business TBDs: DEC-008 (currency default), DEC-010 (commission model),
+  DEC-011 (schedule/minimum/hold), DEC-012 (refund/revocation), DEC-014
+  (KYC/withholding).
+- **C Tests**: 7 lanes (access, repository integration, payable
+  computation, payout machine, settlement, refund adjustment, request
+  payout) — run 50930673550.
+- **D Provider**: **BLOCKED** — external transfer/reconciliation needs
+  the real provider (owner evidence).
+- **E Credentials**: **BLOCKED** — provider credentials TBD (DEC-011
+  schedule + provider choice).
+- **F Prod-readiness**: MANUAL-REQUIRED — TBD ratifications first.
+
+### 2.13 Notification — CI-VERIFIED (transport owner-gated)
+
+- **A Code**: 1 controller (admin templates), 2 commands (template CRUD +
+  `OutboxProcessCommand` CLI `outbox:process` every minute), 1 migration
+  (templates, attempts, outbox events).
+- **B Business flow**: template admin CRUD → dispatch enqueue → outbox
+  atomic with business transaction (ADR-0011) → worker processing with
+  retry/attempt recording. Queue = codeigniter4/queue database driver
+  (ADR-0004) — REAL in-repo persistence, not a fake.
+- **C Tests**: 6 lanes (admin access, outbox repo, database outbox,
+  dispatch email, outbox processor, template mapping) — run 50930673550.
+- **D Provider**: TEST-PRESENT — email transport is the kernel
+  `emailSender` seam with NullEmailSender fallback; real SMTP deliverability
+  (bounce/complaint) is owner staging.
+- **E Credentials**: **BLOCKED** — SMTP credentials owner-set at deploy.
+- **F Prod-readiness**: MANUAL-REQUIRED — cron wiring observation (W6),
+  deliverability verification.
+
+### 2.14 Analytics — CI-VERIFIED
+
+- **A Code**: 2 controllers (dashboard, funnel report), CLI
+  `PruneAnalyticsCommand` (scheduler daily 04:00), 2 queries, 1 migration;
+  14 PRD-minimum event names suite-proven emitted
+  (`MinimumEventCoverageTest`).
+- **B Business flow**: recorder (actor/correlation extraction) →
+  dashboard aggregates; 6-step volume funnel + day series; retention prune
+  (batched, index-proven). PRD: ANA rows. Sessionless volume funnel is a
+  documented honest scope note (no session stitching).
+- **C Tests**: 11 lanes (access, funnel page, funnel report, EXPLAIN,
+  repository, limit, recorder, coverage, name map, prune, actor
+  extraction) — run 50930673550.
+- **D Provider**: N/A — self-contained projection. **E**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — retention/consent policy +
+  staging instrumentation depth (owner).
+
+### 2.15 Promotion — CI-VERIFIED (ADR-0019 scope)
+
+- **A Code**: 1 controller (admin coupons), 5 commands (create/update/
+  evaluate/record-redemption/set-active), 1 query, 1 migration.
+- **B Business flow**: admin coupon CRUD + activation; checkout seam:
+  evaluate (pure read, inactive == unknown to prevent enumeration) →
+  redemption slot consumed at order placement (UNIQUE(order_id) ledger
+  row) — platform-funded discount per ADR-0019; campaign pages,
+  abandoned-cart mail, referral/affiliate stay POST-MVP. PRD: MKT subset
+  per ADR-0019.
+- **C Tests**: 3 module lanes + checkout coupon feature lanes
+  (`CheckoutCouponFlowTest` etc.) — run 50930673550.
+- **D Provider**: N/A. **E**: N/A.
+- **F Prod-readiness**: MANUAL-REQUIRED — owner sets first live coupon
+  rules; production-MySQL concurrency verification (race lane is
+  integration-green; previous-audit note retained).
+
+### 2.16 Admin — CI-VERIFIED
+
+- **A Code**: 3 controllers (dashboard, audit, users monitor), 2 queries,
+  4 domain files, 1 migration (audit logs); audit-log ownership per
+  ADR-0012.
+- **B Business flow**: RBAC-gated read surfaces; audit writer (actor,
+  action, target, timestamp, reason, redacted diff); users monitor;
+  stable-tie pagination lane. Read/monitor-focused by design — no generic
+  audit CRUD.
+- **C Tests**: 7 lanes — run 50930673550.
+- **D/E**: N/A. **F Prod-readiness**: MANUAL-REQUIRED — owner ops.
+
+### 2.17 Settings — CI-VERIFIED
+
+- **A Code**: 1 controller, `SettingsService` + admin query + contracts,
+  `ArraySettingStore` (tests) + `VendorSettingStore` (real persistence via
+  codeigniter4/settings `DatabaseHandler`), typed catalog
+  (`SettingsCatalog` — non-secret keys only). Module owns no migration by
+  design (N/A — the vendor package's own `settings` migration applies via
+  the same `migrate --all` gate chain).
+- **B Business flow**: admin read/write typed settings with catalog
+  validation + audit row + cache invalidation; `Marketplace.*` context
+  keys; persistence restart semantics suite-proven
+  (`SettingsDatabasePersistenceTest`, session 13).
+- **C Tests**: 4 lanes (access, catalog, service, DB persistence) — run
+  50930673550; MySQL-specific proof rides the CI migration gate (phpunit
+  lane is SQLite by design).
+- **D Provider**: VERIFIED-CI — the vendor settings package is a real
+  in-repo persistence provider.
+- **E Credentials**: N/A — by design a non-secret catalog; secrets MUST
+  remain env/secret-manager (suite-enforced boundary).
+- **F Prod-readiness**: MANUAL-REQUIRED — owner verifies persisted
+  settings on production MySQL.
+
+### 2.18 Engagement — N/A — POST-MVP
+
+- **A–F**: N/A — POST-MVP for every dimension, reason: designed inert
+  placeholder (PRD §4.2/§6.11 post-MVP scope gate; `modules/Engagement/
+  README.md` declares INERT with activation steps; TRACEABILITY note
+  2026-12-20; session-13 formal disposition in `docs/audit/README.md`).
+  No code, routes, migrations, tables, events, or tests exist — that is the
+  DESIGNED state, not a defect. Activation requires a fresh PO scope
+  change; do not re-flag as an MVP gap.
+
+## 3. Discrepancies vs previous audit documents (procedure step 10)
+
+Previous docs = `docs/audit/implementation/MODULE-EVIDENCE.csv` (authored
+at 24c1842, BEFORE session-13 execution) and the flow pack. Current
+source = `497e2ec`. Recorded supersessions (historical docs left in place,
+never rewritten):
+
+1. **Settings row BLOCKED → superseded on the persistence half**: the pack
+   said "No Settings-owned migration found… verify persistence" — W5
+   (session 13) answered it: vendor `settings` table + real
+   `DatabaseHandler` driven by `SettingsDatabasePersistenceTest` (run
+   50930673550). Owner half (production-MySQL verification) remains.
+2. **Rate limiting absent → closed by ADR-0020 (session 13)**: the
+   handoff pack's SECURITY-HARNESS gap is now wired on 8 surfaces with
+   `RateLimitFilterTest` (429/Retry-After/controller-unreached) in the
+   named Security CI step.
+3. **Search row "tested over fake adapter; actual full-text engine…
+   require staging" → partially superseded**: the REAL
+   `MySqlFulltextSearchAdapter` (MATCH…AGAINST) exists and executes on the
+   CI MySQL lane; the fake-adapter lanes cover the seam. Staging
+   relevance/perf review remains owner work (retained).
+4. **Engagement row "MISSING" → formally re-vocabularied**: the pack's
+   MISSING predates the formal disposition; the designed placeholder is
+   recorded as `N/A — POST-MVP` per the user's status vocabulary
+   (nothing new was implemented; no history rewritten).
+5. **Payment "Midtrans/Xendit adapters are config-selectable" (SDD ledger
+   ADR-0006 row wording) vs code**: the adapter registry match registers
+   ONLY the fake gateway and throws `GatewayUnavailable` for every other
+   provider id — the seam is config-selectable, but NO real adapter is
+   shipped. Audit records the stricter code truth.
+6. Owner-side statuses (W1/W2/W3/W4/W6, WAV-01) are **preserved
+   unchanged** — no owner task marked complete.
+
+## 4. Evidence links
+
+- CI runs: `50930673550` (6b4d3e8) · `50932609291` (497e2ec) ·
+  `50824470965` (24c1842 ingest baseline).
+- Requirement mapping: `docs/TRACEABILITY.md` (59 PRD rows, CI-passed tier).
+- Decisions/TBDs: `docs/SDD_LEDGER.md` §2 (DEC-001..019 register).
+- Owner gates: `docs/runbooks/WAV-01-HANDOFF.md` (canonical, unchanged).
+- Flows: `docs/audit/MODULE-FLOW-ACCEPTANCE.csv`.
+- Credentials: `docs/audit/MODULE-CREDENTIAL-REGISTER.md`.
+- Release conditions: `docs/audit/MODULE-RELEASE-GATES.md`.

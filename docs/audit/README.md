@@ -4,6 +4,12 @@
 > Ingestion commit baseline: `main @ 24c1842` (Actions run 50824470965,
 > 1075 tests / 4563 assertions / 0E/0F, MySQL 8.4 gate chain green, board
 > 100% green after the session-12 failure-archive purge).
+>
+> **Session 14 addition — module completion audit** (owner order
+> "MODULE COMPLETION AUDIT — FONTMARKET", 2026-12-22): four new top-level
+> audit documents live directly under `docs/audit/` — see §"Module
+> completion audit (session 14)" below. Baseline `main @ 497e2ec`
+> (evidence runs `50930673550` @ `6b4d3e8` and `50932609291` @ `497e2ec`).
 
 ## Packages
 
@@ -51,3 +57,33 @@ predating the wave-3 remediation are superseded by the implementation
 evidence in `docs/audit/implementation/` and by 34 consecutive green CI runs.
 Dead links to the 35 purged historical failure runs resolve to
 `docs/history/ACTIONS-FAILURE-ARCHIVE-2026-12-21.json`.
+
+## Module completion audit (session 14)
+
+Four documents, produced per the owner's audit specification (six
+dimensions per module; strict status vocabularies; completion by proven
+behavior, never by structure; owner-side gates preserved unchanged):
+
+| Document | Content |
+|---|---|
+| `docs/audit/MODULE-COMPLETION-MATRIX.md` | 18 modules × 6 dimensions (code / business-flow / tests / provider / credentials / production-readiness) + per-module detail + discrepancies vs the earlier packs. |
+| `docs/audit/MODULE-FLOW-ACCEPTANCE.csv` | One row per business flow: actor, precondition, action, expected result, negative path, test path, evidence tier, CI run, owner/agent responsibility. |
+| `docs/audit/MODULE-CREDENTIAL-REGISTER.md` | Credential NAMES only (env keys / config properties), owner, environment, status, rotation; never values. |
+| `docs/audit/MODULE-RELEASE-GATES.md` | Global release conditions (G1–G10), per-module gates to COMPLETE, cross-module dependency chains, staging/owner checklist. |
+
+**Status vocabularies (authoritative for these documents):**
+
+- Dimension/evidence status: `VERIFIED-CI` (a named test/gate exists and
+  the cited green CI run executed it — NOT production-verified) ·
+  `TEST-PRESENT` (lane exists; cited evidence weaker or unit-tier) ·
+  `CODE-ONLY` · `MANUAL-REQUIRED` (owner/staging/provider action) ·
+  `BLOCKED` (names its blocker + owner) · `TBD` (open business decision,
+  never invented) · `N/A` (always carries a reason) · `MISSING`.
+- Overall module ladder: `SCAFFOLDED` → `IMPLEMENTED` → `TESTED` →
+  `CI-VERIFIED` → `INTEGRATION-VERIFIED` → `STAGING-VERIFIED` →
+  `OWNER-VERIFIED` → `COMPLETE`. Audit result: 17 × CI-VERIFIED and
+  1 × `N/A — POST-MVP` (Engagement); zero COMPLETE — no module yet holds
+  staging or owner sign-off evidence, and the policy forbids claiming it.
+- Every `VERIFIED-CI` citation in the new documents names the exact
+  commit SHA + Actions run ID (run `50930673550` on `6b4d3e8`; tip run
+  `50932609291` on `497e2ec`).
