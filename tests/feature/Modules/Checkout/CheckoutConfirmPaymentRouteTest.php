@@ -234,7 +234,7 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
         $page->assertSee('The payment provider is not available for this store right now.');
         $page->assertSee('No order was placed and you have not been charged.');
-        $page->assertDontSee('not-a-registered-gateway', 'The unconfigured provider id never reaches the buyer.');
+        $page->assertDontSee('not-a-registered-gateway');
     }
 
     // ----------------------------------------------------------------
