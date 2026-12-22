@@ -24,7 +24,8 @@ final class NoCacheInSourceOfTruthModulesTest extends TestCase
 {
     /**
      * The modules whose state is a source of truth by PRD §15.2:
-     * payment state, order ownership, entitlement grants, the ledger.
+     * payment state, order ownership, entitlement grants, the ledger —
+     * and review rows (moderation evidence; ADR-0026).
      */
     private const SOURCE_OF_TRUTH_MODULES = [
         'Payment',
@@ -32,6 +33,7 @@ final class NoCacheInSourceOfTruthModulesTest extends TestCase
         'Delivery',
         'Finance',
         'Promotion',
+        'Engagement',
     ];
 
     /** @var array<string, string> forbidden token => label */

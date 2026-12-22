@@ -42,12 +42,13 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 26 module migrations across 15 module
+        // Settings 3 + Queue 3) and 29 module migrations across 16 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
         // Modules\Payment, as did the session-19 settlement invariants
-        // migration).
+        // migration; Engagement joined with the ADR-0026 batch —
+        // reviews, wishlists(+items), review_reports).
         self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
         self::assertGreaterThan(
             0,
@@ -61,7 +62,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(26, $moduleFiles, 'The 26 module migrations must all be discovered.');
+        self::assertSame(29, $moduleFiles, 'The 29 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
@@ -91,7 +92,7 @@ final class MigrationInventoryTest extends TestCase
             'Modules\Identity', 'Modules\Creator', 'Modules\License', 'Modules\Catalog',
             'Modules\Asset', 'Modules\Cart', 'Modules\Checkout', 'Modules\Order',
             'Modules\Payment', 'Modules\Delivery', 'Modules\Finance', 'Modules\Notification',
-            'Modules\Analytics', 'Modules\Promotion', 'Modules\Admin',
+            'Modules\Analytics', 'Modules\Promotion', 'Modules\Engagement', 'Modules\Admin',
         ];
     }
 }
