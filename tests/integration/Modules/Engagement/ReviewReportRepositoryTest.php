@@ -55,7 +55,8 @@ final class ReviewReportRepositoryTest extends TestCase
 
     public function testInsertStartsOpenAndRoundTrips(): void
     {
-        EngagementTestDatabase::user(130);
+        EngagementTestDatabase::user(130); // review buyer
+        EngagementTestDatabase::user(131); // reporter (review_reports.reporter_id FK anchor)
         $reviewId = EngagementTestDatabase::review($this->productId, 130, 5, 'approved');
 
         $stored = $this->reports->insert(ReviewReport::file($reviewId, 131, 'Spam', 'Ad copy body.'));
@@ -68,7 +69,8 @@ final class ReviewReportRepositoryTest extends TestCase
 
     public function testUniqueReviewReporterConstraintEnforcesThePolicy(): void
     {
-        EngagementTestDatabase::user(132);
+        EngagementTestDatabase::user(132); // review buyer
+        EngagementTestDatabase::user(133); // reporter (FK anchor)
         $reviewId = EngagementTestDatabase::review($this->productId, 132, 4, 'approved');
 
         $this->reports->insert(ReviewReport::file($reviewId, 133, 'Spam', null));
@@ -81,7 +83,8 @@ final class ReviewReportRepositoryTest extends TestCase
 
     public function testOpenQueueJoinsReviewContext(): void
     {
-        EngagementTestDatabase::user(134);
+        EngagementTestDatabase::user(134); // review buyer
+        EngagementTestDatabase::user(135); // reporter (FK anchor)
         $reviewId = EngagementTestDatabase::review($this->productId, 134, 2, 'approved');
 
         $this->reports->insert(ReviewReport::file($reviewId, 135, 'Off-topic', null));
@@ -100,7 +103,8 @@ final class ReviewReportRepositoryTest extends TestCase
 
     public function testResolutionMovesTheReportOutOfTheQueue(): void
     {
-        EngagementTestDatabase::user(136);
+        EngagementTestDatabase::user(136); // review buyer
+        EngagementTestDatabase::user(137); // reporter (FK anchor)
         $reviewId = EngagementTestDatabase::review($this->productId, 136, 3, 'approved');
 
         $stored = $this->reports->insert(ReviewReport::file($reviewId, 137, 'Spam', null));

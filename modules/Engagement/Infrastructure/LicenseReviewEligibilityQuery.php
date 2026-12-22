@@ -65,8 +65,8 @@ final class LicenseReviewEligibilityQuery implements ReviewEligibilityQueryInter
             throw new \RuntimeException(
                 'License module not available: Modules\\License\\Config\\Services::entitlementQuery() '
                 . 'is not registered; Engagement review eligibility (ENG) reads verified purchases '
-                'through the License entitlement seam. Install/merge modules/License before enabling '
-                'Engagement review flows.',
+                . 'through the License entitlement seam. Install/merge modules/License before enabling '
+                . 'Engagement review flows.',
             );
         }
     }

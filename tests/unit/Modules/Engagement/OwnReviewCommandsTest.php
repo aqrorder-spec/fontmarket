@@ -208,7 +208,7 @@ final class OwnReviewCommandsTest extends TestCase
     {
         $reviewId = $this->stagedReview(['status' => 'approved']);
 
-        $report = new ReportReview($this->reports, $this->reports, $this->audit);
+        $report = new ReportReview($this->reviews, $this->reports, $this->audit);
         $report->handle($this->actor(self::OTHER), $reviewId, 'Spam', null);
 
         $this->expectException(DuplicateReviewReport::class);
@@ -220,7 +220,7 @@ final class OwnReviewCommandsTest extends TestCase
     {
         $reviewId = $this->stagedReview(['status' => 'approved']);
 
-        $reportId = (new ReportReview($this->reports, $this->reports, $this->audit))
+        $reportId = (new ReportReview($this->reviews, $this->reports, $this->audit))
             ->handle($this->actor(self::OTHER), $reviewId, 'Off-topic', null);
 
         (new ModerateReviewReport($this->reports, $this->audit, $this->clock))->handle(

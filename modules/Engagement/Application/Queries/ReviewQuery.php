@@ -79,7 +79,10 @@ final class ReviewQuery implements ReviewQueryInterface
     {
         $own = $this->reviews->findByBuyerProduct($buyerId, $productId);
 
-        if ($own === null) {
+        // Owner-withdrawn reviews leave the owner's surface too: deletion
+        // is final from the buyer's perspective (the evidence row stays
+        // for moderation, but it is never rendered — PRD §6.11).
+        if ($own === null || $own->deletedAt !== null) {
             return null;
         }
 
