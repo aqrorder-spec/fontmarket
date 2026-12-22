@@ -388,3 +388,46 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
 - **Money::fromDecimal precision lesson**: a regex admitting 1-4 fraction digits with ×100 scaling persisted "125.123" as minor 12623 — silent corruption on USER-CONTROLLED pricing/payout input. Money parsers must REJECT beyond the representable scale, never truncate. Fixed with rejection lanes (V-2).
 - **Webhook controllers must forward the FULL header map**: the old controller hard-coded X-Fake-Signature — any future adapter with richer signature material (PayPal's five transmission headers) would have received an empty set. Adapters do case-insensitive lookups (IncomingWebhook::header); controllers never filter headers themselves.
 - **Env-driven adapter selection is the boot-order-safe signal**: the posture guard runs at the spark entry BEFORE module registration, so binding()-based introspection alone cannot see env-selected adapters. `AdapterSelection` reads raw $_ENV/$_SERVER/getenv (no CI4 env() helper — it is not loaded yet at spark entry). Production posture is now SAFE when `asset.storageAdapter=s3` + `asset.scanner=clamd` are selected — the ACK flag becomes removable mechanically.
+
+## Session 16 — audit-reconciliation facts worth remembering
+
+- **Wrong-run count leak**: the session-15 docs cited "1165/4824" for the
+  GREEN run 50946738866 — 4824 was actually the FAILED 1173b12 run's
+  assertion count ("Tests: 1165, Assertions: 4824, Failures: 6"). When a
+  commit fails and a follow-up fix lands, always read the assertion count
+  from the FIX's run log, not the batch's first run. Every green run of
+  the fixed tree reports 4837 (local SQLite lane differs: 4830 — local ≠
+  CI is a known driver artifact, cite the lane you mean).
+- **Banner-refresh race**: a commit that refreshes the "latest run" line
+  cannot cite its own run (it completes after the push). The repo pattern
+  is the two-step: main doc batch first, then a tiny follow-up refresh
+  commit citing the observed run. Stale-by-one-commit banners are the
+  tell.
+- **Doc-only runs still execute the whole suite** (the workflow runs all
+  steps on every push) — but they are NOT evidence of NEW application
+  tests; cite the code-carrying SHA's run for application evidence and
+  the tip run only as "board green" lineage.
+- **Exception wrapping loses domain semantics**: InitiatePayment wraps
+  every adapter Throwable into GatewayUnavailable (correct fail-closed
+  posture) — which also wraps PayPal's UnsupportedCurrency, so the buyer
+  sees the generic infrastructure flash while the accurate reason only
+  hits the log. Whether that refusal should be surfaced as a DOMAIN
+  refusal (like CartNotCheckable/CouponNoLongerValid) depends on the
+  owner's DEC-IDR-PAYMENT-ROUTE outcome — recorded as finding F-1, not
+  fixed unilaterally.
+- **IDR flow shape**: ConfirmCheckout places the order BEFORE payment
+  initiation, so an unpayable-currency order exists, stays pending_payment
+  (never half-settled), retry is idempotent (same order), and expiry
+  reaps it. Order currency/amount are immutable post-insert
+  (updateStatus is the only mutation).
+- **Markdown hard-wrap editing**: docs wrap at ~72 cols with "> " and
+  mid-sentence breaks; old_str must reproduce the EXACT wraps or the
+  edit silently fails to match. Read the exact wrapped lines first.
+- **CSV evidence refresh**: every test path re-verified on disk (157
+  refs; 4 of them are doc-references with "section N" suffixes — check
+  the file portion), 66 stale run citations refreshed in one
+  csv.writer regeneration + re-parse guard (row/column count asserted).
+- **Log fetch pattern that works with this PAT**: jobs/logs with auth,
+  no-redirect, then fetch the Location blob URL WITHOUT the auth header
+  (a 401 "Server failed to authenticate" from the blob endpoint means
+  the Authorization header leaked onto the signed URL).

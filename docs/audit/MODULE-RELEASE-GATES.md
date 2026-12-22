@@ -24,7 +24,7 @@
 
 | # | Condition | Evidence required | Status |
 |---|---|---|---|
-| G1 | CI green at the release SHA: main suite + named Security suite + composer audit record + migration gate chain on MySQL 8.4 + vite build | Actions run ID + SHA (current: `50930673550` @ `6b4d3e8`; tip `50932609291` @ `497e2ec`) | CI-GREEN (agent) |
+| G1 | CI green at the release SHA: main suite + named Security suite + composer audit record + migration gate chain on MySQL 8.4 + vite build | Actions run ID + SHA (current code-carrying: `50946738866` @ `359fc72` — 1165/4837 + Security 212/634; tip runs green through the doc-only commits `f4bb30f`/`d9ca847`/`236b1b9`; gate manifest re-verified session 16 — see SESSION-16-RECONCILIATION §1; session-14 runs `50930673550`/`50932609291` are historical) | CI-GREEN (agent) |
 | G2 | `composer install --no-dev` from the committed `composer.lock` (ADR-0017) + `php spark list` install-gate probe (ADR-0014) | deploy log | MANUAL-REQUIRED (owner, W6) |
 | G3 | `php spark migrate --all` + `migrations:gate inventory\|pre\|post` green (expected 31 files / 18 namespaces / 64 tables / 81 FK / 109 unique / history==inventory) + `migrate:status` no-pending + `RolePermissionSeeder` | gate output archived | MANUAL-REQUIRED (owner, W6) |
 | G4 | `.env` production set: `CI_ENVIRONMENT=production`, `database.default.*`, `email.SMTP*` | deploy checklist | MANUAL-REQUIRED (owner, W6) |
@@ -81,7 +81,9 @@
    live coupon policy is one owner decision for all three.
 6. **Security harness**: the named Security CI suite gates authz/IDOR/CSRF/
    rate-limit/security-header regressions for ALL modules — release
-   requires it green (it is, run `50930673550`).
+   requires it green (it is, run `50946738866` @ `359fc72` —
+   Security suite 212 tests / 634 assertions; historical session-14
+   evidence run 50930673550).
 
 ## 4. Staging & owner verification checklist (consolidated; unchanged set)
 

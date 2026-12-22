@@ -1,4 +1,4 @@
-# Module Credential Register (session 14; session-15 update)
+# Module Credential Register (session 14; session-15 update; session-16 re-verification)
 
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22) + session-15 update (owner order
@@ -9,7 +9,12 @@
 > (verified) and CI writes a throwaway test `.env` per run. Audit
 > baseline: main @ `497e2ec`, evidence runs `50930673550` (6b4d3e8) /
 > `50932609291` (tip); session-15 baseline `1173b12`/`359fc72`
-> (runs recorded in docs/PROGRESS.md session 15).
+> (runs recorded in docs/PROGRESS.md session 15). **Session-16
+> re-verification**: tip `236b1b9`, code-carrying run `50946738866` @
+> `359fc72` (1165/4837 + Security 212/634) — zero secret values in
+> tree RE-VERIFIED this session (no `.env` committed); every name row
+> below re-checked against the landed adapters
+> (SESSION-16-RECONCILIATION §3).
 >
 > Rule enforced: every credential below is recorded as a NAME + owner +
 > lifecycle stage. **Session-15 change:** the REAL adapter env names for

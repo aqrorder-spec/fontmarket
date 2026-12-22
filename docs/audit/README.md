@@ -42,6 +42,27 @@ rows whose tests landed with this session, the follow-up run recorded in
 | W5 settings persistence verification | **EXECUTED (agent half)** — code-level inspection recorded: persistence = codeigniter4/settings vendor package (own `settings` table via vendor migration, applied by the same `migrate --all` gate chain; module owns no migration by design — `SettingStoreInterface` docblock). New integration lane drives the vendor `DatabaseHandler` against the real test schema: set → fresh-handler-instance → get (restart semantics), unset, context-qualified `Marketplace.*` keys, and the typed `SettingsService` over a persistent store with audit + cache invalidation. MySQL-specific proof rides the CI migration gate (the phpunit lane is SQLite by design). | `tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php` |
 | W6 owner WAV-01 staging | **OWNER-GATED (unchanged)** — staging load test, quarterly MySQL rehearsal, cron 24h observation, production post-gate, sign-off. | `docs/runbooks/WAV-01-HANDOFF.md` |
 
+## Session-16 audit reconciliation (owner order "Fontmarket — Session 16 Audit Reconciliation & Evidence Consistency")
+
+> Baseline re-established fresh: main @ `236b1b9`; code-carrying run
+> `50946738866` @ `359fc72` (main suite 1165/4837 + Security 212/634,
+> migration gate chain 31/18/64/81/109 history==inventory — manifest
+> independently recounted); tip doc-only runs green; the single recorded
+> failure (50945591405 @ 1173b12) kept as history. Full job/step results
+> verified. Corrections C-1..C-18 + the IDR/USD flow audit + the
+> missing-tests list live in `docs/audit/SESSION-16-RECONCILIATION.md`.
+
+| Document | Session-16 change |
+|---|---|
+| `SESSION-16-RECONCILIATION.md` | **NEW** — baseline re-establishment, the full 18-item discrepancy register, PayPal/S3/ClamAV config→flow verification, IDR/USD flow answers, credential-free module audit, gate recalculation, remaining owner decisions, missing / not-CI-executed tests |
+| `MODULE-COMPLETION-MATRIX.md` | header baseline refreshed (session-14 runs re-labeled historical); §2.5 Asset / §2.10 Payment / §2.11 Delivery stale adapter+credential claims replaced with the current code truth; §3.5 annotated superseded; §4 evidence links + §6 session-16 delta |
+| `MODULE-FLOW-ACCEPTANCE.csv` | all 157 cited test paths re-verified on disk; 66 session-14 `ci_run` cells refreshed to the current code-carrying run (original citations preserved in the reconciliation register) |
+| `MODULE-CREDENTIAL-REGISTER.md` | session-16 re-verification line; zero secret values re-verified |
+| `MODULE-RELEASE-GATES.md` | G1 + Security-suite evidence updated to the current code-carrying run; gate manifest re-verified |
+| `SERVER-SIDE-VALIDATION-MATRIX.md` | baseline-run citation fixed to the GREEN run (the failed run kept as history); "3 defects" → four |
+| `EXTERNAL-INTEGRATION-PLAN.md` | baseline refreshed; IDR observable-behavior note added (order placed → refusal → stays unpaid; generic flash = finding F-1) |
+| `OWNER-VERIFICATION-CHECKLIST.md` | evidence baseline fixed to `359fc72` (green run); §B5 expected observations made precise |
+
 ## Module completion audit — session-15 update (owner order "Fontmarket — Owner Decisions, Production Integration & Release Readiness")
 
 > Baseline `1173b12` + `359fc72`; CI runs 50945591405 (failure: 6 clamd

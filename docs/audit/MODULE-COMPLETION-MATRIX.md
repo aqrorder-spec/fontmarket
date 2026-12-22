@@ -1,4 +1,4 @@
-# Module Completion Audit Matrix (session 14; session-15 update)
+# Module Completion Audit Matrix (session 14; session-15 update; session-16 reconciliation)
 
 > **Owner order**: "MODULE COMPLETION AUDIT — FONTMARKET" (2026-12-22).
 > **Session-15 update** under the owner order "Fontmarket — Owner
@@ -6,22 +6,37 @@
 > DEC-006 = PayPal, storage = AWS S3 + local ClamAV, currencies =
 > IDR/USD — REAL adapters landed (ADR-0021..0024) behind the frozen
 > seams. Rows for Payment / Asset / Delivery / Finance / Settings are
-> updated below (§1 rows + §2 deltas at the end of this file).
-> Dimension D for Payment/Asset now carries real adapter CODE with
+> updated below (§1 rows + §2 details).
+> **Session-16 reconciliation** (owner order "Session 16 Audit
+> Reconciliation & Evidence Consistency", 2026-12-22): every row and
+> citation re-verified against the CURRENT code and CI results; the
+> stale session-14 §2 wording for Asset/Payment/Delivery below was
+> reconciled to the landed adapters (corrections C-4..C-10 in
+> `docs/audit/SESSION-16-RECONCILIATION.md`); baseline runs refreshed.
+> Dimension D for Payment/Asset carries real adapter CODE with
 > MOCK-CONTRACT tests (explicitly labeled) — which is still NOT
 > provider integration: sandbox/live evidence remains owner-gated
 > (docs/audit/EXTERNAL-INTEGRATION-PLAN.md; OWNER-VERIFICATION-CHECKLIST
 > §B–§D). Session-15 code baseline: `1173b12` + CI-fix/docs `359fc72`
 > (runs recorded in docs/PROGRESS.md session 15).
 >
-> **Audit baseline**: repository main @ `497e2ec` (tip == remote main, tracked
-> tree clean). CI evidence runs: tip run **`50932609291`** (`497e2ec`,
-> `success`, 2026-12-22T00:12Z) and the code-carrying run
-> **`50930673550`** (`6b4d3e8`, `success`: main suite **1093 tests / 4637
-> assertions / 0E/0F on MySQL 8.4**, Security testsuite **209/625**, composer
-> audit exit 0, migration gate chain green — 31 files / 64 tables / 81 FK /
-> 109 unique / history==inventory — vite build green). Flow-matrix
-> ingest-baseline: `50824470965` (`24c1842`, 1075/4563).
+> **Current audit baseline (session 16, fetched fresh)**: repository
+> main @ `236b1b9` (tip; doc-only commits after the code batch:
+> `f4bb30f`/`d9ca847`/`236b1b9`). Code-carrying evidence run
+> **`50946738866`** (`359fc72`, `success`: main suite **1165 tests /
+> 4837 assertions / 0E/0F on MySQL 8.4**, Security testsuite
+> **212/634**, composer audit exit 0, migration gate chain green —
+> 31 files / 18 namespaces / 64 tables / 81 FK / 109 unique /
+> history==inventory — vite build green); tip runs green:
+> `50948915449` (`236b1b9`) and `50948133492` (`d9ca847`) re-execute
+> the identical suite (doc-only commits are NOT counted as evidence
+> for new application tests). The single recorded failure
+> `50945591405` (`1173b12`, 6 clamd lanes) is kept as honest history.
+> **Historical (session-14) evidence runs** — `50932609291` (`497e2ec`,
+> tip re-run) and `50930673550` (`6b4d3e8`, 1093/4637 + Security
+> 209/625) — remain valid history for the session-14 audit text below
+> and are superseded as CURRENT evidence by the runs above; flow-matrix
+> ingest-baseline `50824470965` (`24c1842`, 1075/4563) unchanged.
 > **Method**: code-level inspection (routes → controllers → application
 > commands/queries → domain → infrastructure → migrations), NOT directory or
 > class existence; every flow traced entry-point → persistence → side
@@ -87,9 +102,15 @@ currency still TBD.
 
 ## 2. Per-module detail
 
-Evidence shorthand: run **50930673550** = code-carrying CI run (6b4d3e8);
-run **50932609291** = tip run (497e2ec, re-ran the same suites green);
-run **50824470965** = flow-matrix ingest baseline (24c1842).
+Evidence shorthand: run **50946738866** = CURRENT code-carrying CI
+run (`359fc72`, 1165/4837 + Security 212/634 — session-16 baseline);
+run **50948915449**/`50948133492` = green tip runs at the doc-only
+commits; historical session-14 runs **50930673550** (`6b4d3e8`) and
+**50932609291** (`497e2ec`) are cited in the per-module C lanes below —
+they remain the session-14 evidence, and every one of those lanes is a
+member of the main Tests suite that re-ran green in the current run
+(see §4); run **50824470965** = flow-matrix ingest baseline
+(`24c1842`).
 
 ### 2.1 Identity — CI-VERIFIED
 
@@ -166,7 +187,7 @@ run **50824470965** = flow-matrix ingest baseline (24c1842).
 - **F Prod-readiness**: MANUAL-REQUIRED — staging pagination/cache
   verification (W2) + moderation ops.
 
-### 2.5 Asset — CI-VERIFIED (provider BLOCKED per W3)
+### 2.5 Asset — CI-VERIFIED (real adapters landed; live evidence owner-gated W3)
 
 - **A Code**: 5 commands (upload intent/session complete/attach/process/
   download-request), 27 domain files (Asset, AssetVersion, UploadSession,
@@ -179,14 +200,32 @@ run **50824470965** = flow-matrix ingest baseline (24c1842).
 - **C Tests**: 11 lanes (never-ready-before-scan, quarantine reject,
   permission gate, lifecycle-with-fakes, local adapter, validators, keys,
   status transitions, migration, batch reads) — run 50930673550.
-- **D Provider**: **BLOCKED — OWNER-GATED (W3)**: `LocalFilesystemAdapter`
-  (local/dev), `S3SigV4UnavailableAdapter` (fail-closed stand-in — no real
-  S3 calls, no env keys), `NoopAssetScanner` (dev). Production boot is
-  fail-closed behind `FONTMARKET_ACK_UNSAFE_POSTURE` (ProductionPostureGuard
-  + `ProductionPostureGuardTest`).
-- **E Credentials**: **BLOCKED** — real S3 credential set + AV service
-  credentials are part of W3 owner work; names to be defined at
-  real-adapter implementation (never invented here).
+- **D Provider**: **PARTIAL-MOCK — owner-gated live evidence (W3)**:
+  `LocalFilesystemAdapter` (local/dev default), the REAL
+  `S3SigV4Adapter` (ADR-0022 — pure-PHP SigV4 signer, header-auth and
+  query-string presigns, content-type-bound upload URLs per STR-003,
+  payload-SHA256-signed put/get/exists/delete/copy, 403 fail-closed,
+  missing mandatory env throws at construction), and the REAL
+  `ClamdAssetScanner` (ADR-0023 — clamd INSTREAM, exact-`stream: OK`
+  clean verdict, FOUND → REJECTED, unavailable/timeout/garbage →
+  `ScannerUnavailable`) — both env-selected via `AdapterSelection`
+  (`asset.storageAdapter=local|s3`, `asset.scanner=noop|clamd`; raw-env,
+  boot-order-safe; `Services::register()` binds the selected classes).
+  `S3SigV4UnavailableAdapter` is retained ONLY as the fail-closed
+  presign stand-in while storage stays local; `NoopAssetScanner` is
+  the dev default. With s3+clamd selected, production posture is SAFE
+  without `FONTMARKET_ACK_UNSAFE_POSTURE` (`ProductionPostureGuardTest`
+  proves). Mock-labeled contract lanes: `S3SigV4AdapterTest` (18) +
+  `S3SigV4SignerVectorTest` (cross-implementation vectors) +
+  `ClamdAssetScannerTest` (protocol-level fake clamd) — NOT provider
+  integration; live S3 + real ClamAV evidence owner-gated.
+- **E Credentials**: **CREDENTIALS-NAMED — OWNER-SET VALUES** —
+  `asset.s3.bucket/region/accessKeyId/secretAccessKey` (+ optional
+  endpoint/pathStyle/useHttp) and `asset.clamd.host/port/socket/
+  timeoutSeconds` (non-secret endpoint; the daemon itself is
+  owner-provisioned infrastructure) — names DEFINED by the landed
+  adapters (ADR-0022/0023; credential register); values owner-set at
+  deploy.
 - **F Prod-readiness**: MANUAL-REQUIRED — W3 real S3/AV + posture flag
   removal day.
 
@@ -247,37 +286,55 @@ run **50824470965** = flow-matrix ingest baseline (24c1842).
 - **F Prod-readiness**: MANUAL-REQUIRED — DEC-009 ratification + real
   gateway handoff rides Payment.
 
-### 2.10 Payment — CI-VERIFIED (fake harness; real provider BLOCKED)
+### 2.10 Payment — CI-VERIFIED (fake harness + real PayPal adapter, integration owner-gated)
 
 - **A Code**: 2 controllers (Webhook, Sandbox), 4 commands (`InitiatePayment`,
   `ProcessWebhook`, `ProcessRefund`, `ReconcilePayments` + CLI
   `payment:reconcile` hourly), 2 queries, 1 migration; webhook surface
   CSRF-exempt but signature-gated.
-- **B Business flow**: initiate → fake hosted sandbox → webhook
-  (HMAC-SHA256 over raw body, `payment.fakeWebhookSecret`, constant-time
-  compare) → idempotent processing (webhook_events dedupe) → payment
+- **B Business flow**: initiate → hosted payment → webhook (signature-verified)
+  → idempotent processing (webhook_events dedupe) → payment
   machine transitions → order settlement + entitlement trigger; refund
-  mechanism; reconciliation sweep. PRD: PAY-001..007. Business TBDs:
-  DEC-006 (provider), refund/settlement policies (DEC-012) — harness
-  proves mechanism, never policy.
+  mechanism; reconciliation sweep. PRD: PAY-001..007. Fake-gateway
+  harness (HMAC-SHA256 over raw body, `payment.fakeWebhookSecret`,
+  constant-time compare) covers the mechanism; the PayPal USD path is
+  implemented for real (Orders-v2 CAPTURE, server-verified amounts,
+  official webhook verification) while the **IDR path fails closed at
+  the adapter** (PayPal's REST list — DEC-IDR-PAYMENT-ROUTE TBD):
+  an IDR order is placed, payment initiation refuses, the order stays
+  unpaid (see SESSION-16-RECONCILIATION §5). Business TBDs:
+  DEC-IDR-PAYMENT-ROUTE + refund/settlement policies (DEC-012) —
+  harness proves mechanism, never policy.
 - **C Tests**: 8 lanes (webhook route — incl unsigned 401, fake HMAC,
   process-webhook idempotency/out-of-order, payment machine, refund,
-  status query, initiate, migration) — run 50930673550; WebhookRouteTest +
-  FakeGatewayHmacTest + ProcessWebhookTest also in the Security suite.
-- **D Provider**: **BLOCKED — OWNER-GATED (W4/DEC-006)**:
-  `DatabaseProvider::paymentGateway()` registers ONLY
-  `FakePaymentGateway` (provider id `fake`); any other `payment.provider`
-  value throws `GatewayUnavailable` (fail-closed). NO real provider adapter
-  exists in the tree — the interface seam (`PaymentGatewayInterface`) is
-  the integration point; real adapter + provider sandbox evidence is owner
-  work after DEC-006.
-- **E Credentials**: **BLOCKED** — real gateway merchant keys + provider
-  webhook signing secret TBD with DEC-006 (see credential register);
+  status query, initiate, migration) + **23 MOCK-labeled PayPal
+  contract lanes** (`PayPalGatewayTest`, session 15) — executed in the
+  main suite of run `50946738866` (historical session-14 run:
+  50930673550); WebhookRouteTest + FakeGatewayHmacTest +
+  ProcessWebhookTest also in the Security suite.
+- **D Provider**: **PARTIAL-MOCK — owner-gated (ADR-0021; DEC-006 CLOSED
+  = PayPal)**: `DatabaseProvider::paymentGateway()` registers `fake`
+  (`FakePaymentGateway`) AND `paypal`
+  (`PayPalPaymentGateway::fromEnvironment()` — real Orders-v2 CAPTURE
+  creation with `PayPal-Request-Id` idempotency, `statusFor`
+  reconciliation, captures refund, webhook verification through
+  PayPal's OFFICIAL verify-webhook-signature service, OAuth2
+  client-credentials token cache, cURL transport with TLS
+  verification/timeouts/HTTPS-only, sandbox-default base URL,
+  unconfigured credentials fail closed). Any other `payment.provider`
+  value still throws `GatewayUnavailable` (fail-closed). Tests are
+  MOCK-labeled contract proofs over a scripted transport — NOT
+  provider integration; sandbox + live evidence is owner-gated
+  (EXTERNAL-INTEGRATION-PLAN §1, checklist §B1/§B2).
+- **E Credentials**: **CREDENTIALS-NAMED — OWNER-SET VALUES** —
+  `payment.paypal.clientId/clientSecret/webhookId/apiBaseUrl` (ADR-0021;
+  sandbox first, live is an explicit base-URL change);
   `payment.fakeWebhookSecret` is dev/test-only (default 'dev-secret').
 - **F Prod-readiness**: MANUAL-REQUIRED — sandbox, settlement, refund and
-  webhook signature proof on the real provider (W4 owner set).
+  webhook signature proof on the real provider (W4 owner set) +
+  DEC-IDR-PAYMENT-ROUTE decision.
 
-### 2.11 Delivery — CI-VERIFIED (real storage BLOCKED per W3)
+### 2.11 Delivery — CI-VERIFIED (real S3 seam landed; live storage evidence owner-gated W3)
 
 - **A Code**: 1 controller (request + latest stream), 2 commands
   (`RequestDownload`, `RedeemGrant`), 3 queries, 1 migration, rate-limit
@@ -287,10 +344,15 @@ run **50824470965** = flow-matrix ingest baseline (24c1842).
   `delivery.download_failed`. PRD: STR download rows.
 - **C Tests**: 6 lanes (access, repository, entitlement authz, grant
   status, redeem, request) — run 50930673550.
-- **D Provider**: **BLOCKED — OWNER-GATED (W3)**: streaming/signed URLs
-  over real private S3 need staging; current streaming rides the same
-  storage adapter seam (local adapter in dev/test).
-- **E Credentials**: **BLOCKED** — rides the W3 S3 credential set.
+- **D Provider**: **PARTIAL-MOCK — owner-gated live evidence (W3)**:
+  streaming/signed URLs ride the SAME storage seam, which now resolves
+  to the REAL `S3SigV4Adapter` when `asset.storageAdapter=s3`
+  (presigned GET with TTL + payload-signed operations — proven by the
+  mock-transport lanes); the local adapter remains the dev/test
+  default; live private-bucket delivery evidence is owner staging work
+  (W3, EXTERNAL-INTEGRATION-PLAN §2 drill 5).
+- **E Credentials**: rides the named `asset.s3.*` set — values
+  owner-set at deploy (credential register).
 - **F Prod-readiness**: MANUAL-REQUIRED.
 
 ### 2.12 Finance — CI-VERIFIED (policy TBDs preserved)
@@ -439,27 +501,37 @@ never rewritten):
    (nothing new was implemented; no history rewritten).
 5. **Payment "Midtrans/Xendit adapters are config-selectable" (SDD ledger
    ADR-0006 row wording) vs code**: the adapter registry match registers
-   ONLY the fake gateway and throws `GatewayUnavailable` for every other
-   provider id — the seam is config-selectable, but NO real adapter is
-   shipped. Audit records the stricter code truth.
+   the fake gateway and threw `GatewayUnavailable` for every other
+   provider id — the seam was config-selectable, but no real adapter was
+   shipped AT THE SESSION-14 BASELINE. Audit recorded the stricter code
+   truth. **SUPERSEDED session 15/16**: `PayPalPaymentGateway` is now
+   registered behind the seam (ADR-0021 — see §2.10 and §5); ADR-0006 is
+   marked SUPERSEDED in the SDD ledger.
 6. Owner-side statuses (W1/W2/W3/W4/W6, WAV-01) are **preserved
    unchanged** — no owner task marked complete.
 
 ## 4. Evidence links
 
-- CI runs: `50930673550` (6b4d3e8) · `50932609291` (497e2ec) ·
-  `50824470965` (24c1842 ingest baseline) · session-15 runs at
-  `1173b12`/`359fc72` recorded in `docs/PROGRESS.md` session 15.
+- CI runs (current baseline, session 16): `50946738866` (`359fc72`,
+  code-carrying) · `50948915449` (`236b1b9`, tip) · `50948133492`
+  (`d9ca847`) · failed `50945591405` (`1173b12`) kept as history.
+  Historical session-14 runs: `50930673550` (`6b4d3e8`) ·
+  `50932609291` (`497e2ec`) · flow-matrix ingest baseline
+  `50824470965` (`24c1842`).
 - Requirement mapping: `docs/TRACEABILITY.md` (59 PRD rows, CI-passed tier).
 - Decisions/TBDs: `docs/SDD_LEDGER.md` §2 (DEC-001..019 register +
   session-15 closures and DEC-IDR-PAYMENT-ROUTE).
 - Owner gates: `docs/runbooks/WAV-01-HANDOFF.md` (canonical) +
   `docs/audit/OWNER-VERIFICATION-CHECKLIST.md` (session 15).
-- Flows: `docs/audit/MODULE-FLOW-ACCEPTANCE.csv`.
+- Flows: `docs/audit/MODULE-FLOW-ACCEPTANCE.csv` (session-16 evidence
+  refresh: all rows cite the current code-carrying run).
 - Credentials: `docs/audit/MODULE-CREDENTIAL-REGISTER.md`.
 - Release conditions: `docs/audit/MODULE-RELEASE-GATES.md`.
 - Server-side validation evidence: `docs/audit/SERVER-SIDE-VALIDATION-MATRIX.md`.
 - External integration procedures: `docs/audit/EXTERNAL-INTEGRATION-PLAN.md`.
+- Session-16 reconciliation report: `docs/audit/SESSION-16-RECONCILIATION.md`
+  (baseline re-establishment, every correction, IDR/USD flow findings,
+  missing-tests list).
 
 ## 5. Session-15 delta (supersedes the affected session-14 rows only)
 
@@ -479,3 +551,18 @@ ONLY in dimension cells to carry the real meaning of "adapter code +
 labeled mock tests + owner-gated evidence"; the module LADDER status
 stays CI-VERIFIED — nothing is promoted without the owner evidence
 named in OWNER-VERIFICATION-CHECKLIST §B–§D.
+
+## 6. Session-16 reconciliation delta (this file)
+
+| Item | Before (as left by session-14 text) | After (session 16) |
+|---|---|---|
+| Header baseline | session-14 runs presented as current | current baseline = `50946738866` @ `359fc72` (1165/4837 + Security 212/634); session-14 runs re-labeled historical (C-4) |
+| §2.5 Asset D/E | "only LocalFilesystemAdapter / S3SigV4UnavailableAdapter / NoopAssetScanner; names to be defined" | real S3SigV4Adapter + ClamdAssetScanner env-selected; names DEFINED, values owner-set (C-5/C-6) |
+| §2.10 Payment D/E | "registers ONLY FakePaymentGateway; NO real provider adapter exists" | fake AND paypal registered; PayPalPaymentGateway real (ADR-0021); names DEFINED (C-7/C-8) |
+| §2.11 Delivery D/E | "local adapter in dev/test; rides the W3 set" | seam resolves to real S3SigV4Adapter when selected; named asset.s3.* set (C-9) |
+| §3 item 5 | unmarked stale "no real adapter shipped" | annotated SUPERSEDED session 15/16 (C-10) |
+| IDR payment behavior | described only at adapter level | order-placed-then-refused flow documented (SESSION-16-RECONCILIATION §5; buyer-facing generic-flash finding F-1 recorded, deliberately not changed — tied to DEC-IDR-PAYMENT-ROUTE) |
+
+Full correction register: `docs/audit/SESSION-16-RECONCILIATION.md` §2
+(C-1..C-18). Ladder unchanged: 17 CI-VERIFIED + Engagement N/A —
+POST-MVP; COMPLETE = 0.

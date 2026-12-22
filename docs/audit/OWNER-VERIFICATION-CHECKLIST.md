@@ -1,16 +1,19 @@
-# Owner Verification Checklist (session 15)
+# Owner Verification Checklist (session 15; session-16 reconciliation)
 
 > Final verification packet for the owner, per the owner order
 > "Fontmarket — Owner Decisions, Production Integration & Release
 > Readiness" (2026-12-22), §10. Every agent-side (GitHub-verifiable)
 > box in **Section A** is closed with recorded CI evidence at main
-> `1173b12` (run recorded in docs/PROGRESS.md session 15). Sections
-> B–D are owner-only: the agent does NOT check them on the owner's
+> `359fc72` (green run `50946738866` — the `1173b12` run `50945591405`
+> is the recorded failure history; citation corrected session 16).
+> Sections B–D are owner-only: the agent does NOT check them on the owner's
 > behalf; they exist so the owner can execute and initial each item
 > exactly once, with the expected result and the evidence to record.
 > Companion documents: `docs/audit/EXTERNAL-INTEGRATION-PLAN.md`
 > (exact procedures), `docs/audit/MODULE-RELEASE-GATES.md` (gates),
-> `docs/runbooks/WAV-01-HANDOFF.md` (deploy/ops runbook set).
+> `docs/runbooks/WAV-01-HANDOFF.md` (deploy/ops runbook set),
+> `docs/audit/SESSION-16-RECONCILIATION.md` (evidence consistency
+> audit of this pack).
 
 ## Section A — GitHub-Verified (agent evidence, closed)
 
@@ -68,10 +71,19 @@
   quarantined in `scanning` (never silently passed). Procedure: §3.
   Evidence: `asset_scan_results` rows, freshclam log, drill outcomes.
 - [ ] **B5. IDR and USD payment behavior verified** — USD pays through
-  PayPal sandbox (B1); IDR order payment initiation refuses with
-  `UnsupportedCurrency` (expected fail-closed behavior while
-  DEC-IDR-PAYMENT-ROUTE is open). Evidence: both order numbers + the
-  IDR refusal log line.
+  PayPal sandbox (B1); IDR order payment initiation refuses
+  (fail-closed behavior while DEC-IDR-PAYMENT-ROUTE is open).
+  Observable per the session-16 flow audit: with
+  `payment.provider=paypal`, confirming an IDR cart PLACES the order
+  (stays `pending_payment`, no payment attempt row persisted, retry
+  safe via idempotent placement) and the buyer sees the generic flash
+  "Confirming your order failed. Please try again."; the accurate
+  reason (`UnsupportedCurrency … not supported by payment provider
+  "paypal"`, wrapped in `GatewayUnavailable`) lands in
+  `writable/logs/` only. Evidence: both order numbers + the IDR
+  refusal log line. (The generic flash is the current design — finding
+  F-1; buyer-facing wording is tied to the owner's
+  DEC-IDR-PAYMENT-ROUTE choice, not pre-decided by code.)
 - [ ] **B6. External failure scenarios tested** — S3 wrong credentials
   (fail-closed exception), clamd outage (quarantine posture), PayPal
   transport failure during create (attempt not persisted as paid);

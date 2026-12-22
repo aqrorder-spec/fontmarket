@@ -4,7 +4,11 @@
 > Release Readiness" (2026-12-22). Confirmed decisions implemented
 > here: **DEC-006 = PayPal** (ADR-0021), **storage = AWS S3 + local
 > ClamAV** (ADR-0022/ADR-0023), **currencies = IDR/USD** (ADR-0024).
-> Code baseline: main @ `1173b12`.
+> Code baseline: session-15 batch `1173b12` + CI-fix `359fc72`;
+> current green evidence run `50946738866` @ `359fc72` (main suite
+> 1165/4837 + Security 212/634). Session-16 reconciliation note:
+> implementation claims below re-verified against code this session
+> (SESSION-16-RECONCILIATION §3).
 >
 > Evidence tiers used below (never blurred):
 > - **MOCK-CONTRACT** — automated, in CI: adapter request/response
@@ -51,6 +55,16 @@ IDR**. Consequences (enforced in code, no invented policy):
   order stays unpaid, correctly. **TBD DEC-IDR-PAYMENT-ROUTE** (owner
   decision, options stated in ADR-0021 §3; never invented by the
   agent).
+- Session-16 flow audit (observable behavior, code-traced): the order
+  IS placed first (`ConfirmCheckout` step 7/8) and payment initiation
+  then refuses (step 9); no payment attempt row is persisted; the
+  order remains `pending_payment` (unpaid, eventually reaped by
+  `order:expire`); the checkout session stays pre-confirm so the
+  buyer can retry (idempotent placement returns the SAME order). The
+  buyer-facing flash is the GENERIC "Confirming your order failed.
+  Please try again." — the accurate reason (currency/provider) lands
+  in `writable/logs/` only (finding F-1, tied to DEC-IDR-PAYMENT-ROUTE;
+  see SESSION-16-RECONCILIATION §5).
 
 ### OWNER-SANDBOX steps (PayPal) — exact procedure
 

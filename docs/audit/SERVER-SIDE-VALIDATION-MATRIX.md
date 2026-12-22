@@ -4,13 +4,19 @@
 > Release Readiness" (2026-12-22), §5 server-side validation audit.
 > Baseline: main @ `1173b12` (session-15 code batch: currency
 > allowlist enforcement, webhook header passthrough fix, Money
-> precision fix, PayPal/S3/clamd adapters). CI evidence for this
-> baseline: run `50945591405` (status recorded in
-> docs/PROGRESS.md session 15); standing evidence from sessions 13/14:
-> Security testsuite (named CI step, `50930673550`) and module lanes.
-> Method: code-level inspection of every user-controlled or
-> externally-supplied value's enforcement path (rule → real request
-> flow), NOT the existence of a Form Request/validation rule.
+> precision fix, PayPal/S3/clamd adapters) + CI-fix `359fc72`.
+> **Session-16 reconciliation**: current green evidence run is
+> `50946738866` @ `359fc72` (main suite 1165/4837 + Security
+> 212/634 — all V-1..V-4 fixes and the clamd test fix live there);
+> the `1173b12` run `50945591405` is the recorded FAILURE history
+> (6 clamd lanes, fixed in `359fc72`); standing evidence from
+> sessions 13/14: Security testsuite named CI step (`50930673550`,
+> historical) and module lanes. Method: code-level inspection of every
+> user-controlled or externally-supplied value's enforcement path
+> (rule → real request flow), NOT the existence of a Form
+> Request/validation rule. Every cited lane is a member of the main
+> `Tests` testsuite executed in every push run — re-verified in
+> `50946738866` (session-16 re-walk, see SESSION-16-RECONCILIATION §4).
 
 Statuses: `VERIFIED-CI` (rule enforced in the real flow + green lane
 in the standing CI suite) · `FIXED-THIS-SESSION` (defect found and
@@ -74,8 +80,9 @@ identity: prices resolve from live published rows at confirm time;
 amounts are re-verified against the committed order snapshot at payment
 initiation AND at webhook time; entitlements resolve server-side at
 download time; webhook authenticity is verified by signature (HMAC /
-PayPal's official service) before any parsing. The 3 defects this
-audit found and fixed (V-1..V-4) were header passthrough and numeric
-precision gaps — none existed in a money/authz path silently: all are
-closed with regression lanes, and the full suite + Security suite are
-green at the baseline run recorded in PROGRESS.
+PayPal's official service) before any parsing. The **four** defects this
+audit found and fixed (V-1..V-4) were header passthrough, numeric
+precision, and currency-allowlist gaps — none existed in a money/authz
+path silently: all are closed with regression lanes, and the full suite
++ Security suite are green at run `50946738866` @ `359fc72` (the
+`1173b12` failure record preserved in PROGRESS session 15).
