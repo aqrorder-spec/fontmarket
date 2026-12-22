@@ -102,6 +102,15 @@ jobs:
       - name: "Security harness suite (W1; docs/audit/handoff/SECURITY-HARNESS.md — fails the job on any regression)"
         run: php vendor/bin/phpunit --testsuite Security
 
+      - name: "MySQL 8.4 concurrency suite (session-19 F-10 — settlement serialization evidence on independent connections/processes; never SQLite)"
+        env:
+          FONTMARKET_MYSQL_HOST: 127.0.0.1
+          FONTMARKET_MYSQL_PORT: '3306'
+          FONTMARKET_MYSQL_DB: fontmarket_ci
+          FONTMARKET_MYSQL_USER: root
+          FONTMARKET_MYSQL_PASSWORD: root
+        run: php vendor/bin/phpunit --testsuite MysqlConcurrency
+
       - name: "Dependency advisories — composer audit (RECORD-ONLY: advisory triage is an owner security decision per docs/audit/README.md; deliberately NOT release-blocking)"
         run: |
           set +e
