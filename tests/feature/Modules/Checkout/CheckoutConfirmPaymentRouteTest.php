@@ -440,8 +440,18 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
         unset($_SERVER['payment.provider']);
 
         // Rebuild the shared initiation seam under the new provider id
-        // (the gateway adapter is selected at build time).
-        PaymentServices::initiatePayment(true);
+        // (the gateway adapter is selected at build time). An UNKNOWN
+        // provider id refuses at resolution — the adapter registry's own
+        // fail-closed posture — so the seam stays on the previous
+        // REGISTERED provider; the PRE-ORDER preflight still reads the
+        // env at call time and refuses the route BEFORE any order exists,
+        // so the initiation seam is never reached for a refused route.
+        try {
+            PaymentServices::initiatePayment(true);
+        } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable $unregisteredProvider) {
+            // Deliberate: the refusal under test happens at the preflight,
+            // not at the seam rebuild.
+        }
     }
 
     private function restoreProviderEnv(): void
