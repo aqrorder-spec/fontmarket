@@ -317,7 +317,7 @@ try {
             emit([
                 'ok'     => true,
                 'mode'   => 'settle',
-                'status' => $result->status->value,
+                'status' => strtolower($result->status->name),
             ], 0);
         })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),

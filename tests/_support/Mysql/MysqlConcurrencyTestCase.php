@@ -181,8 +181,6 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
         }
 
         proc_close($child['proc']);
-        fclose($child['stdout']);
-        fclose($child['stderr']);
     }
 
     /**
