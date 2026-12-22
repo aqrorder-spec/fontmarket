@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Payment;
 
+use Modules\Payment\Database\Migrations\AddProviderReferenceToPaymentAttempts;
 use Modules\Payment\Database\Migrations\CreatePaymentTables;
 use Tests\Support\Order\OrderTestDatabase;
 
@@ -50,15 +51,35 @@ final class PaymentTestDatabase
     }
 
     /**
-     * Stage the Payment module tables (migration 0800).
+     * Stage the Payment module tables (migration 0800 + the session-18
+     * 050000 provider_reference column addition — production migration
+     * order). Both are no-ops when the once-migration already created
+     * the table WITH the column.
      */
     public static function ensurePaymentTables(): void
     {
-        if (\Tests\Support\Table::exists('payment_attempts')) {
-            return;
+        if (! \Tests\Support\Table::exists('payment_attempts')) {
+            (new CreatePaymentTables())->up();
         }
 
-        (new CreatePaymentTables())->up();
+        self::ensureProviderReferenceColumn();
+    }
+
+    /**
+     * The provider_reference column (2026-12-22-050000) — the reconcile
+     * statusFor key. Added when the 0800 staging above created a bare
+     * table (the shared once-migration chain already carries it).
+     */
+    private static function ensureProviderReferenceColumn(): void
+    {
+        $columns = array_column(
+            db()->query('PRAGMA table_info(' . db()->protectIdentifiers(db()->DBPrefix . 'payment_attempts') . ')')->getResultArray(),
+            'name',
+        );
+
+        if (! in_array('provider_reference', $columns, true)) {
+            (new AddProviderReferenceToPaymentAttempts())->up();
+        }
     }
 
     /**
@@ -80,20 +101,23 @@ final class PaymentTestDatabase
      */
     public static function attempt(int $orderId, string $idempotencyKey, array $overrides = []): int
     {
+        $sessionRef = 'fakesn-' . self::opaque22('ref' . $orderId);
+
         db()->table('payment_attempts')->insert(array_merge([
-            'attempt_ref'     => 'PA-' . self::opaque22('attempt' . $idempotencyKey . random_int(0, PHP_INT_MAX)),
-            'order_id'        => $orderId,
-            'provider'        => 'fake',
-            'amount_minor'    => 4500,
-            'currency'        => 'USD',
-            'status'          => 'initiated',
-            'redirect_url'    => '/webhooks/fake/pay-sandbox?ref=fakesn-' . self::opaque22('ref' . $orderId),
-            'return_url'      => '/account/orders',
-            'cancel_url'      => null,
-            'idempotency_key' => $idempotencyKey,
-            'created_at'      => '2026-12-18 12:00:00',
-            'updated_at'      => '2026-12-18 12:00:00',
-            'expires_at'      => '2026-12-19 12:00:00',
+            'attempt_ref'        => 'PA-' . self::opaque22('attempt' . $idempotencyKey . random_int(0, PHP_INT_MAX)),
+            'order_id'           => $orderId,
+            'provider'           => 'fake',
+            'provider_reference' => $sessionRef,
+            'amount_minor'       => 4500,
+            'currency'           => 'USD',
+            'status'             => 'initiated',
+            'redirect_url'       => '/webhooks/fake/pay-sandbox?ref=' . $sessionRef,
+            'return_url'         => '/account/orders',
+            'cancel_url'         => null,
+            'idempotency_key'    => $idempotencyKey,
+            'created_at'         => '2026-12-18 12:00:00',
+            'updated_at'         => '2026-12-18 12:00:00',
+            'expires_at'         => '2026-12-19 12:00:00',
         ], $overrides));
 
         return (int) db()->insertID();

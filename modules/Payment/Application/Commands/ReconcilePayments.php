@@ -40,10 +40,15 @@ use Throwable;
  * 'recon-<reference>' marker so a later real webhook for the same
  * payment short-circuits on its own anchor and never double-marks.
  *
- * Provider references NEEDS_REVIEW: attempts carry no dedicated
- * provider_reference column (the real adapter set will need one once
- * DEC-006 lands); today the reference is recovered from the fake
- * redirect_url 'ref' query parameter — documented, sandbox-only.
+ * Provider references (session-18 update): each attempt now carries the
+ * DURABLE provider_reference column, populated by InitiatePayment from
+ * PaymentGatewayResult->reference (the PayPal Orders-v2 order id with
+ * the real adapter; the fake adapter's 'fakesn-' id). The inquiry key
+ * is the STORED column; the legacy redirect-URL '?ref=' parse remains
+ * only as a fallback for rows written before the column existed
+ * (2026-12-22-050000 migration) — the PayPal approve link carries
+ * '?token=', never 'ref=', so redirect parsing could not serve the real
+ * provider.
  *
  * Intended schedule: hourly (spark payment:reconcile; owner wires
  * app/Config/Tasks.php — deliberately NOT edited by this module).
@@ -89,7 +94,13 @@ final class ReconcilePayments
                 continue;
             }
 
-            $reference = self::providerReferenceFromRedirectUrl($attempt->redirectUrl);
+            // Inquiry key: the STORED provider reference (session-18)
+            // when present; LEGACY fallback parses the fake adapter's
+            // '?ref=' redirect URL for rows written before the column
+            // existed (a real-provider link like PayPal's '?token=' was
+            // never parseable here — the reason the column exists).
+            $reference = $attempt->providerReference
+                ?? self::providerReferenceFromRedirectUrl($attempt->redirectUrl);
 
             if ($reference === null) {
                 $this->note($attempt, 'no-provider-reference');
@@ -262,9 +273,11 @@ final class ReconcilePayments
     }
 
     /**
-     * Recover the provider reference from the fake redirect URL's 'ref'
-     * query parameter (SANDBOX/NEEDS_REVIEW: real adapters need a stored
-     * provider_reference column once DEC-006 lands — see class docblock).
+     * LEGACY fallback: recover the provider reference from the FAKE
+     * adapter's redirect URL '?ref=' query parameter — used only for
+     * attempt rows written before the provider_reference column existed
+     * (2026-12-22-050000). Real-provider approve links (e.g. PayPal's
+     * '?token=') are served by the stored column, never this parse.
      */
     private static function providerReferenceFromRedirectUrl(?string $redirectUrl): ?string
     {

@@ -38,6 +38,7 @@ final class PaymentAttemptModel extends Model
         'attempt_ref',
         'order_id',
         'provider',
+        'provider_reference',
         'amount_minor',
         'currency',
         'status',

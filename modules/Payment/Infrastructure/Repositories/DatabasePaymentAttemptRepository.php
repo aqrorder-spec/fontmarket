@@ -25,7 +25,7 @@ use Modules\Payment\Infrastructure\Models\PaymentAttemptModel;
 final class DatabasePaymentAttemptRepository implements PaymentAttemptRepositoryInterface
 {
     /** Entity-hydration projection (full row). */
-    private const PROJECTION = 'id, attempt_ref, order_id, provider, amount_minor, currency, status, '
+    private const PROJECTION = 'id, attempt_ref, order_id, provider, provider_reference, amount_minor, currency, status, '
         . 'redirect_url, return_url, cancel_url, idempotency_key, created_at, updated_at, expires_at';
 
     /** Listing projection (summaries need the identity/status/money core only). */

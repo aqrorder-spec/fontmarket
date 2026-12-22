@@ -29,6 +29,7 @@ final class PaymentAttempt
         public readonly string $attemptRef,
         public readonly int $orderId,
         public readonly string $provider,
+        public readonly ?string $providerReference,
         public readonly int $amountMinor,
         public readonly string $currency,
         public readonly PaymentAttemptStatus $status,
@@ -59,6 +60,12 @@ final class PaymentAttempt
 
     /**
      * New attempt at initiation time (status 'initiated').
+     *
+     * $providerReference is the provider-side session reference the
+     * gateway returned at creation time (PaymentGatewayResult->reference;
+     * session-18: NULL only for legacy rows — the column exists so
+     * reconciliation (PAY-006) can inquire statusFor without parsing
+     * provider redirect URLs).
      */
     public static function initiate(
         string $attemptRef,
@@ -71,12 +78,14 @@ final class PaymentAttempt
         ?string $cancelUrl,
         string $idempotencyKey,
         ?string $expiresAt,
+        ?string $providerReference = null,
     ): self {
         return new self(
             id: null,
             attemptRef: $attemptRef,
             orderId: $orderId,
             provider: $provider,
+            providerReference: $providerReference,
             amountMinor: $amountMinor,
             currency: $currency,
             status: PaymentAttemptStatus::INITIATED,
@@ -100,6 +109,9 @@ final class PaymentAttempt
             attemptRef: (string) ($row['attempt_ref'] ?? ''),
             orderId: (int) ($row['order_id'] ?? 0),
             provider: (string) ($row['provider'] ?? ''),
+            providerReference: isset($row['provider_reference']) && $row['provider_reference'] !== null
+                ? (string) $row['provider_reference']
+                : null,
             amountMinor: (int) ($row['amount_minor'] ?? 0),
             currency: (string) ($row['currency'] ?? ''),
             status: PaymentAttemptStatus::from((string) ($row['status'] ?? PaymentAttemptStatus::INITIATED->value)),
@@ -125,6 +137,7 @@ final class PaymentAttempt
             $this->attemptRef,
             $this->orderId,
             $this->provider,
+            $this->providerReference,
             $this->amountMinor,
             $this->currency,
             $to,
@@ -142,17 +155,18 @@ final class PaymentAttempt
     public function toInsertRow(): array
     {
         return [
-            'attempt_ref'     => $this->attemptRef,
-            'order_id'        => $this->orderId,
-            'provider'        => $this->provider,
-            'amount_minor'    => $this->amountMinor,
-            'currency'        => $this->currency,
-            'status'          => $this->status->value,
-            'redirect_url'    => $this->redirectUrl,
-            'return_url'      => $this->returnUrl,
-            'cancel_url'      => $this->cancelUrl,
-            'idempotency_key' => $this->idempotencyKey,
-            'expires_at'      => $this->expiresAt,
+            'attempt_ref'        => $this->attemptRef,
+            'order_id'           => $this->orderId,
+            'provider'           => $this->provider,
+            'provider_reference' => $this->providerReference,
+            'amount_minor'       => $this->amountMinor,
+            'currency'           => $this->currency,
+            'status'             => $this->status->value,
+            'redirect_url'      => $this->redirectUrl,
+            'return_url'        => $this->returnUrl,
+            'cancel_url'        => $this->cancelUrl,
+            'idempotency_key'   => $this->idempotencyKey,
+            'expires_at'        => $this->expiresAt,
         ];
     }
 
@@ -160,20 +174,21 @@ final class PaymentAttempt
     public function toArray(): array
     {
         return [
-            'id'              => $this->id,
-            'attempt_ref'     => $this->attemptRef,
-            'order_id'        => $this->orderId,
-            'provider'        => $this->provider,
-            'amount_minor'    => $this->amountMinor,
-            'currency'        => $this->currency,
-            'status'          => $this->status->value,
-            'redirect_url'    => $this->redirectUrl,
-            'return_url'      => $this->returnUrl,
-            'cancel_url'      => $this->cancelUrl,
-            'idempotency_key' => $this->idempotencyKey,
-            'created_at'      => $this->createdAt,
-            'updated_at'      => $this->updatedAt,
-            'expires_at'      => $this->expiresAt,
+            'id'               => $this->id,
+            'attempt_ref'      => $this->attemptRef,
+            'order_id'         => $this->orderId,
+            'provider'         => $this->provider,
+            'provider_reference' => $this->providerReference,
+            'amount_minor'     => $this->amountMinor,
+            'currency'         => $this->currency,
+            'status'           => $this->status->value,
+            'redirect_url'     => $this->redirectUrl,
+            'return_url'       => $this->returnUrl,
+            'cancel_url'       => $this->cancelUrl,
+            'idempotency_key'  => $this->idempotencyKey,
+            'created_at'       => $this->createdAt,
+            'updated_at'       => $this->updatedAt,
+            'expires_at'       => $this->expiresAt,
         ];
     }
 

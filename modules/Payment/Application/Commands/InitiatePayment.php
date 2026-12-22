@@ -131,6 +131,10 @@ final class InitiatePayment implements InitiatePaymentInterface
         }
 
         // (6) Persist attempt + event + audit in ONE transaction.
+        //     provider_reference stores the gateway's session reference
+        //     (session-18): the durable statusFor key the reconciliation
+        //     inquires by — no provider redirect-URL parsing on the money
+        //     path (PAY-006).
         $attempt = PaymentAttempt::initiate(
             attemptRef: self::REFERENCE_PREFIX . OpaqueId::generate(),
             orderId: $request->orderId,
@@ -144,6 +148,7 @@ final class InitiatePayment implements InitiatePaymentInterface
             expiresAt: $this->clock->now()
                 ->modify(sprintf('+%d seconds', PaymentRules::ATTEMPT_TTL_SECONDS))
                 ->format('Y-m-d H:i:s'),
+            providerReference: $result->reference,
         );
 
         $db = db_connect();

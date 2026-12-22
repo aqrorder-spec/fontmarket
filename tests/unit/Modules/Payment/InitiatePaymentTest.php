@@ -167,6 +167,19 @@ final class InitiatePaymentTest extends TestCase
         $this->assertSame('USD', $stored->currency);
         $this->assertSame('initiated', $stored->statusValue());
 
+        // session-18 regression: the gateway's session reference is
+        // PERSISTED on the attempt row — the durable statusFor key the
+        // reconciliation inquires by (a PayPal attempt previously had no
+        // recoverable reference at all: the approve link carries '?token=',
+        // never the '?ref=' the old parse looked for).
+        $this->assertNotNull($stored->providerReference);
+        $this->assertMatchesRegularExpression('/^fakesn-/', (string) $stored->providerReference);
+        $this->assertStringContainsString(
+            (string) $stored->providerReference,
+            (string) $instruction->redirectUrl,
+            'The stored provider reference is the same one the redirect URL carries.',
+        );
+
         $this->assertSame(['payment.initiated'], $this->outbox->eventNames());
         $this->assertSame([1], $this->audit->targetIdsFor('payment.initiated'));
     }
