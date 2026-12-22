@@ -10,6 +10,7 @@ use Modules\Payment\Application\Commands\ReconcilePayments;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
+use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
@@ -80,6 +81,12 @@ final class Services
         );
 
         self::factory(
+            'providerCapabilityQuery',
+            static fn (): ProviderCapabilityQueryInterface
+                => DatabaseProvider::providerCapabilityQuery(),
+        );
+
+        self::factory(
             'initiatePayment',
             static fn (): InitiatePaymentInterface
                 => DatabaseProvider::initiatePayment(),
@@ -145,6 +152,16 @@ final class Services
     public static function paymentGateway(bool $fresh = false): PaymentGatewayInterface
     {
         return self::resolve('paymentGateway', PaymentGatewayInterface::class, $fresh);
+    }
+
+    /**
+     * Cross-module capability seam (Checkout preflight; PAY-002,
+     * session-17 P0): provider x currency route viability BEFORE order
+     * placement — no provider call, no credential requirement.
+     */
+    public static function providerCapabilityQuery(bool $fresh = false): ProviderCapabilityQueryInterface
+    {
+        return self::resolve('providerCapabilityQuery', ProviderCapabilityQueryInterface::class, $fresh);
     }
 
     /**

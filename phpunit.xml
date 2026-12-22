@@ -34,6 +34,8 @@
             <file>./tests/feature/Modules/Payment/WebhookRouteTest.php</file>
             <file>./tests/unit/Modules/Payment/FakeGatewayHmacTest.php</file>
             <file>./tests/unit/Modules/Payment/ProcessWebhookTest.php</file>
+            <file>./tests/unit/Modules/Payment/ProviderCapabilityQueryTest.php</file>
+            <file>./tests/feature/Modules/Checkout/CheckoutConfirmPaymentRouteTest.php</file>
             <file>./tests/unit/Modules/Search/SearchTermSanitizationTest.php</file>
             <file>./tests/feature/Modules/Asset/AssetNeverReadyBeforeScanTest.php</file>
             <file>./tests/feature/Modules/Asset/QuarantineRejectPathTest.php</file>

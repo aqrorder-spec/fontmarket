@@ -49,10 +49,12 @@ use Modules\Payment\Application\DTO\PaymentStatusView;
  *   - Modules\Order\Config\Services::placeOrder() via the guarded
  *     OrderPlacementProvider (frozen PlaceOrderInterface seam)
  *   - Modules\Payment\Config\Services::{initiatePayment,
- *     paymentStatusQuery()} via the guarded PaymentProvider (frozen
- *     InitiatePaymentInterface / PaymentStatusQueryInterface seams —
- *     wave-8 parallel sibling; the guard keeps initiation/reads alive
- *     before the sibling merges)
+ *     paymentStatusQuery(), providerCapabilityQuery()} via the guarded
+ *     PaymentProvider (frozen InitiatePaymentInterface /
+ *     PaymentStatusQueryInterface / ProviderCapabilityQueryInterface
+ *     seams — wave-8 parallel sibling; the guard keeps initiation/reads
+ *     alive before the sibling merges; providerCapabilityQuery is the
+ *     session-17 pre-order route preflight, ADR-0025)
  *   - service('authorizer') / service('outbox') / db() (shared kernel)
  *
  * Services resolve lazily (factories, shared by default) and are
@@ -115,6 +117,10 @@ final class Services
                 self::checkoutAssetVersionResolver(),
                 OrderPlacementProvider::placeOrder(),
                 PaymentProvider::initiatePayment(),
+                // session-17 P0 (ADR-0025): pre-order payment-route
+                // capability seam — provider x currency refused BEFORE
+                // any order row exists (guarded bridge, same pattern).
+                PaymentProvider::providerCapabilityQuery(),
                 service('authorizer'),
                 service('outbox'),
                 \Modules\Promotion\Config\Services::cartPromotion(),

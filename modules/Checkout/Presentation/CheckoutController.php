@@ -18,6 +18,8 @@ use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
+use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
+use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Throwable;
 
@@ -108,6 +110,28 @@ final class CheckoutController extends Controller
                 ->with('error', 'This checkout session was already processed.');
         } catch (CartNotCheckable | CheckoutCurrencyMismatch $refused) {
             return redirect()->to('/cart')->with('error', $refused->getMessage());
+        } catch (PaymentRouteRefused $refused) {
+            // session-17 P0/P1: unsupported provider x currency route,
+            // refused BEFORE any order row exists — the domain message is
+            // BUYER-SAFE by construction (names the currency, states no
+            // order was placed / nothing was charged, directs to support);
+            // provider capability lists and provider ids stay in the log
+            // lane only (the use case logged the original refusal).
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', $refused->getMessage());
+        } catch (PaymentHandoffFailed $failure) {
+            // session-17 P1: order placed, but the gateway could not open
+            // the payment session — buyer-safe message (no internals);
+            // the provider failure detail rides in ->reason() for THIS log
+            // lane only. The session stays 'initiated' so the retry replays
+            // the SAME order — never a second one.
+            log_message('error', '[checkout] payment handoff failed for {ref}: {reason}', [
+                'ref'    => $sessionRef,
+                'reason' => $failure->reason(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', $failure->getMessage());
         } catch (CouponNoLongerValid $refused) {
             // Loud refusal: the buyer removes the coupon and confirms again
             // — the price never changes silently (PRD §6.10).

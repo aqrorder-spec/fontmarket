@@ -16,10 +16,13 @@ use Modules\Checkout\Domain\Events\CheckoutConfirmed;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
+use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
+use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
 use Modules\Checkout\Infrastructure\OrderPlacementProvider;
 use Modules\Checkout\Infrastructure\PaymentProvider;
 use Modules\Order\Config\Services as OrderServices;
 use Modules\Order\Application\DTO\PlaceOrderRequest;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Tests\Support\Checkout\FakeInitiatePayment;
 use Tests\Support\Checkout\FakePlaceOrder;
 use Tests\Support\Checkout\FixedClock;
@@ -30,6 +33,7 @@ use Tests\Support\Checkout\StubCheckoutAssetVersionResolver;
 use Tests\Support\Checkout\StubCheckoutProductProjection;
 use Tests\Support\Checkout\StubLicenseOptionQuery;
 use Tests\Support\Checkout\StubProductPricingQuery;
+use Tests\Support\Checkout\StubProviderCapabilityQuery;
 use Tests\Support\TestCase;
 
 /**
@@ -42,7 +46,13 @@ use Tests\Support\TestCase;
  * (the original order simply returns); the guarded Payment provider
  * fails loud while the sibling module is absent (parallel-wave safety).
  *
- * @covers CHK-001 CHK-002 CHK-003 CHK-004
+ * Session-17 additions (P0/P1, ADR-0025): the payment-route capability
+ * preflight refuses a provider x currency route BEFORE the order row
+ * exists (PayPal x IDR shape: no placement request, no payment request,
+ * session stays 'initiated'); a gateway failure at the post-placement
+ * handoff translates to the buyer-safe PaymentHandoffFailed.
+ *
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004 PAY-002
  */
 final class ConfirmCheckoutTest extends TestCase
 {
@@ -63,6 +73,144 @@ final class ConfirmCheckoutTest extends TestCase
         $this->sessions = new InMemoryCheckoutSessionRepository();
         $this->outbox   = new SpyOutbox();
         OrderServices::register();
+    }
+
+    // ----------------------------------------------------------------
+    // Payment-route capability preflight (session-17 P0, ADR-0025): the
+    // refusal must land BEFORE the order row exists
+    // ----------------------------------------------------------------
+
+    public function testAnUnsupportedRoutePlacesNoOrderAndKeepsTheSessionInitiated(): void
+    {
+        $view = $this->initiate();
+
+        try {
+            // PayPal-shaped capability list (no IDR): the route is refused
+            // BEFORE the placement seam is ever called.
+            $this->confirm(
+                routeCapability: new StubProviderCapabilityQuery(['USD']),
+            )->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('The unsupported route must be refused before placement.');
+        } catch (PaymentRouteRefused $refused) {
+            // Buyer-safe message: names the currency, states no order was
+            // placed and nothing was charged — no capability lists.
+            self::assertStringContainsString('USD', $refused->getMessage());
+            self::assertStringContainsString('No order was placed', $refused->getMessage());
+            self::assertStringContainsString('not been charged', $refused->getMessage());
+            self::assertStringNotContainsString('IDR', $refused->getMessage());
+        }
+
+        self::assertSame([], $this->place->requests, 'No placement request was made (no orphaned pending_payment order).');
+        self::assertSame([], $this->payment->requests, 'No payment session was opened (no doomed provider call).');
+
+        $stored = $this->sessions->find(1);
+
+        self::assertInstanceOf(CheckoutSession::class, $stored);
+        self::assertSame('initiated', $stored->statusValue(), 'The session stays initiated — a retried confirm replays cleanly.');
+        self::assertNull($stored->orderId);
+
+        // Only the initiation event; no checkout.confirmed for a refused route.
+        self::assertSame(['checkout.started'], $this->outbox->eventNames());
+    }
+
+    public function testRefusesAnUnregisteredProviderWithABuyerSafeMessageAndNoOrder(): void
+    {
+        $view = $this->initiate();
+
+        try {
+            $this->confirm(
+                routeCapability: new StubProviderCapabilityQuery(null, true),
+            )->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('The unregistered provider must be refused before placement.');
+        } catch (PaymentRouteRefused $refused) {
+            self::assertStringContainsString('not available', $refused->getMessage());
+            self::assertStringContainsString('No order was placed', $refused->getMessage());
+        }
+
+        self::assertSame([], $this->place->requests, 'No placement request for an unregistered provider.');
+        self::assertSame([], $this->payment->requests);
+        self::assertSame('initiated', $this->sessions->find(1)->statusValue());
+    }
+
+    public function testThePreflightIsDeterministicAndIdempotentOnReplay(): void
+    {
+        $view = $this->initiate();
+
+        // A refusing route, called twice through two fresh use cases —
+        // the verdict never flips and never mutates session state.
+        $refusing = new StubProviderCapabilityQuery(['USD']);
+
+        $first = $this->confirm(routeCapability: $refusing);
+        $place = $this->place;
+
+        try {
+            $first->handle(self::BUYER, $view->sessionRef);
+            self::fail('First call must refuse.');
+        } catch (PaymentRouteRefused) {
+        }
+
+        $second = $this->confirm(routeCapability: $refusing);
+
+        try {
+            $second->handle(self::BUYER, $view->sessionRef);
+            self::fail('Second call must refuse identically.');
+        } catch (PaymentRouteRefused) {
+        }
+
+        self::assertSame([], $place->requests, 'Neither use case placed an order.');
+        self::assertSame([], $this->payment->requests);
+        self::assertSame('initiated', $this->sessions->find(1)->statusValue());
+    }
+
+    public function testThePreflightAcceptsTheMarketplaceCurrenciesForTheFakeRoute(): void
+    {
+        // The fake dev/test route accepts the full marketplace set — the
+        // USD happy path stays green WITH the preflight in place.
+        $view = $this->initiate();
+
+        $result = $this->confirm()->handle(self::BUYER, $view->sessionRef);
+
+        self::assertSame('confirmed', $result->status);
+        self::assertCount(1, $this->payment->requests);
+    }
+
+    // ----------------------------------------------------------------
+    // Post-placement handoff failure (session-17 P1): order placed,
+    // gateway could not open the session — buyer-safe translation
+    // ----------------------------------------------------------------
+
+    public function testTranslatesAGatewayHandoffFailureToABuyerSafeRefusal(): void
+    {
+        $view = $this->initiate();
+
+        $failing = new FakeInitiatePayment(
+            throwing: GatewayUnavailable::forFailure('paypal', 'cURL timeout after 30s (internal transport detail)'),
+        );
+
+        try {
+            $this->confirm(payment: $failing)->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('The gateway failure must surface as PaymentHandoffFailed.');
+        } catch (PaymentHandoffFailed $failure) {
+            // Buyer-safe: no provider id, no transport internals.
+            self::assertStringContainsString('order was placed', $failure->getMessage());
+            self::assertStringContainsString('not been charged', $failure->getMessage());
+            self::assertStringNotContainsString('paypal', $failure->getMessage());
+            self::assertStringNotContainsString('timeout', $failure->getMessage());
+            self::assertStringNotContainsString('cURL', $failure->getMessage());
+        }
+
+        // The order WAS placed (revalidation + placement completed)…
+        self::assertCount(1, $this->place->requests);
+
+        // …but the session was attempted (and refused by the scripted
+        // gateway) and the checkout session stays initiated so a retry
+        // replays the SAME order (idempotency key) — never a second order.
+        self::assertCount(1, $failing->requests);
+        self::assertSame('initiated', $this->sessions->find(1)->statusValue());
+        self::assertSame(['checkout.started'], $this->outbox->eventNames());
     }
 
     // ----------------------------------------------------------------
@@ -409,6 +557,8 @@ final class ConfirmCheckoutTest extends TestCase
         ?array $identityMap = null,
         ?array $versionByProduct = null,
         bool $placeReplayed = false,
+        ?StubProviderCapabilityQuery $routeCapability = null,
+        ?FakeInitiatePayment $payment = null,
     ): ConfirmCheckout {
         $optionsByProduct ??= [
             101 => [StubProductPricingQuery::option(101, ['id' => 21, 'templateId' => 1, 'name' => 'Desktop License'])],
@@ -428,6 +578,10 @@ final class ConfirmCheckoutTest extends TestCase
 
         $versionByProduct ??= [101 => 301];
 
+        // Default capability: the fake dev/test adapter posture (the full
+        // marketplace set) — legacy lanes stay green in USD.
+        $routeCapability ??= new StubProviderCapabilityQuery();
+
         return new ConfirmCheckout(
             $this->sessions,
             new StubProductPricingQuery($optionsByProduct),
@@ -438,7 +592,8 @@ final class ConfirmCheckoutTest extends TestCase
             ]),
             new StubCheckoutAssetVersionResolver($versionByProduct),
             $this->place = new FakePlaceOrder($placeReplayed),
-            $this->payment = new FakeInitiatePayment(),
+            $this->payment = $payment ?? new FakeInitiatePayment(),
+            $routeCapability,
             $this->authorizer(),
             $this->outbox,
         );

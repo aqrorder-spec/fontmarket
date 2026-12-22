@@ -23,6 +23,7 @@ use Tests\Support\Checkout\StubCheckoutAssetVersionResolver;
 use Tests\Support\Checkout\StubCheckoutProductProjection;
 use Tests\Support\Checkout\StubLicenseOptionQuery;
 use Tests\Support\Checkout\StubProductPricingQuery;
+use Tests\Support\Checkout\StubProviderCapabilityQuery;
 use Tests\Support\Promotion\FakeCartPromotion;
 use Tests\Support\Promotion\SpyCouponRedemptionRecorder;
 use Tests\Support\TestCase;
@@ -216,6 +217,9 @@ final class ConfirmCheckoutCouponTest extends TestCase
             new StubCheckoutAssetVersionResolver([101 => 301]),
             $this->place,
             $this->payment,
+            // session-17 P0: default fake-route capability (marketplace
+            // set) — the coupon lanes stay green WITH the preflight.
+            new StubProviderCapabilityQuery(),
             $this->authorizer(),
             $this->outbox,
             $promotion,

@@ -6,6 +6,7 @@ namespace Modules\Checkout\Infrastructure;
 
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
+use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
 
 /**
  * Payment seam resolver for Checkout (CHK-004 handoff; PAY-001/PAY-002
@@ -56,6 +57,23 @@ final class PaymentProvider
     }
 
     /**
+     * Provider x currency capability seam (session-17 P0 preflight):
+     * resolves the Payment module's route-capability query so the
+     * confirm use case can refuse an unsupported payment route BEFORE
+     * placing any order (same guarded-bridge pattern as the other two
+     * factories; capability rules stay inside the Payment module).
+     */
+    public static function providerCapabilityQuery(): ProviderCapabilityQueryInterface
+    {
+        self::assertPaymentServicesRegistered();
+
+        /** @var ProviderCapabilityQueryInterface $capability */
+        $capability = \Modules\Payment\Config\Services::providerCapabilityQuery();
+
+        return $capability;
+    }
+
+    /**
      * True when the Payment module's services registrar is installed.
      * Resolving the session READ path stays possible before the Payment
      * module merges (payment status only resolves for sessions that have
@@ -65,7 +83,8 @@ final class PaymentProvider
     {
         return class_exists(self::PAYMENT_SERVICES)
             && method_exists(self::PAYMENT_SERVICES, 'initiatePayment')
-            && method_exists(self::PAYMENT_SERVICES, 'paymentStatusQuery');
+            && method_exists(self::PAYMENT_SERVICES, 'paymentStatusQuery')
+            && method_exists(self::PAYMENT_SERVICES, 'providerCapabilityQuery');
     }
 
     /**

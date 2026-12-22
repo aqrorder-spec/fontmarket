@@ -23,12 +23,17 @@ use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
+use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
+use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
 use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
 use Modules\Order\Application\Contracts\PlaceOrderInterface;
 use Modules\Order\Application\DTO\PlaceOrderItemRequest;
 use Modules\Order\Application\DTO\PlaceOrderRequest;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
+use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
 use Modules\Payment\Application\DTO\InitiatePaymentRequest;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Modules\Payment\Domain\Exceptions\UnsupportedCurrency;
 use Modules\Promotion\Application\Contracts\CartPromotionInterface;
 use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
@@ -70,11 +75,28 @@ use Throwable;
  *      key = the session's initiation key — a replayed confirm returns
  *      the ORIGINAL order, never a second one) and call the guarded
  *      Order placement seam.
+ *   7a. PAYMENT-ROUTE CAPABILITY PREFLIGHT (session-17 P0, PAY-002,
+ *      ADR-0025): BEFORE the order is placed, the configured provider's
+ *      declared capability set is asserted against the session currency
+ *      through the frozen ProviderCapabilityQueryInterface seam — an
+ *      unsupported route (e.g. PayPal x IDR: PayPal's REST list excludes
+ *      IDR, DEC-IDR-PAYMENT-ROUTE stays an OPEN owner decision) fails
+ *      LOUD as PaymentRouteRefused with NO order row, NO payment attempt,
+ *      NO doomed provider call (the old defect: the order lingered in
+ *      pending_payment and the buyer got a generic failure). Checkout
+ *      never hardcodes provider capability rules — they live inside the
+ *      Payment module (ProviderCapabilityQuery); this seam is the
+ *      pre-order twin of the provider-side check inside the adapters'
+ *      createPayment, and no silent currency conversion ever happens.
  *   8. Call the guarded Payment initiation seam (InitiatePaymentRequest
  *      with the order's identity + live total; returnUrl/cancelUrl point
  *      at this module's session pages; a fresh OpaqueId key per attempt
  *      burst). The Payment module cross-checks the amount against the
- *      order snapshot itself (PAY-001).
+ *      order snapshot itself (PAY-001). A gateway failure at this
+ *      post-placement handoff (outage/timeout/invalid provider response)
+ *      is translated to PaymentHandoffFailed — buyer-safe message; the
+ *      session stays 'initiated' so a retry replays the SAME order
+ *      (idempotency key) and re-initiates payment (session-17 P1).
  *   9. Persist the session move (confirmed + order id + payment attempt
  *      reference) and append the checkout.confirmed outbox event INSIDE
  *      one database transaction (invariant 15).
@@ -96,7 +118,7 @@ use Throwable;
  * session stays 'initiated' and the (idempotent) retry succeeds once the
  * sibling lands.
  *
- * @covers CHK-001 CHK-002 CHK-003 CHK-004
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004 PAY-002
  */
 final class ConfirmCheckout
 {
@@ -111,6 +133,7 @@ final class ConfirmCheckout
         private readonly CheckoutAssetVersionResolverInterface $assetVersions,
         private readonly PlaceOrderInterface $placeOrder,
         private readonly InitiatePaymentInterface $initiatePayment,
+        private readonly ProviderCapabilityQueryInterface $routeCapability,
         private readonly Authorizer $authorizer,
         private readonly OutboxInterface $outbox,
         private readonly ?CartPromotionInterface $promotions = null,
@@ -125,6 +148,8 @@ final class ConfirmCheckout
      * @throws CartNotCheckable                                 no purchasable line left after revalidation
      * @throws CheckoutCurrencyMismatch                         live line currency != session currency
      * @throws CouponNoLongerValid                              attached coupon refused at LIVE re-evaluation
+     * @throws PaymentRouteRefused                               provider x currency route unsupported BEFORE order placement
+     * @throws PaymentHandoffFailed                             order placed, gateway could not open the payment session
      * @throws \RuntimeException                                guarded seam unavailable / persistence failure
      */
     public function handle(int $userId, string $sessionRef): ConfirmCheckoutResult
@@ -202,6 +227,32 @@ final class ConfirmCheckout
         Money::fromMinor($subtotal, $session->currency);
         Money::fromMinor($total, $session->currency);
 
+        // (7a) PAYMENT-ROUTE CAPABILITY PREFLIGHT (session-17 P0, ADR-0025):
+        // refuse an unsupported provider x currency route BEFORE the order
+        // row exists — no orphaned pending_payment order, no doomed provider
+        // call (e.g. PayPal x IDR). The verdict is a PURE capability lookup
+        // inside the Payment module (no transport, no credentials); the
+        // refusal is the fail-closed half of DEC-IDR-PAYMENT-ROUTE — a
+        // silent IDR->USD conversion NEVER happens here.
+        try {
+            $this->routeCapability->assertRouteSupported($session->currency);
+        } catch (UnsupportedCurrency $refused) {
+            log_message('error', '[checkout] payment route refused for {ref} ({currency}): {msg}', [
+                'ref'      => $sessionRef,
+                'currency' => $session->currency,
+                'msg'      => $refused->getMessage(),
+            ]);
+
+            throw PaymentRouteRefused::forUnsupportedCurrency($session->currency);
+        } catch (GatewayUnavailable $refused) {
+            log_message('error', '[checkout] payment route refused for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $refused->getMessage(),
+            ]);
+
+            throw PaymentRouteRefused::forUnavailableProvider();
+        }
+
         // (7/8) Guarded placement — idempotency key = the session's
         // initiation key: a replayed confirm returns the ORIGINAL order.
         $creation = $this->placeOrder->place(new PlaceOrderRequest(
@@ -220,17 +271,32 @@ final class ConfirmCheckout
         // (9) Guarded payment initiation — fresh OpaqueId key per attempt
         // burst; the browser lands back on this session's pages (browser
         // redirects are NOT proof of payment — PRD §6.6; the landing page
-        // reads the payment-side status through the seam).
-        $instruction = $this->initiatePayment->initiate(new InitiatePaymentRequest(
-            $creation->orderId,
-            $creation->orderNumber,
-            $userId,
-            $total,
-            $session->currency,
-            '/checkout/' . $sessionRef . '/return',
-            '/checkout/' . $sessionRef,
-            OpaqueId::generate()->value,
-        ));
+        // reads the payment-side status through the seam). A gateway
+        // failure here (outage/timeout/invalid response — the Payment
+        // module surfaces ALL of them as GatewayUnavailable) translates to
+        // the buyer-safe PaymentHandoffFailed; the session STAYS
+        // 'initiated', so a retry replays the same order (placement
+        // idempotency) and re-initiates payment — never a second order.
+        try {
+            $instruction = $this->initiatePayment->initiate(new InitiatePaymentRequest(
+                $creation->orderId,
+                $creation->orderNumber,
+                $userId,
+                $total,
+                $session->currency,
+                '/checkout/' . $sessionRef . '/return',
+                '/checkout/' . $sessionRef,
+                OpaqueId::generate()->value,
+            ));
+        } catch (GatewayUnavailable $failure) {
+            log_message('error', '[checkout] payment handoff failed for order {order} ({ref}): {reason}', [
+                'order'  => $creation->orderNumber,
+                'ref'    => $sessionRef,
+                'reason' => $failure->getMessage(),
+            ]);
+
+            throw PaymentHandoffFailed::fromGatewayFailure($failure);
+        }
 
         // (10) Atomic persist + event (invariant 15) — the coupon
         // redemption row joins the SAME transaction through the

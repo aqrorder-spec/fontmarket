@@ -10,8 +10,10 @@ use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
+use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
 use Modules\Payment\Application\Queries\PaymentAdminQuery;
 use Modules\Payment\Application\Queries\PaymentStatusQuery;
+use Modules\Payment\Application\Queries\ProviderCapabilityQuery;
 use Modules\Payment\Config\PaymentRules;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
@@ -20,6 +22,7 @@ use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
 use Modules\Payment\Infrastructure\Models\PaymentAttemptModel;
 use Modules\Payment\Infrastructure\Models\PaymentTransactionModel;
 use Modules\Payment\Infrastructure\Models\PaymentWebhookEventModel;
@@ -135,6 +138,32 @@ final class DatabaseProvider
             service('auditWriter'),
             service('clock'),
         );
+    }
+
+    /**
+     * Provider x currency route capability (session-17 P0 preflight
+     * seam, ADR-0025): the adapter-registry-mirrored capability map —
+     * 'fake' (dev/test) accepts the marketplace set (NULL row), PayPal
+     * carries its own declared REST list. Capability rows live HERE,
+     * beside the adapter registry they mirror: registering a new adapter
+     * means declaring its capability set in the same change.
+     *
+     * @var array<string, list<string>|null>
+     */
+    private const PROVIDER_CAPABILITY = [
+        FakePaymentGateway::PROVIDER_ID => null,
+        PayPalPaymentGateway::PROVIDER_ID => PayPalPaymentGateway::REST_CURRENCIES,
+    ];
+
+    /**
+     * Provider x currency route capability (session-17 P0 preflight
+     * seam): configured provider through PaymentRules; capability sets
+     * are the adapters' own declared currency lists (pure lookup — no
+     * adapter instantiation, no credentials, no transport).
+     */
+    public static function providerCapabilityQuery(): ProviderCapabilityQueryInterface
+    {
+        return new ProviderCapabilityQuery(self::PROVIDER_CAPABILITY);
     }
 
     public static function processWebhook(): ProcessWebhook
