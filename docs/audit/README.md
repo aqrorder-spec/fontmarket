@@ -42,6 +42,22 @@ rows whose tests landed with this session, the follow-up run recorded in
 | W5 settings persistence verification | **EXECUTED (agent half)** — code-level inspection recorded: persistence = codeigniter4/settings vendor package (own `settings` table via vendor migration, applied by the same `migrate --all` gate chain; module owns no migration by design — `SettingStoreInterface` docblock). New integration lane drives the vendor `DatabaseHandler` against the real test schema: set → fresh-handler-instance → get (restart semantics), unset, context-qualified `Marketplace.*` keys, and the typed `SettingsService` over a persistent store with audit + cache invalidation. MySQL-specific proof rides the CI migration gate (the phpunit lane is SQLite by design). | `tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php` |
 | W6 owner WAV-01 staging | **OWNER-GATED (unchanged)** — staging load test, quarterly MySQL rehearsal, cron 24h observation, production post-gate, sign-off. | `docs/runbooks/WAV-01-HANDOFF.md` |
 
+## Module completion audit — session-15 update (owner order "Fontmarket — Owner Decisions, Production Integration & Release Readiness")
+
+> Baseline `1173b12` + `359fc72`; CI runs 50945591405 (failure: 6 clamd
+> lanes, root-caused and fixed) and 50946738866 (success). Full record
+> in `docs/PROGRESS.md` session 15 and the SDD ledger change log.
+
+| Document | Session-15 change |
+|---|---|
+| `MODULE-COMPLETION-MATRIX.md` | header + Payment/Asset/Delivery/Finance rows updated (real adapter code = PARTIAL-MOCK dimension; module ladder stays CI-VERIFIED); §5 delta table (DEC-006/S3/AV/currency closures, PayPal-IDR capability check, V-1..V-4 fixes, posture-flag mechanic) |
+| `MODULE-FLOW-ACCEPTANCE.csv` | +14 rows: PayPal creation/status/refund/verifyWebhook, header passthrough, S3 put/get/exists/delete/copy/presign, clamd clean/infected/unavailable, currency allowlist, money precision, posture — MOCK-CONTRACT tiers honestly labeled |
+| `MODULE-CREDENTIAL-REGISTER.md` | real env names now DEFINED (payment.paypal.*, asset.s3.*, asset.clamd.*, selection keys); only the Finance payout set remains BLOCKED on DEC-011 |
+| `MODULE-RELEASE-GATES.md` | G5 posture flag mechanic conditional; Asset/Payment/Delivery gates reshaped into the owner drill set |
+| `SERVER-SIDE-VALIDATION-MATRIX.md` | **NEW** — 18-module validation evidence + the four defects found and fixed this session (V-1..V-4) |
+| `EXTERNAL-INTEGRATION-PLAN.md` | **NEW** — PayPal/S3/ClamAV/currency: mock-contract vs owner-sandbox vs owner-production tiers, exact procedures, expected results, evidence-to-record, boundary register |
+| `OWNER-VERIFICATION-CHECKLIST.md` | **NEW** — Section A closed with agent evidence; Sections B–D owner-only (deliberately unchecked) |
+
 ## Engagement (implementation audit status: MISSING) — formal disposition
 
 `MISSING` is the **designed** state, not a defect: Engagement is a post-MVP

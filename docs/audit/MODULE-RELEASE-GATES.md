@@ -1,12 +1,24 @@
-# Module Release Gates (session 14)
+# Module Release Gates (session 14; session-15 update)
 
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22). Canonical owner handoff remains
-> `docs/runbooks/WAV-01-HANDOFF.md` — this document adds the
-> module-completion view on top of it, per the audit's completion policy:
-> **a module is complete because its required behavior is proven, not
-> because its code structure exists.** No owner-side status has been changed
-> or marked complete by this audit.
+> `docs/runbooks/WAV-01-HANDOFF.md`; session-15 companions:
+> `docs/audit/OWNER-VERIFICATION-CHECKLIST.md` (owner packet §A–§D) and
+> `docs/audit/EXTERNAL-INTEGRATION-PLAN.md` (exact procedures). This
+> document adds the module-completion view on top, per the audit's
+> completion policy: **a module is complete because its required
+> behavior is proven, not because its code structure exists.** No
+> owner-side status has been changed or marked complete by this
+> audit.
+>
+> **Session-15 changes** (owner order "Owner Decisions, Production
+> Integration & Release Readiness", 2026-12-22): G5's posture-flag
+> mechanic is now conditional — with `asset.storageAdapter=s3` +
+> `asset.scanner=clamd` selected, the posture guard passes WITHOUT
+> the flag (ADR-0022/0023, suite-proven); the Asset/Payment/Delivery
+> per-module gates below are reshaped into the owner drill set of the
+> external integration plan; PayPal's currency capability is CHECKED
+> (IDR NOT on PayPal's REST list → DEC-IDR-PAYMENT-ROUTE opened).
 
 ## 1. Mandatory release conditions (global, all modules)
 
@@ -16,7 +28,7 @@
 | G2 | `composer install --no-dev` from the committed `composer.lock` (ADR-0017) + `php spark list` install-gate probe (ADR-0014) | deploy log | MANUAL-REQUIRED (owner, W6) |
 | G3 | `php spark migrate --all` + `migrations:gate inventory\|pre\|post` green (expected 31 files / 18 namespaces / 64 tables / 81 FK / 109 unique / history==inventory) + `migrate:status` no-pending + `RolePermissionSeeder` | gate output archived | MANUAL-REQUIRED (owner, W6) |
 | G4 | `.env` production set: `CI_ENVIRONMENT=production`, `database.default.*`, `email.SMTP*` | deploy checklist | MANUAL-REQUIRED (owner, W6) |
-| G5 | Posture: `FONTMARKET_ACK_UNSAFE_POSTURE=1` explicitly set while S3/AV/real-gateway are deferred; removed the day real adapters land (fail-closed guard otherwise) | acknowledgment record | MANUAL-REQUIRED (owner, W3/W4) |
+| G5 | Posture: `FONTMARKET_ACK_UNSAFE_POSTURE=1` ONLY while `asset.storageAdapter`/`asset.scanner` still select local/noop — with `s3`+`clamd` selected the guard passes WITHOUT the flag and it must be REMOVED (ADR-0022/0023 mechanic, suite-proven) | acknowledgment record / flag absence | MANUAL-REQUIRED (owner, W3) |
 | G6 | Scheduler/cron wired and first runs observed: `outbox:process` (1m), `asset:process-queue` (1m), `cart:cleanup` (daily), `order:expire` (5m), `checkout:expire-sessions` (15m), `delivery:expire-grants` (5m), `payment:reconcile` (hourly), `retention:prune-analytics` (daily) | crontab + logs | MANUAL-REQUIRED (owner, W6) |
 | G7 | Frontend build: `npm ci && npm run build` (Vite to `public/build/`) | build log | MANUAL-REQUIRED (owner, W6) |
 | G8 | Post-deploy smoke: storefront `/`, `/catalog/products`, `/catalog/collections`; login once per role; log tail clean | smoke record | MANUAL-REQUIRED (owner, W6) |
@@ -31,13 +43,13 @@
 | Creator | KYC posture ratified (DEC-014) before payout flows go live; payout execution gated on Finance | TBD (owner PO) |
 | License | DEC-012 refund/revocation + DEC-013 taxonomy ratified; policy applied by data/rules, no code invention | TBD (owner PO) |
 | Catalog | Staging pagination/cache verification + moderation ops drill | W2/W6 owner |
-| Asset | Real S3 adapter + credentials + real AV scanner + staging upload/scan proof; then remove posture flag | **W3 (provider)** |
+| Asset | Real S3 + real clamd SELECTED and owner drills green: clean upload → ready; EICAR upload → rejected + never publishable; daemon outage → upload stays quarantined (EXTERNAL-INTEGRATION-PLAN §2–§3); posture flag removed (unneeded with s3+clamd selected) | **W3 (drills)** |
 | Search | Staging relevance/perf review on production data | W2 owner |
 | Cart | Production-MySQL repricing/concurrency verification | W6 owner |
 | Order | Refund policy rides DEC-012 (Payment/Finance) | TBD (owner PO) |
 | Checkout | DEC-009 guest-checkout ratification; real-gateway handoff rides Payment W4 | TBD (owner PO) |
-| Payment | DEC-006 provider choice → real adapter implementation → provider sandbox + settlement/refund/webhook signature proof | **W4 (provider + policy)** |
-| Delivery | Real private-S3 signed-URL/streaming staging proof | **W3 (provider)** |
+| Payment | PayPal sandbox drills green (checkout round-trip, webhook verified/duplicate/tampered, refund) — then live base URL + live app verification when going live; **DEC-IDR-PAYMENT-ROUTE decided before live commerce** (IDR is not on PayPal's REST currency list — checked 2026-12-22) | **W4 (drills + PO)** |
+| Delivery | Presigned download drill on staging storage (EXTERNAL-INTEGRATION-PLAN §2 drill 5) + TTL behavior observed | **W3 (drill)** |
 | Finance | DEC-008/010/011/012/014 ratifications + real transfer/reconciliation provider evidence | **W4 (policy + provider)** |
 | Notification | Real SMTP deliverability + bounce/complaint observability + cron observation | W6 owner |
 | Analytics | Retention/consent policy + staging instrumentation depth review | owner policy |

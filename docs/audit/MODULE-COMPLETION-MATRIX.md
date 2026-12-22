@@ -1,6 +1,19 @@
-# Module Completion Audit Matrix (session 14)
+# Module Completion Audit Matrix (session 14; session-15 update)
 
 > **Owner order**: "MODULE COMPLETION AUDIT — FONTMARKET" (2026-12-22).
+> **Session-15 update** under the owner order "Fontmarket — Owner
+> Decisions, Production Integration & Release Readiness" (2026-12-22):
+> DEC-006 = PayPal, storage = AWS S3 + local ClamAV, currencies =
+> IDR/USD — REAL adapters landed (ADR-0021..0024) behind the frozen
+> seams. Rows for Payment / Asset / Delivery / Finance / Settings are
+> updated below (§1 rows + §2 deltas at the end of this file).
+> Dimension D for Payment/Asset now carries real adapter CODE with
+> MOCK-CONTRACT tests (explicitly labeled) — which is still NOT
+> provider integration: sandbox/live evidence remains owner-gated
+> (docs/audit/EXTERNAL-INTEGRATION-PLAN.md; OWNER-VERIFICATION-CHECKLIST
+> §B–§D). Session-15 code baseline: `1173b12` + CI-fix/docs `359fc72`
+> (runs recorded in docs/PROGRESS.md session 15).
+>
 > **Audit baseline**: repository main @ `497e2ec` (tip == remote main, tracked
 > tree clean). CI evidence runs: tip run **`50932609291`** (`497e2ec`,
 > `success`, 2026-12-22T00:12Z) and the code-carrying run
@@ -41,14 +54,14 @@ ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
 | Creator | VERIFIED-CI | VERIFIED-CI (payout EXECUTION = Finance) | VERIFIED-CI | N/A — no external provider in module scope | N/A — payout info stored encrypted-at-rest only | MANUAL-REQUIRED | **CI-VERIFIED** | KYC policy DEC-014; payout execution gated on Finance DEC-011 |
 | License | VERIFIED-CI | TBD on revocation/taxonomy policy (DEC-012/013) | VERIFIED-CI | N/A — no external provider | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner ratifies DEC-012 refund/revocation + DEC-013 taxonomy; no policy invented in code |
 | Catalog | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A — reads own DB; no provider | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: moderation ops + staging pagination/cache verification (W2) |
-| Asset | VERIFIED-CI | VERIFIED-CI (lifecycle w/ fakes) | VERIFIED-CI | **BLOCKED** — real S3 + real AV owner-gated (W3); local adapter + NoopScanner are test/dev-only; prod boots fail-closed | **BLOCKED** — S3 credential set TBD with W3 | MANUAL-REQUIRED | **CI-VERIFIED** (fake/local harness) | W3: provider + credentials + `FONTMARKET_ACK_UNSAFE_POSTURE` removal |
+| Asset | VERIFIED-CI | VERIFIED-CI (lifecycle w/ fakes + fail-closed scanner policy lane) | VERIFIED-CI | PARTIAL-MOCK — real S3 SigV4 adapter (ADR-0022; signer proven by cross-implementation vectors) + real clamd scanner adapter (ADR-0023; protocol-level mock); live S3 + real ClamAV evidence owner-gated | CREDENTIALS-NAMED — `asset.s3.*` set owner-gated; `asset.clamd.*` (non-secret) + daemon owner-provisioned | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: S3 + ClamAV drills (EXTERNAL-INTEGRATION-PLAN §2–§3); posture flag removal via `asset.storageAdapter=s3` + `asset.scanner=clamd` |
 | Search | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI (MySQL FULLTEXT adapter is the REAL MVP engine; SQLite LIKE fallback for tests) | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: staging relevance/perf review (W2); engine swap seam documented (ADR-0009) |
 | Cart | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL repricing/concurrency verification |
 | Order | VERIFIED-CI | TBD on refund policy subset (DEC-012) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Refund policy rides DEC-012 (Finance/Payment) |
 | Checkout | VERIFIED-CI | TBD on guest checkout (DEC-009; auth-only enforced) | VERIFIED-CI | N/A — gateway handoff is Payment's | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | DEC-009 ratification; real-gateway handoff rides Payment |
-| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness) | VERIFIED-CI | **BLOCKED** — only `FakePaymentGateway` registered; any other `payment.provider` throws `GatewayUnavailable`; real adapter + sandbox owner-gated | **BLOCKED** — gateway merchant/webhook credentials TBD with DEC-006 | MANUAL-REQUIRED | **CI-VERIFIED** (fake harness) | DEC-006 provider choice → real adapter implementation + sandbox evidence (W4) |
-| Delivery | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | **BLOCKED** — real private object storage + signed URL/streaming need staging (W3) | **BLOCKED** — rides S3 credential set (W3) | MANUAL-REQUIRED | **CI-VERIFIED** | W3 storage + streaming staging proof |
-| Finance | VERIFIED-CI | TBD on commission/currency/payout/hold (DEC-008/010/011/012/014) | VERIFIED-CI | **BLOCKED** — external transfer/reconciliation needs provider | **BLOCKED** — provider credentials TBD | MANUAL-REQUIRED | **CI-VERIFIED** | Ratify DEC-008/010/011/014; provider evidence for transfers |
+| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness; PayPal USD path implemented, IDR path fails closed per PayPal's REST currency list — DEC-IDR-PAYMENT-ROUTE TBD) | VERIFIED-CI (+23 PayPal mock-contract lanes `1173b12`) | PARTIAL-MOCK — real PayPal adapter registered (ADR-0021; mock-labeled contract tests only; sandbox + live evidence owner-gated) | CREDENTIALS-NAMED — `payment.paypal.clientId/clientSecret/webhookId` values owner-set (sandbox first; live explicit base URL) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: PayPal sandbox drills (EXTERNAL-INTEGRATION-PLAN §1); DEC-IDR-PAYMENT-ROUTE decision for IDR orders |
+| Delivery | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | PARTIAL-MOCK — presign/download contracts of the real S3 adapter proven (mock transport); private-S3 signed-URL/streaming on live storage owner-gated (W3) | rides `asset.s3.*` (owner-gated values) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: delivery presigned-URL drill on staging (EXTERNAL-INTEGRATION-PLAN §2 drill 5) |
+| Finance | VERIFIED-CI | TBD on commission/payout/hold (DEC-008/010/011/012/014); currency support set now gated to IDR/USD at pricing write (ADR-0024) | VERIFIED-CI | N/A in module scope (transfer/reconciliation provider decisions remain owner TBD DEC-011) | provider credentials TBD with DEC-011 decision | MANUAL-REQUIRED | **CI-VERIFIED** | Ratify DEC-008/010/011/014; transfer provider evidence when ratified |
 | Notification | VERIFIED-CI | VERIFIED-CI (fake transport) | VERIFIED-CI | TEST-PRESENT — queue/outbox real (DB driver); email transport is Null sender | **BLOCKED** — SMTP credentials owner-set at deploy | MANUAL-REQUIRED | **CI-VERIFIED** | Real SMTP deliverability + bounce/complaint + queue cron observation (W6) |
 | Analytics | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A — self-contained projection | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: retention/consent policy + staging instrumentation depth |
 | Promotion | VERIFIED-CI | VERIFIED-CI (coupon core per ADR-0019) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: first live coupon rules; campaign/referral/affiliate stay post-MVP |
@@ -56,16 +69,21 @@ ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
 | Settings | VERIFIED-CI | VERIFIED-CI (vendor DB persistence suite-proven) | VERIFIED-CI | VERIFIED-CI (vendor settings package = real persistence) | N/A — by design non-secret catalog only; secrets MUST stay env/secret-manager | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL persisted-settings verification (MySQL rides gate; phpunit lane is SQLite) |
 | Engagement | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | **N/A — POST-MVP** | Designed inert placeholder (module README); activation = new PO scope |
 
-**Counts (in-MVP = 17; Engagement counted separately per policy §5):**
-CI-VERIFIED = 17; N/A — POST-MVP = 1; COMPLETE / STAGING-VERIFIED /
+**Counts after the session-15 update (in-MVP = 17):** CI-VERIFIED = 17
+(includes Payment/Asset/Delivery now carrying REAL adapter code with
+MOCK-CONTRACT evidence — still CI-VERIFIED, NOT integration-verified);
+N/A — POST-MVP = 1; COMPLETE / STAGING-VERIFIED /
 OWNER-VERIFIED / INTEGRATION-VERIFIED = **0** (none has staging or owner
-sign-off evidence yet — claiming so would violate the policy). Blocked on
-provider integration (dimension D or E): **Payment, Asset, Delivery,
-Finance** (4). Carrying open business-decision dimensions (B or policy
-register): **Payment, Checkout, Order, License, Finance, Creator,
-Promotion** (7). Modules requiring external credentials when providers
-land: **Payment, Asset, Delivery, Finance, Notification** (5; Identity
-verification emails ride the shared platform SMTP).
+sign-off evidence yet — claiming so would violate the policy).
+Provider-integration dimension status: Payment/Asset/Delivery =
+PARTIAL-MOCK (real adapter, mock-labeled tests, owner sandbox/live
+evidence pending); Finance = owner TBD (DEC-011 provider).
+Credential names for Payment/Asset now DEFINED (see the credential
+register); VALUES remain owner-set. Open business-decision
+dimensions: **Payment (DEC-IDR-PAYMENT-ROUTE), Checkout (DEC-009),
+Order/License (DEC-012/013), Finance (DEC-008/010/011/014), Creator
+(KYC DEC-014), Promotion (live coupon rules)** — plus DEC-008 default
+currency still TBD.
 
 ## 2. Per-module detail
 
@@ -430,10 +448,34 @@ never rewritten):
 ## 4. Evidence links
 
 - CI runs: `50930673550` (6b4d3e8) · `50932609291` (497e2ec) ·
-  `50824470965` (24c1842 ingest baseline).
+  `50824470965` (24c1842 ingest baseline) · session-15 runs at
+  `1173b12`/`359fc72` recorded in `docs/PROGRESS.md` session 15.
 - Requirement mapping: `docs/TRACEABILITY.md` (59 PRD rows, CI-passed tier).
-- Decisions/TBDs: `docs/SDD_LEDGER.md` §2 (DEC-001..019 register).
-- Owner gates: `docs/runbooks/WAV-01-HANDOFF.md` (canonical, unchanged).
+- Decisions/TBDs: `docs/SDD_LEDGER.md` §2 (DEC-001..019 register +
+  session-15 closures and DEC-IDR-PAYMENT-ROUTE).
+- Owner gates: `docs/runbooks/WAV-01-HANDOFF.md` (canonical) +
+  `docs/audit/OWNER-VERIFICATION-CHECKLIST.md` (session 15).
 - Flows: `docs/audit/MODULE-FLOW-ACCEPTANCE.csv`.
 - Credentials: `docs/audit/MODULE-CREDENTIAL-REGISTER.md`.
 - Release conditions: `docs/audit/MODULE-RELEASE-GATES.md`.
+- Server-side validation evidence: `docs/audit/SERVER-SIDE-VALIDATION-MATRIX.md`.
+- External integration procedures: `docs/audit/EXTERNAL-INTEGRATION-PLAN.md`.
+
+## 5. Session-15 delta (supersedes the affected session-14 rows only)
+
+| Item | Session-14 status | Session-15 status | Evidence |
+|---|---|---|---|
+| DEC-006 provider | BLOCKED (TBD) | **CLOSED: PayPal** — real adapter behind the frozen seam; mock-contract tests; sandbox/live owner-gated | ADR-0021; `modules/Payment/Infrastructure/Adapters/PayPal/*`; `PayPalGatewayTest` (23 lanes, MOCK-labeled) |
+| PayPal IDR capability | unknown | **CHECKED**: PayPal's official REST currency list excludes IDR → IDR orders fail closed; **DEC-IDR-PAYMENT-ROUTE opened** (owner decision) | developer.paypal.com/api/codes/currency (2026-11-25) checked 2026-12-22; `UnsupportedCurrency::forProvider` lanes |
+| Storage provider | BLOCKED (TBD) | **CLOSED: AWS S3** — pure-PHP SigV4 adapter + transport seam; signer proven by cross-implementation vectors | ADR-0022; `S3SigV4SignerVectorTest`; `S3SigV4AdapterTest` (MOCK) |
+| AV engine | BLOCKED (TBD) | **CLOSED: ClamAV clamd** — INSTREAM adapter, fail-closed policy, pipeline quarantine lane | ADR-0023; `ClamdAssetScannerTest` (protocol-level mock); `UploadLifecycleWithFakesTest` unavailable-scanner lane |
+| Currencies | no single allowlist | **IDR/USD closed set** enforced at 5 write gates; Money precision defect fixed (V-2) | ADR-0024; `SupportedCurrenciesTest` + checkout/payment/settings lanes |
+| Webhook header passthrough | hard-coded X-Fake-Signature | **FULL header map forwarded** (defect V-1 fixed) | `WebhookRouteTest` passthrough lanes |
+| Posture flag | required while adapters deferred | `asset.storageAdapter=s3` + `asset.scanner=clamd` make production posture SAFE — flag removable mechanically | `ProductionPostureGuardTest::testProductionWithEnvSelectedRealAdaptersPasses` |
+| Webhook throttling note | deferred with DEC-006 | stays deferred (PayPal retries webhooks up to 3 days; throttling would fight retries) — documented, no change | SDD_LEDGER risk register note |
+
+Status vocabulary note: PARTIAL-MOCK and CREDENTIALS-NAMED are used
+ONLY in dimension cells to carry the real meaning of "adapter code +
+labeled mock tests + owner-gated evidence"; the module LADDER status
+stays CI-VERIFIED — nothing is promoted without the owner evidence
+named in OWNER-VERIFICATION-CHECKLIST §B–§D.
