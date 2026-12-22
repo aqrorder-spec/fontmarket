@@ -522,7 +522,12 @@ member of the main Tests suite that re-ran green in the current run
   (public page visibility, verified-purchase gate, IDOR floors,
   wishlist flow, moderation surface) + architecture guards
   (MigrationInventoryTest 29 migrations, cache-guard list).
-  Evidence: this batch's CI run (see the session evidence pack).
+  Evidence: CI run 51122232125 (commit c6959ad, 2026-12-22) — main
+  suite 1295 tests / 5265 assertions green, security harness 229/706
+  green, MySQL 8.4 concurrency suite green; four earlier runs
+  (51112298970, 51115051019, 51118893412, 51120923750) drove the fix
+  loop (PSR-4 prefix registration, eligibility-adapter ParseError,
+  staging FK/unique discipline, guest-lane assertions).
 - **D Provider**: N/A. **E**: N/A — no outbound provider surface.
 - **F Prod-readiness**: MANUAL-REQUIRED — owner moderates the first
   live reviews (queue UX), activates the engagement.reviews.moderate
