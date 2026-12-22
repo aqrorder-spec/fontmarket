@@ -17,10 +17,17 @@ final class InMemoryPaymentTransactionRepository implements PaymentTransactionRe
     /** @var array<int, PaymentTransaction> transaction id => row */
     public array $rows = [];
 
+    /** Session-19 failure-injection seam: throw on insert (F-09 lane). */
+    public bool $failOnInsert = false;
+
     private int $nextId = 1;
 
     public function insert(PaymentTransaction $transaction): int
     {
+        if ($this->failOnInsert) {
+            throw new \RuntimeException('scripted transaction insert failure');
+        }
+
         $id = $this->nextId++;
 
         $this->rows[$id] = PaymentTransaction::fromRow(

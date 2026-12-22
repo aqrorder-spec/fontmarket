@@ -17,12 +17,19 @@ final class SpyAuditWriter implements AuditWriterInterface
     /** @var list<array{action: string, target_type: string, target_id: int|string|null, context: array<string, mixed>}> */
     public array $records = [];
 
+    /** Session-19 failure-injection seam: throw on record (F-09 lane). */
+    public bool $failOnRecord = false;
+
     public function record(
         string $action,
         string $targetType,
         int|string|null $targetId,
         array $context = [],
     ): void {
+        if ($this->failOnRecord) {
+            throw new \RuntimeException('scripted audit writer failure');
+        }
+
         $this->records[] = [
             'action'      => $action,
             'target_type' => $targetType,

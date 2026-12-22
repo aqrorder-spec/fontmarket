@@ -8,6 +8,7 @@ use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
 use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
@@ -170,6 +171,7 @@ final class DatabaseProvider
     {
         return new ProcessWebhook(
             self::paymentGateway(),
+            self::settlePaymentSucceeded(),
             OrderSeamProvider::orderSnapshotQuery(),
             OrderSeamProvider::orderStatusMutation(),
             self::paymentAttemptRepository(),
@@ -200,6 +202,23 @@ final class DatabaseProvider
     {
         return new ReconcilePayments(
             self::paymentGateway(),
+            self::settlePaymentSucceeded(),
+            self::paymentAttemptRepository(),
+            self::paymentTransactionRepository(),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * THE shared payment-succeeded settlement protocol (session-19,
+     * F-09/F-10): the single serialization point both the webhook and
+     * the reconciliation settle through — attempt-row lock, canonical
+     * re-read, one atomic commit, typed outcome semantics.
+     */
+    public static function settlePaymentSucceeded(): SettlePaymentSucceeded
+    {
+        return new SettlePaymentSucceeded(
             OrderSeamProvider::orderSnapshotQuery(),
             OrderSeamProvider::orderStatusMutation(),
             self::paymentAttemptRepository(),

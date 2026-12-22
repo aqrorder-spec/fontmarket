@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace Tests\Unit\Modules\Payment;
 
 use Modules\Payment\Application\Commands\ReconcilePayments;
-use Modules\Payment\Domain\Entities\PaymentTransaction;
-use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
-use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
+use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
+use Modules\Payment\Application\DTO\ReconciliationResult;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
@@ -20,11 +19,20 @@ use Tests\Support\Payment\SpyOutbox;
 use Tests\Support\TestCase;
 
 /**
- * Payment reconciliation use case (PAY-006; unit lane — first dedicated
- * coverage, session-18): the stored provider_reference column drives the
- * status inquiry, the legacy fake-redirect '?ref=' parse remains a
- * fallback, already-verified attempts are skipped, and a mismatched
- * amount is never trusted.
+ * Payment reconciliation use case (PAY-006; unit lane — session-18 first
+ * dedicated coverage, session-19 F-09/F-09-failure-injection extension):
+ *
+ *   - the stored provider_reference column drives the status inquiry; the
+ *     legacy fake-redirect '?ref=' parse remains a fallback;
+ *   - already-verified attempts count as alreadySettled (never re-asked);
+ *   - a mismatched amount is never trusted;
+ *   - F-09: a settlement failure at ANY write/effect seam (transaction
+ *     insert, attempt update, order mutation, outbox, audit, transaction
+ *     machinery refusing to open) is counted as failed — never as
+ *     synchronized/committed — and the later effects (markPaid, outbox,
+ *     audit) never fire;
+ *   - the reconcile() result now carries the explicit five-counter
+ *     vocabulary (scanned/committed/alreadySettled/unresolved/failed).
  *
  * The clock is fixed at 2026-12-18 12:00:00, so the reconcile window
  * (RECONCILE_WINDOW_SECONDS = 3600) scans attempts created before
@@ -73,11 +81,17 @@ final class ReconcilePaymentsTest extends TestCase
     {
         return new ReconcilePayments(
             $this->gateway,
-            $this->orders,
-            $this->orderStatus,
+            new SettlePaymentSucceeded(
+                $this->orders,
+                $this->orderStatus,
+                $this->attempts,
+                $this->transactions,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(),
+            ),
             $this->attempts,
             $this->transactions,
-            $this->outbox,
             $this->audit,
             new FixedClock(),
         );
@@ -105,7 +119,7 @@ final class ReconcilePaymentsTest extends TestCase
             'provider_reference' => $overrides['providerReference'] ?? null,
             'amount_minor'    => $overrides['amountMinor'] ?? self::TOTAL_MINOR,
             'currency'        => $overrides['currency'] ?? 'USD',
-            'status'           => $overrides['status'] ?? PaymentAttemptStatus::REDIRECTED->value,
+            'status'           => $overrides['status'] ?? \Modules\Payment\Domain\Enums\PaymentAttemptStatus::REDIRECTED->value,
             'redirect_url'    => $overrides['redirectUrl'] ?? null,
             'return_url'      => '/account/orders',
             'cancel_url'      => '/cart',
@@ -118,6 +132,35 @@ final class ReconcilePaymentsTest extends TestCase
         $this->attempts->rows[(int) $row['id']] = \Modules\Payment\Domain\Entities\PaymentAttempt::fromRow($row);
 
         return (int) $row['id'];
+    }
+
+    /**
+     * Script the gateway's succeeded answer for a reference.
+     */
+    private function scriptSucceeded(string $reference, string $providerTxnId = 'CAPTURE-1'): void
+    {
+        $this->gateway->statusScript[$reference] = new PaymentGatewayStatus(
+            providerTxnId: $providerTxnId,
+            status: 'succeeded',
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+        );
+    }
+
+    /**
+     * No settlement-SUCCESS audit row exists: every 'payment.reconciled'
+     * record targets payment_attempt (a note), none targets
+     * payment_transaction (the committed-settlement shape).
+     */
+    private function assertNoSettlementSuccessAudit(): void
+    {
+        foreach ($this->audit->records as $record) {
+            $this->assertNotSame(
+                'payment_transaction',
+                $record['target_type'],
+                'A failed settlement never leaves the committed-settlement audit shape.',
+            );
+        }
     }
 
     // ----------------------------------------------------------------
@@ -136,21 +179,25 @@ final class ReconcilePaymentsTest extends TestCase
             'redirectUrl'       => 'https://www.sandbox.paypal.com/checkoutnow?token=PAYPAL-ORD-123',
         ]);
 
-        $this->gateway->statusScript['PAYPAL-ORD-123'] = new PaymentGatewayStatus(
-            providerTxnId: 'CAPTURE-1',
-            status: 'succeeded',
-            amountMinor: self::TOTAL_MINOR,
-            currency: 'USD',
-        );
+        $this->scriptSucceeded('PAYPAL-ORD-123', 'CAPTURE-1');
 
         $result = $this->command()->reconcile();
 
-        $this->assertSame(['scanned' => 1, 'synchronized' => 1, 'unresolved' => 0], $result);
+        $this->assertInstanceOf(ReconciliationResult::class, $result);
+        $this->assertSame(1, $result->scanned);
+        $this->assertSame(1, $result->committed, 'A confirmed-commit settlement counts as committed.');
+        $this->assertSame(0, $result->alreadySettled);
+        $this->assertSame(0, $result->unresolved);
+        $this->assertSame(0, $result->failed);
+        $this->assertSame(
+            ['scanned' => 1, 'synchronized' => 1, 'already_settled' => 0, 'unresolved' => 0, 'failed' => 0],
+            $result->toArray(),
+        );
         $this->assertSame(['PAYPAL-ORD-123'], $this->gateway->inquiredReferences, 'The STORED reference is the inquiry key.');
 
         $attempt = $this->attempts->find($attemptId);
         $this->assertNotNull($attempt);
-        $this->assertSame(PaymentAttemptStatus::SUCCEEDED, $attempt->status);
+        $this->assertSame(\Modules\Payment\Domain\Enums\PaymentAttemptStatus::SUCCEEDED, $attempt->status);
 
         $verified = $this->transactions->findVerifiedForAttempt($attemptId);
         $this->assertNotNull($verified, 'A verified transaction row was committed.');
@@ -173,16 +220,12 @@ final class ReconcilePaymentsTest extends TestCase
             'redirectUrl'       => '/webhooks/fake/pay-sandbox?ref=fakesn-legacy-row',
         ]);
 
-        $this->gateway->statusScript['fakesn-legacy-row'] = new PaymentGatewayStatus(
-            providerTxnId: 'CAPTURE-LEGACY',
-            status: 'succeeded',
-            amountMinor: self::TOTAL_MINOR,
-            currency: 'USD',
-        );
+        $this->scriptSucceeded('fakesn-legacy-row', 'CAPTURE-LEGACY');
 
         $result = $this->command()->reconcile();
 
-        $this->assertSame(['scanned' => 1, 'synchronized' => 1, 'unresolved' => 0], $result);
+        $this->assertSame(1, $result->committed);
+        $this->assertSame(0, $result->failed);
         $this->assertSame(['fakesn-legacy-row'], $this->gateway->inquiredReferences);
         $this->assertSame([self::ORDER_ID], $this->orderStatus->paidOrderIds());
     }
@@ -197,7 +240,7 @@ final class ReconcilePaymentsTest extends TestCase
             'providerReference' => 'PAYPAL-ORD-VERIFIED',
         ]);
 
-        $this->transactions->insert(PaymentTransaction::recordVerified(
+        $this->transactions->insert(\Modules\Payment\Domain\Entities\PaymentTransaction::recordVerified(
             attemptId: $attemptId,
             providerTxnId: 'CAPTURE-EARLIER',
             providerEventId: 'WH-EARLIER-1',
@@ -209,7 +252,11 @@ final class ReconcilePaymentsTest extends TestCase
 
         $result = $this->command()->reconcile();
 
-        $this->assertSame(['scanned' => 1, 'synchronized' => 0, 'unresolved' => 1], $result);
+        $this->assertSame(1, $result->scanned);
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->alreadySettled, 'An already-verified attempt is counted as already-settled (its own category), never re-asked.');
+        $this->assertSame(0, $result->unresolved);
+        $this->assertSame(0, $result->failed);
         $this->assertSame([], $this->gateway->inquiredReferences, 'A verified attempt never triggers a provider inquiry.');
         $this->assertSame([], $this->orderStatus->paidOrderIds(), 'No second markPaid.');
     }
@@ -233,7 +280,9 @@ final class ReconcilePaymentsTest extends TestCase
 
         $result = $this->command()->reconcile();
 
-        $this->assertSame(['scanned' => 1, 'synchronized' => 0, 'unresolved' => 1], $result);
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->unresolved);
+        $this->assertSame(0, $result->failed);
         $this->assertSame([], $this->orderStatus->paidOrderIds(), 'A mismatched report never marks paid.');
         $this->assertNull($this->transactions->findVerifiedForOrder(self::ORDER_ID));
         $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
@@ -257,15 +306,164 @@ final class ReconcilePaymentsTest extends TestCase
 
         $result = $this->command()->reconcile();
 
-        $this->assertSame(['scanned' => 2, 'synchronized' => 0, 'unresolved' => 2], $result);
+        $this->assertSame(2, $result->scanned);
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(2, $result->unresolved);
+        $this->assertSame(0, $result->failed);
         $this->assertSame([], $this->orderStatus->paidOrderIds());
 
         foreach ([$unknown, $pending] as $attemptId) {
             $attempt = $this->attempts->find($attemptId);
             $this->assertNotNull($attempt);
-            $this->assertNotSame(PaymentAttemptStatus::SUCCEEDED, $attempt->status);
+            $this->assertNotSame(\Modules\Payment\Domain\Enums\PaymentAttemptStatus::SUCCEEDED, $attempt->status);
         }
 
         $this->assertNull($this->transactions->findVerifiedForOrder(self::ORDER_ID));
+    }
+
+    // ----------------------------------------------------------------
+    // F-09 failure injection: every effect seam reports failed, never
+    // synchronized, and the later effects never fire
+    // ----------------------------------------------------------------
+
+    public function testTransactionInsertFailureIsCountedFailedWithNoSuccessEffects(): void
+    {
+        $attemptId = $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-INSERTFAIL']);
+        $this->scriptSucceeded('PAYPAL-ORD-INSERTFAIL', 'CAPTURE-INSERTFAIL');
+        $this->transactions->failOnInsert = true;
+
+        $result = $this->command()->reconcile();
+
+        $this->assertSame(1, $result->scanned);
+        $this->assertSame(0, $result->committed, 'A rolled-back settlement is NEVER synchronized.');
+        $this->assertSame(1, $result->failed, 'The failure is counted, not swallowed.');
+        $this->assertSame([], $this->orderStatus->paidOrderIds(), 'No markPaid after the failed insert.');
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+        $this->assertNoSettlementSuccessAudit();
+
+        $attempt = $this->attempts->find($attemptId);
+        $this->assertNotNull($attempt);
+        $this->assertNotSame(\Modules\Payment\Domain\Enums\PaymentAttemptStatus::SUCCEEDED, $attempt->status, 'The attempt is not mutated.');
+        $this->assertSame(0, db_connect()->transDepth, 'The failed settlement left no open transaction.');
+    }
+
+    public function testAttemptStatusUpdateFailureIsCountedFailedWithNoSuccessEffects(): void
+    {
+        $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-UPDATEFAIL']);
+        $this->scriptSucceeded('PAYPAL-ORD-UPDATEFAIL', 'CAPTURE-UPDATEFAIL');
+        $this->attempts->failOnUpdateStatus = true;
+
+        $result = $this->command()->reconcile();
+
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->failed);
+        $this->assertSame([], $this->orderStatus->paidOrderIds(), 'No markPaid after the failed attempt update.');
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+        $this->assertNoSettlementSuccessAudit();
+        $this->assertSame(0, db_connect()->transDepth);
+    }
+
+    public function testOrderStatusMutationHardFailureIsCountedFailed(): void
+    {
+        // InvalidTransitionException is the DESIGNED race-swallow; a HARD
+        // failure (storage outage behind the frozen seam) must fail the
+        // settlement, never report it synchronized.
+        $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-ORDERFAIL']);
+        $this->scriptSucceeded('PAYPAL-ORD-ORDERFAIL', 'CAPTURE-ORDERFAIL');
+        $this->orderStatus->hardFailMethods = ['markPaid' => true];
+
+        $result = $this->command()->reconcile();
+
+                $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->failed);
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+        $this->assertNoSettlementSuccessAudit();
+        $this->assertSame(0, db_connect()->transDepth);
+    }
+
+    public function testOutboxAppendFailureIsCountedFailedWithNoSuccessAudit(): void
+    {
+        $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-OUTBOXFAIL']);
+        $this->scriptSucceeded('PAYPAL-ORD-OUTBOXFAIL', 'CAPTURE-OUTBOXFAIL');
+        $this->outbox->failOnAppend = true;
+
+        $result = $this->command()->reconcile();
+
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->failed);
+        $this->assertNoSettlementSuccessAudit();
+        $this->assertSame(0, db_connect()->transDepth);
+    }
+
+    public function testAuditWriterFailureIsCountedFailedNeverCommitted(): void
+    {
+        $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-AUDITFAIL']);
+        $this->scriptSucceeded('PAYPAL-ORD-AUDITFAIL', 'CAPTURE-AUDITFAIL');
+        $this->audit->failOnRecord = true;
+
+        $result = $this->command()->reconcile();
+
+        $this->assertSame(0, $result->committed, 'A settlement whose audit row failed is never reported committed.');
+        $this->assertSame(1, $result->failed);
+        $this->assertSame(0, db_connect()->transDepth);
+    }
+
+    public function testTransactionMachineryRefusingToOpenIsCountedFailedWithZeroWrites(): void
+    {
+        // The CI4 connection refuses transBegin() when transactions are
+        // disabled — the harness-permitted stand-in for a commit-level
+        // machinery failure: the settlement must abort BEFORE any write
+        // and report failed (never synchronized), with the failure note
+        // auditable on the attempt side.
+        $attemptId = $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-NOTXN']);
+        $this->scriptSucceeded('PAYPAL-ORD-NOTXN', 'CAPTURE-NOTXN');
+
+        $db = db_connect();
+        $db->transEnabled = false;
+
+        try {
+            $result = $this->command()->reconcile();
+        } finally {
+            $db->transEnabled = true;
+        }
+
+        $this->assertSame(1, $result->scanned);
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->failed);
+        $this->assertSame(['PAYPAL-ORD-NOTXN'], $this->gateway->inquiredReferences, 'The inquiry itself ran (it precedes the settlement).');
+        $this->assertSame([], $this->orderStatus->paidOrderIds());
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+
+        $attempt = $this->attempts->find($attemptId);
+        $this->assertNotNull($attempt);
+        $this->assertNotSame(\Modules\Payment\Domain\Enums\PaymentAttemptStatus::SUCCEEDED, $attempt->status);
+        $this->assertSame(0, $db->transDepth);
+    }
+
+    // ----------------------------------------------------------------
+    // The failed lane is AUDITED as a failure note (never a success row)
+    // ----------------------------------------------------------------
+
+    public function testFailedSettlementIsAuditedAsASynchronizationFailureNote(): void
+    {
+        $this->seedAttempt(['providerReference' => 'PAYPAL-ORD-NOTE']);
+        $this->scriptSucceeded('PAYPAL-ORD-NOTE', 'CAPTURE-NOTE');
+        $this->transactions->failOnInsert = true;
+
+        $this->command()->reconcile();
+
+        $rows = $this->audit->records;
+        $notes = array_filter($rows, static fn (array $row): bool => ($row['action'] ?? '') === 'payment.reconciled');
+
+        $this->assertNotEmpty($notes, 'The failed attempt is observable in the audit trail.');
+        $found = false;
+
+        foreach ($notes as $note) {
+            if (($note['context']['outcome'] ?? '') === 'synchronization-failed') {
+                $found = true;
+            }
+        }
+
+        $this->assertTrue($found, 'The failure carries the synchronization-failed outcome, not a success context.');
     }
 }

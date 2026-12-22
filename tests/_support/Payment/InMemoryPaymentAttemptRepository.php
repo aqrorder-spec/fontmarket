@@ -21,6 +21,9 @@ final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepository
     /** @var array<int, PaymentAttempt> attempt id => stored attempt */
     public array $rows = [];
 
+    /** Session-19 failure-injection seam: throw on updateStatus (F-09 lane). */
+    public bool $failOnUpdateStatus = false;
+
     private int $nextId = 1;
 
     public function insert(PaymentAttempt $attempt): int
@@ -99,7 +102,22 @@ final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepository
             return;
         }
 
+        if (($this->failOnUpdateStatus ?? false) === true) {
+            throw new \RuntimeException('scripted attempt update failure');
+        }
+
         $this->rows[$attemptId] = $attempt->withStatus($to);
+    }
+
+    /**
+     * In-memory lane (session-19, F-10): no physical row lock exists to
+     * take — the re-read inside the caller's transaction is the whole
+     * protocol here; the Database repository takes the real InnoDB
+     * FOR UPDATE lock.
+     */
+    public function lockForUpdate(int $attemptId): ?PaymentAttempt
+    {
+        return $this->find($attemptId);
     }
 
     public function listReconcilableOlderThan(string $cutoffDatetime, int $limit): array

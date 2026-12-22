@@ -12,6 +12,8 @@ use Common\State\TransitionGuard;
 use Common\Time\Clock;
 use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
 use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
+use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
+use Modules\Payment\Application\DTO\SettlementStatus;
 use Modules\Payment\Application\DTO\WebhookOutcome;
 use Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
@@ -27,7 +29,6 @@ use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
 use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
 use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Events\PaymentFailed;
-use Modules\Payment\Domain\Events\PaymentSucceeded;
 use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Throwable;
@@ -49,11 +50,14 @@ use Throwable;
  *   (5) amount/currency cross-check against the committed order
  *       snapshot — mismatch -> recorded + logged, NO state change;
  *   (6) event kind dispatch:
- *         payment_succeeded -> verified transaction upsert + attempt
+ *         payment_succeeded -> THE shared settlement protocol
+ *           (SettlePaymentSucceeded, session-19 F-10): attempt-row lock
+ *           + canonical re-read + verified transaction upsert + attempt
  *           initiated|redirected -> succeeded + Order seam markPaid
  *           (pending_payment -> paid) + outbox payment.succeeded + audit
- *           'payment.verified_paid' — ALL inside ONE database
- *           transaction (invariant 15);
+ *           'payment.verified_paid' + processed_at stamp — ALL inside ONE
+ *           database transaction (invariant 15; the SAME protocol
+ *           reconciliation settles through);
  *         payment_failed -> failed transaction + attempt failed +
  *           markPaymentFailed + payment.failed event + audit
  *           'payment.verified_failed';
@@ -90,6 +94,7 @@ final class ProcessWebhook
 
     public function __construct(
         private readonly PaymentGatewayInterface $gateway,
+        private readonly SettlePaymentSucceeded $settlement,
         private readonly OrderSnapshotQueryInterface $orderSnapshot,
         private readonly OrderStatusMutationInterface $orderStatus,
         private readonly PaymentAttemptRepositoryInterface $attempts,
@@ -127,17 +132,32 @@ final class ProcessWebhook
         }
 
         // Intake record: fresh row, or the undispositioned row of an
-        // interrupted earlier run (processed_at NULL — resume it).
-        $webhookEventId = $existing !== null
-            ? (int) $existing->id
-            : $this->webhookEvents->insert(PaymentWebhookEvent::received(
-                $provider,
-                $event->providerEventId,
-                $event->eventKind,
-                $event->rawRedactedPayload,
-                true,
-                $this->clock->nowString(),
-            ));
+        // interrupted earlier run (processed_at NULL — resume it). A
+        // concurrent delivery of the SAME event racing the insert hits
+        // the UNIQUE provider_event_id anchor: re-read the canonical row
+        // and follow the same resume path — never a raw DB error (F-10).
+        $webhookEventId = $existing !== null ? (int) $existing->id : null;
+
+        if ($webhookEventId === null) {
+            try {
+                $webhookEventId = $this->webhookEvents->insert(PaymentWebhookEvent::received(
+                    $provider,
+                    $event->providerEventId,
+                    $event->eventKind,
+                    $event->rawRedactedPayload,
+                    true,
+                    $this->clock->nowString(),
+                ));
+            } catch (Throwable $intakeFailure) {
+                $canonical = $this->webhookEvents->findByProviderEventId($provider, $event->providerEventId);
+
+                if ($canonical === null) {
+                    throw $intakeFailure;
+                }
+
+                $webhookEventId = (int) $canonical->id;
+            }
+        }
 
         return $this->dispatch($webhookEventId, $event);
     }
@@ -304,88 +324,29 @@ final class ProcessWebhook
             }
         }
 
-        $db = db_connect();
-        $db->transBegin();
+        // Settlement through the SHARED serialization protocol
+        // (session-19, F-10): the attempt-row lock + canonical re-read +
+        // verified-transaction upsert + attempt/order/outbox/audit commit
+        // — the SAME protocol reconciliation uses. The processed_at
+        // disposition joins the settlement transaction through the
+        // in-transaction callback. Failure rethrows: the controller
+        // replies 5xx and the provider redelivers (unchanged posture).
+        $result = $this->settlement->settle(
+            attemptId: (int) $attempt->id,
+            providerTxnId: $event->providerTxnId,
+            providerEventId: $event->providerEventId,
+            auditAction: 'payment.verified_paid',
+            auditContext: ['provider_txn_id' => $event->providerTxnId, 'provider_event_id' => $event->providerEventId],
+            withinTransaction: fn (): mixed => $this->webhookEvents->markProcessed(
+                $webhookEventId,
+                $this->clock->nowString(),
+            ),
+        );
 
-        try {
-            // Verified transaction upsert (pending -> verified or direct
-            // verified insert — both inside this transaction).
-            if ($existingTxn === null) {
-                $transactionId = $this->transactions->insert(
-                    PaymentTransaction::recordVerified(
-                        attemptId: (int) $attempt->id,
-                        providerTxnId: $event->providerTxnId,
-                        providerEventId: $event->providerEventId,
-                        orderId: $orderId,
-                        amountMinor: $event->amountMinor,
-                        currency: $event->currency,
-                        verifiedAt: $this->clock->nowString(),
-                    ),
-                );
-            } else {
-                TransitionGuard::assert(
-                    $existingTxn->statusValue(),
-                    PaymentTransactionStatus::VERIFIED->value,
-                    PaymentTransactionStatus::MAP,
-                    'payment_transactions#' . (string) $existingTxn->id,
-                );
-
-                $this->transactions->markVerified(
-                    (int) $existingTxn->id,
-                    $event->providerTxnId,
-                    $this->clock->nowString(),
-                );
-
-                $transactionId = (int) $existingTxn->id;
-            }
-
-            // Attempt: initiated|redirected -> succeeded (terminal).
-            if ($attempt->status !== PaymentAttemptStatus::SUCCEEDED) {
-                TransitionGuard::assert(
-                    $attempt->statusValue(),
-                    PaymentAttemptStatus::SUCCEEDED->value,
-                    PaymentAttemptStatus::MAP,
-                    'payment_attempts#' . (string) $attempt->id,
-                );
-
-                $this->attempts->updateStatus((int) $attempt->id, PaymentAttemptStatus::SUCCEEDED);
-            }
-
-            // Order: pending_payment -> paid, INSIDE the same DB
-            // transaction (frozen Order seam; its own history/outbox/
-            // audit rows join this transaction via CI4 nesting).
-            $this->markOrderPaid($orderId, $event->providerTxnId);
-
+        if ($result->status === SettlementStatus::ALREADY_SETTLED) {
+            // Raced a concurrent settlement (webhook/reconciliation):
+            // the canonical state carries the effect; disposition only.
             $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
-
-            $this->outbox->append(new PaymentSucceeded(
-                $orderId,
-                $attempt->attemptRef,
-                $attempt->provider,
-                $event->amountMinor,
-                $event->currency,
-                $this->clock->now(),
-            ));
-
-            $this->audit->record(
-                'payment.verified_paid',
-                'payment_transaction',
-                $transactionId,
-                [
-                    'order_id'         => $orderId,
-                    'attempt_ref'      => $attempt->attemptRef,
-                    'provider_txn_id'  => $event->providerTxnId,
-                    'provider_event_id' => $event->providerEventId,
-                    'amount_minor'     => $event->amountMinor,
-                    'currency'         => $event->currency,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
-
-            throw $failure;
         }
 
         return WebhookOutcome::processed($event->eventKind, $event->orderReference);
@@ -626,37 +587,6 @@ final class ProcessWebhook
     // ------------------------------------------------------------------
     // Shared plumbing
     // ------------------------------------------------------------------
-
-    /**
-     * markPaid guarded against the snapshot state: an order already past
-     * pending_payment (race with a second event or a replay racing the
-     * first commit) is logged and skipped — payment-side state still
-     * commits.
-     */
-    private function markOrderPaid(int $orderId, string $providerTxnId): void
-    {
-        $status = (string) ($this->orderSnapshot->orderWithItems($orderId)?->order['status'] ?? '');
-
-        if ($status !== 'pending_payment') {
-            log_message(
-                'info',
-                '[payment] order #{id} is "{status}" (not pending_payment); markPaid skipped, payment side stands.',
-                ['id' => $orderId, 'status' => $status],
-            );
-
-            return;
-        }
-
-        try {
-            $this->orderStatus->markPaid($orderId, $providerTxnId, $this->clock->now());
-        } catch (InvalidTransitionException $exception) {
-            log_message(
-                'info',
-                '[payment] order #{id} raced past pending_payment ({msg}); markPaid skipped, payment side stands.',
-                ['id' => $orderId, 'msg' => $exception->getMessage()],
-            );
-        }
-    }
 
     /**
      * Whitelist redaction for rejected payloads (PAY-005): rebuild from

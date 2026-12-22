@@ -95,6 +95,35 @@ final class DatabasePaymentAttemptRepository implements PaymentAttemptRepository
         $this->model->update($attemptId, ['status' => $to->value]);
     }
 
+    /**
+     * Settlement serialization point (session-19, F-10): MySQL/InnoDB
+     * executes the projection SELECT with FOR UPDATE — the attempt row
+     * stays locked until the caller's transaction ends, and every other
+     * settlement writer (webhook, second worker) blocks on it. The
+     * compiled-select + suffix route keeps the WHERE/limit shape inside
+     * the builder's escaping. Non-MySQLi drivers (the SQLite test lane,
+     * whose file-level serialization already orders concurrent writers)
+     * take the plain in-transaction re-read.
+     */
+    public function lockForUpdate(int $attemptId): ?PaymentAttempt
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($attemptId);
+        }
+
+        $compiled = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('id', $attemptId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : PaymentAttempt::fromRow($row);
+    }
+
     /** @return list<PaymentAttempt> */
     public function listReconcilableOlderThan(string $cutoffDatetime, int $limit): array
     {

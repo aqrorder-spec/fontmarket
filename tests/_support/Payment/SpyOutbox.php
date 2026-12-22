@@ -18,8 +18,15 @@ final class SpyOutbox implements OutboxInterface
     /** @var list<DomainEvent> */
     public array $events = [];
 
+    /** Session-19 failure-injection seam: throw on append (F-09 lane). */
+    public bool $failOnAppend = false;
+
     public function append(DomainEvent $event): void
     {
+        if ($this->failOnAppend) {
+            throw new \RuntimeException('scripted outbox append failure');
+        }
+
         $this->events[] = $event;
     }
 

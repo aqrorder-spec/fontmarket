@@ -49,6 +49,24 @@ interface PaymentAttemptRepositoryInterface
     public function updateStatus(int $attemptId, PaymentAttemptStatus $to): void;
 
     /**
+     * Settlement serialization point (session-19, F-10): re-read the
+     * attempt row LOCKED FOR UPDATE inside the CALLER'S open database
+     * transaction. On MySQL/InnoDB this takes a row lock that every
+     * concurrent settlement writer (webhook, reconciliation worker) must
+     * wait for; the lock persists until the caller commits or rolls back.
+     * The re-read returned here is the canonical post-lock state — the
+     * verified-transaction lookup that follows it is race-free.
+     *
+     * Driver portability: the SQLite lane serializes writers at the
+     * storage level, where this degrades to a plain re-read inside the
+     * caller's transaction (still correct there).
+     *
+     * MUST be called inside an open transaction; returns null when the
+     * row vanished (FK-protected in practice).
+     */
+    public function lockForUpdate(int $attemptId): ?PaymentAttempt;
+
+    /**
      * Reconciliation scan input (PAY-006): attempts in a confirmable
      * state (initiated/redirected/succeeded) older than the cutoff,
      * oldest first.

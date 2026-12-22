@@ -54,12 +54,18 @@ final class ReconcilePaymentsCommand extends BaseCommand
     {
         $result = PaymentServices::reconcilePayments()->reconcile();
 
+        // Session-19 (F-09) outcome semantics: `committed` counts only
+        // settlements whose transaction commit was CONFIRMED — a rolled
+        // back / refused / ambiguous settlement reports as failed and
+        // colors the line yellow (never a green "synchronized" lie).
         CLI::write(sprintf(
-            'Reconciliation: %d scanned, %d synchronized, %d unresolved (window: %d seconds).',
-            $result['scanned'],
-            $result['synchronized'],
-            $result['unresolved'],
+            'Reconciliation: %d scanned, %d committed, %d already settled, %d unresolved, %d failed (window: %d seconds).',
+            $result->scanned,
+            $result->committed,
+            $result->alreadySettled,
+            $result->unresolved,
+            $result->failed,
             \Modules\Payment\Config\PaymentRules::RECONCILE_WINDOW_SECONDS,
-        ), $result['synchronized'] > 0 ? 'green' : 'yellow');
+        ), $result->committed > 0 && $result->failed === 0 ? 'green' : 'yellow');
     }
 }

@@ -28,6 +28,16 @@ final class SpyOrderStatusMutation implements OrderStatusMutationInterface
     /** @var array<string, bool> method name => throw InvalidTransitionException when called */
     public array $failingMethods = [];
 
+    /**
+     * Session-19 failure-injection seam: method name => throw a HARD
+     * RuntimeException (a storage outage behind the frozen seam — the
+     * NOT-swallowed failure class; InvalidTransitionException stays the
+     * designed race-swallow).
+     *
+     * @var array<string, bool>
+     */
+    public array $hardFailMethods = [];
+
     /** @return list<int> order ids whose markPaid was invoked */
     public function paidOrderIds(): array
     {
@@ -138,6 +148,10 @@ final class SpyOrderStatusMutation implements OrderStatusMutationInterface
     private function record(string $method, int $orderId, array $args): void
     {
         $this->calls[] = ['method' => $method, 'orderId' => $orderId, 'args' => $args];
+
+        if (($this->hardFailMethods[$method] ?? false) === true) {
+            throw new \RuntimeException('scripted hard order-status-mutation failure');
+        }
 
         if (($this->failingMethods[$method] ?? false) === true) {
             throw new InvalidTransitionException('paid', $method, 'order', 'scripted seam failure');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Modules\Payment;
 
 use Modules\Payment\Application\Commands\ProcessWebhook;
+use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
 use Modules\Payment\Domain\Entities\PaymentAttempt;
 use Modules\Payment\Domain\Entities\PaymentTransaction;
 use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
@@ -83,6 +84,15 @@ final class ProcessWebhookTest extends TestCase
     {
         return new ProcessWebhook(
             $this->gateway,
+            new SettlePaymentSucceeded(
+                $this->orders,
+                $this->orderStatus,
+                $this->attempts,
+                $this->transactions,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(),
+            ),
             $this->orders,
             $this->orderStatus,
             $this->attempts,

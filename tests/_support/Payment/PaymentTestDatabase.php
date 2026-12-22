@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\Payment;
 
 use Modules\Payment\Database\Migrations\AddProviderReferenceToPaymentAttempts;
+use Modules\Payment\Database\Migrations\AddSettlementInvariantsToPaymentTables;
 use Modules\Payment\Database\Migrations\CreatePaymentTables;
 use Tests\Support\Order\OrderTestDatabase;
 
@@ -52,9 +53,10 @@ final class PaymentTestDatabase
 
     /**
      * Stage the Payment module tables (migration 0800 + the session-18
-     * 050000 provider_reference column addition — production migration
-     * order). Both are no-ops when the once-migration already created
-     * the table WITH the column.
+     * 050000 provider_reference column addition + the session-19 080000
+     * settlement invariants — production migration order). All are
+     * no-ops when the once-migration already created the tables WITH the
+     * column/keys.
      */
     public static function ensurePaymentTables(): void
     {
@@ -63,6 +65,7 @@ final class PaymentTestDatabase
         }
 
         self::ensureProviderReferenceColumn();
+        self::ensureSettlementInvariants();
     }
 
     /**
@@ -80,6 +83,40 @@ final class PaymentTestDatabase
         if (! in_array('provider_reference', $columns, true)) {
             (new AddProviderReferenceToPaymentAttempts())->up();
         }
+    }
+
+    /**
+     * The settlement invariants (2026-12-22-080000, session-19 F-10):
+     * UNIQUE(attempt_id) + UNIQUE(provider_txn_id) on payment_transactions
+     * (explicit uk_ names — see the migration). Applied when the staging
+     * path created a bare table; the once-migration chain already
+     * carries them.
+     */
+    private static function ensureSettlementInvariants(): void
+    {
+        $db    = db();
+        $index = 'uk_payment_transactions_attempt_id';
+
+        if ($db->DBDriver === 'SQLite3') {
+            $row = $db->query(
+                'SELECT COUNT(*) AS n FROM sqlite_master WHERE type = \'index\' AND name = ' . $db->escape($index),
+            )->getRowArray();
+
+            if ((int) ($row['n'] ?? 0) > 0) {
+                return;
+            }
+        } else {
+            $rows = $db->query(
+                'SHOW INDEX FROM ' . $db->protectIdentifiers($db->DBPrefix . 'payment_transactions')
+                . ' WHERE Key_name = ' . $db->escape($index),
+            )->getResultArray();
+
+            if ($rows !== []) {
+                return;
+            }
+        }
+
+        (new AddSettlementInvariantsToPaymentTables())->up();
     }
 
     /**

@@ -61,6 +61,14 @@
             <file>./tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php</file>
             <file>./tests/integration/Modules/Admin/AuditLogStableTiePaginationTest.php</file>
         </testsuite>
+        <!-- MySQL 8.4 concurrency lane (session-19, F-10): env-gated
+             (FONTMARKET_MYSQL_*) — runs ONLY in the dedicated CI step
+             against the mysql:8.4 service with INDEPENDENT child
+             processes; skips everywhere else (SQLite is not MySQL
+             concurrency evidence). -->
+        <testsuite name="MysqlConcurrency">
+            <directory>./tests/mysql-concurrency</directory>
+        </testsuite>
     </testsuites>
 
     <source>

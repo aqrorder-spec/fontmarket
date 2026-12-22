@@ -1,0 +1,326 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * MySQL 8.4 concurrency child worker (session-19, F-10) — test
+ * infrastructure ONLY (never shipped, never registered in module
+ * bindings). One standalone CI4-booted PHP PROCESS per worker, its OWN
+ * MySQL connection, driving the REAL application commands
+ * (ReconcilePayments / ProcessWebhook / SettlePaymentSucceeded) over the
+ * REAL migrated MySQL schema — genuine independent-process concurrency
+ * evidence, never a mock.
+ *
+ * Usage (single JSON arg, all fields optional per mode):
+ *   php settle_child.php reconcile  '{"reference":"...","providerTxnId":"...","amountMinor":4500,"currency":"USD"}'
+ *   php settle_child.php webhook    '{"providerEventId":"...","providerTxnId":"...","eventKind":"payment_succeeded","orderReference":"FM-...","amountMinor":4500,"currency":"USD",
+ *                                    "findHoldMarker":"/tmp/...","findHoldMs":1200,"markHoldMarker":"/tmp/...","markHoldMs":5000}'
+ *   php settle_child.php settle     '{"attemptId":9,"providerTxnId":"...","providerEventId":"...","holdMarker":"/tmp/...","holdMs":900}'
+ *
+ * Output: ONE JSON line on stdout — the outcome the parent asserts on.
+ * Timing knobs (markers/holds) are the deterministic race coordinators:
+ *   findHoldMarker — the intake find deliberately returns its STALE null
+ *     after touching the marker + sleeping, so a concurrently inserted
+ *     row forces the duplicate-key branch in ProcessWebhook::handle();
+ *   markHoldMarker — markProcessed (inside the settlement transaction,
+ *     under the attempt-row lock) touches the marker + sleeps BEFORE
+ *     delegating: the worker observably HOLDS the lock mid-settlement;
+ *   settle holdMarker — the direct settlement's in-transaction callback
+ *     touches the marker + sleeps, holding the attempt-row lock.
+ *
+ * Boot: the spark path's sequence (Paths + Boot.php + composer autoload
+ * + DotEnv) then Boot::bootConsole() with CI_ENVIRONMENT=development,
+ * so the default DB group resolves from the environment (the CI job's
+ * .env / FONTMARKET_MYSQL_*); MysqlLane::repoint() pins it explicitly.
+ */
+
+use CodeIgniter\Boot;
+use Config\Paths;
+use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
+use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
+use Modules\Payment\Application\Commands\ProcessWebhook;
+use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
+use Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
+use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
+use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
+use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
+use Modules\Payment\Domain\Entities\PaymentWebhookEvent;
+use Modules\Payment\Infrastructure\DatabaseProvider;
+use Modules\Payment\Infrastructure\OrderSeamProvider;
+use Tests\Support\Mysql\MysqlLane;
+
+error_reporting(E_ALL);
+ini_set('display_errors', '1');
+
+$repoRoot = dirname(__DIR__, 3); // tests/mysql-concurrency/support -> repo root
+
+if (str_starts_with(PHP_SAPI, 'cgi')) {
+    exit("settle_child.php requires php-cli.\n");
+}
+
+define('FCPATH', $repoRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR);
+chdir($repoRoot);
+
+require $repoRoot . '/app/Config/Paths.php';
+$paths = new Paths();
+require $paths->systemDirectory . '/Boot.php';
+require $repoRoot . '/vendor/autoload.php';
+
+(new CodeIgniter\Config\DotEnv($repoRoot))->load();
+
+// Development env (never 'testing'): the default group must build from
+// the repointed MySQL settings, not the SQLite test alias.
+if (! defined('ENVIRONMENT')) {
+    define('ENVIRONMENT', $_ENV['CI_ENVIRONMENT'] ?? 'development');
+}
+
+Boot::bootConsole($paths);
+
+MysqlLane::repoint();
+
+// ----------------------------------------------------------------------
+// Doubles (scripted gateway + optionally-holding webhook-events repo)
+// ----------------------------------------------------------------------
+
+/**
+ * Scripted gateway: statusFor answers one canned status (reconcile mode);
+ * verifyWebhook answers one canned verified event (webhook mode); the
+ * unused operations throw (wrong-command reach = test bug).
+ */
+final class ChildScriptedGateway implements PaymentGatewayInterface
+{
+    public function __construct(
+        private readonly string $providerId,
+        private readonly ?PaymentGatewayStatus $status,
+        private readonly ?VerifiedPaymentEvent $event,
+    ) {
+    }
+
+    public function provider(): string
+    {
+        return $this->providerId;
+    }
+
+    public function statusFor(string $providerReference): ?PaymentGatewayStatus
+    {
+        return $this->status;
+    }
+
+    public function verifyWebhook(IncomingWebhook $webhook): VerifiedPaymentEvent
+    {
+        if ($this->event === null) {
+            throw new LogicException('webhook mode requires a scripted event.');
+        }
+
+        return $this->event;
+    }
+
+    public function createPayment(PaymentGatewayRequest $request): PaymentGatewayResult
+    {
+        throw new LogicException('settle_child.php never initiates payments.');
+    }
+
+    public function refund(RefundGatewayRequest $request): RefundGatewayResult
+    {
+        throw new LogicException('settle_child.php never refunds.');
+    }
+}
+
+/**
+ * Optional-hold webhook event repository: wraps the REAL repository and
+ * coordinates the deterministic races (marker + sleep) while counting
+ * duplicate-key insert attempts for the parent's assertions.
+ */
+final class HoldingWebhookEventRepository implements PaymentWebhookEventRepositoryInterface
+{
+    public int $intakeDuplicateKeys = 0;
+
+    public function __construct(
+        private readonly PaymentWebhookEventRepositoryInterface $inner,
+        private readonly ?string $findHoldMarker,
+        private readonly int $findHoldMs,
+        private readonly ?string $markHoldMarker,
+        private readonly int $markHoldMs,
+    ) {
+    }
+
+    public function insert(PaymentWebhookEvent $event): int
+    {
+        try {
+            return $this->inner->insert($event);
+        } catch (Throwable $failure) {
+            $this->intakeDuplicateKeys++;
+
+            throw $failure;
+        }
+    }
+
+    public function find(int $webhookEventId): ?PaymentWebhookEvent
+    {
+        return $this->inner->find($webhookEventId);
+    }
+
+    public function findByProviderEventId(string $provider, string $providerEventId): ?PaymentWebhookEvent
+    {
+        $row = $this->inner->findByProviderEventId($provider, $providerEventId);
+
+        // Deterministic intake race: return the STALE (pre-insert) null
+        // after announcing + holding, so a concurrently inserted row
+        // forces the duplicate-key branch in ProcessWebhook::handle().
+        if ($row === null && $this->findHoldMarker !== null) {
+            touch($this->findHoldMarker);
+            usleep($this->findHoldMs * 1000);
+        }
+
+        return $row;
+    }
+
+    public function markProcessed(int $webhookEventId, string $processedAt): void
+    {
+        // Deterministic lock-hold: markProcessed runs INSIDE the
+        // settlement transaction (under the attempt-row lock) —
+        // announcing + holding here keeps the worker observably
+        // mid-settlement for the parent to race or kill.
+        if ($this->markHoldMarker !== null) {
+            touch($this->markHoldMarker);
+            usleep($this->markHoldMs * 1000);
+        }
+
+        $this->inner->markProcessed($webhookEventId, $processedAt);
+    }
+}
+
+// ----------------------------------------------------------------------
+// Run the requested mode; print ONE JSON line.
+// ----------------------------------------------------------------------
+
+$mode = (string) ($argv[1] ?? '');
+$args = json_decode((string) ($argv[2] ?? '{}'), true) ?: [];
+
+/** @param array<string, mixed> $payload */
+function emit(array $payload, int $exitCode): never
+{
+    echo json_encode($payload, JSON_UNESCAPED_SLASHES) . "\n";
+    exit($exitCode);
+}
+
+try {
+    match ($mode) {
+        'reconcile' => (static function () use ($args): void {
+            $status = new PaymentGatewayStatus(
+                providerTxnId: (string) ($args['providerTxnId'] ?? 'CAPTURE-CHILD'),
+                status: 'succeeded',
+                amountMinor: (int) ($args['amountMinor'] ?? 0),
+                currency: (string) ($args['currency'] ?? 'USD'),
+            );
+
+            $gateway    = new ChildScriptedGateway('fake', $status, null);
+            $reconcile = new ReconcilePayments(
+                $gateway,
+                DatabaseProvider::settlePaymentSucceeded(),
+                DatabaseProvider::paymentAttemptRepository(),
+                DatabaseProvider::paymentTransactionRepository(),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            $result = $reconcile->reconcile();
+
+            emit([
+                'ok'             => true,
+                'mode'           => 'reconcile',
+                'scanned'        => $result->scanned,
+                'committed'      => $result->committed,
+                'alreadySettled' => $result->alreadySettled,
+                'unresolved'     => $result->unresolved,
+                'failed'         => $result->failed,
+            ], 0);
+        })(),
+        'webhook' => (static function () use ($args): void {
+            $event = new VerifiedPaymentEvent(
+                providerEventId: (string) ($args['providerEventId'] ?? ''),
+                providerTxnId: (string) ($args['providerTxnId'] ?? ''),
+                eventKind: (string) ($args['eventKind'] ?? 'payment_succeeded'),
+                amountMinor: (int) ($args['amountMinor'] ?? 0),
+                currency: (string) ($args['currency'] ?? 'USD'),
+                orderReference: (string) ($args['orderReference'] ?? ''),
+                rawRedactedPayload: '{"child":"webhook"}',
+            );
+
+            $gateway = new ChildScriptedGateway('fake', null, $event);
+
+            $webhookEvents = new HoldingWebhookEventRepository(
+                DatabaseProvider::paymentWebhookEventRepository(),
+                isset($args['findHoldMarker']) ? (string) $args['findHoldMarker'] : null,
+                (int) ($args['findHoldMs'] ?? 0),
+                isset($args['markHoldMarker']) ? (string) $args['markHoldMarker'] : null,
+                (int) ($args['markHoldMs'] ?? 0),
+            );
+
+            $processWebhook = new ProcessWebhook(
+                $gateway,
+                DatabaseProvider::settlePaymentSucceeded(),
+                OrderSeamProvider::orderSnapshotQuery(),
+                OrderSeamProvider::orderStatusMutation(),
+                DatabaseProvider::paymentAttemptRepository(),
+                DatabaseProvider::paymentTransactionRepository(),
+                $webhookEvents,
+                DatabaseProvider::refundRepository(),
+                service('outbox'),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            $outcome = $processWebhook->handle('fake', [], '{}');
+
+            emit([
+                'ok'                 => true,
+                'mode'               => 'webhook',
+                'processed'          => $outcome->processed,
+                'duplicate'          => $outcome->duplicate,
+                'intakeDuplicateKeys' => $webhookEvents->intakeDuplicateKeys,
+            ], 0);
+        })(),
+        'settle' => (static function () use ($args): void {
+            $holder = isset($args['holdMarker']) ? (string) $args['holdMarker'] : null;
+            $holdMs = (int) ($args['holdMs'] ?? 0);
+
+            $result = DatabaseProvider::settlePaymentSucceeded()->settle(
+                attemptId: (int) ($args['attemptId'] ?? 0),
+                providerTxnId: (string) ($args['providerTxnId'] ?? ''),
+                providerEventId: $args['providerEventId'] ?? null,
+                auditAction: 'payment.reconciled',
+                auditContext: ['source' => 'concurrency-child'],
+                withinTransaction: $holder === null
+                    ? null
+                    : static function () use ($holder, $holdMs): void {
+                        // Observably hold the attempt-row lock mid-settlement
+                        // (inside the transaction, after the effects).
+                        touch($holder);
+                        usleep($holdMs * 1000);
+                    },
+            );
+
+            emit([
+                'ok'     => true,
+                'mode'   => 'settle',
+                'status' => $result->status->value,
+            ], 0);
+        })(),
+        default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
+    };
+} catch (Throwable $failure) {
+    emit([
+        'ok'    => false,
+        'mode'  => $mode,
+        'error' => $failure->getMessage(),
+        'class' => $failure::class,
+    ], 1);
+}

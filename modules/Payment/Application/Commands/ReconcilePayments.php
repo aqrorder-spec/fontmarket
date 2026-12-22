@@ -4,21 +4,15 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Application\Commands;
 
-use Common\Contracts\AuditWriterInterface;
-use Common\Contracts\OutboxInterface;
-use Common\State\InvalidTransitionException;
-use Common\State\TransitionGuard;
-use Common\Time\Clock;
-use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
-use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
+use Modules\Payment\Application\DTO\ReconciliationResult;
+use Modules\Payment\Application\DTO\SettlementStatus;
+use Modules\Payment\Application\Exceptions\SettlementFailure;
 use Modules\Payment\Config\PaymentRules;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
-use Modules\Payment\Domain\Entities\PaymentAttempt;
-use Modules\Payment\Domain\Entities\PaymentTransaction;
-use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
-use Modules\Payment\Domain\Events\PaymentSucceeded;
+use Common\Contracts\AuditWriterInterface;
+use Common\Time\Clock;
 use Throwable;
 
 /**
@@ -29,10 +23,19 @@ use Throwable;
  * in-flight states a lost webhook leaves behind) older than the
  * reconcile window, asks the provider through the gateway's status
  * inquiry (statusFor by provider reference), and — when the provider
- * answers 'succeeded' with amounts matching the attempt — commits the
- * SAME state a webhook would have: verified transaction row, attempt
- * succeeded, order markPaid, payment.succeeded outbox event, audit row
- * 'payment.reconciled' (invariant 15 posture).
+ * answers 'succeeded' with amounts matching the attempt — routes the
+ * settlement through the SHARED serialization protocol
+ * (SettlePaymentSucceeded: attempt-row lock + canonical re-read + the
+ * webhook-equivalent commit: verified transaction row, attempt succeeded,
+ * order markPaid, payment.succeeded outbox event, 'payment.reconciled'
+ * audit row — invariant 15 posture).
+ *
+ * Session-19 (F-09) outcome semantics: reconcile() returns a
+ * ReconciliationResult whose `committed` counter is incremented ONLY for
+ * settlements the protocol CONFIRMED committed; rolled-back, refused and
+ * ambiguous commits count as `failed` (never as synchronized); attempts
+ * found already verified count as `alreadySettled`. A failure is never
+ * swallowed into a success count.
  *
  * Idempotency: attempts whose transaction is already verified are
  * skipped; the webhook idempotency anchor (provider_event_id) is
@@ -40,18 +43,15 @@ use Throwable;
  * 'recon-<reference>' marker so a later real webhook for the same
  * payment short-circuits on its own anchor and never double-marks.
  *
- * Provider references (session-18 update): each attempt now carries the
- * DURABLE provider_reference column, populated by InitiatePayment from
- * PaymentGatewayResult->reference (the PayPal Orders-v2 order id with
- * the real adapter; the fake adapter's 'fakesn-' id). The inquiry key
- * is the STORED column; the legacy redirect-URL '?ref=' parse remains
- * only as a fallback for rows written before the column existed
- * (2026-12-22-050000 migration) — the PayPal approve link carries
- * '?token=', never 'ref=', so redirect parsing could not serve the real
- * provider.
+ * Provider references (session-18): the inquiry key is the STORED
+ * provider_reference column (InitiatePayment persists
+ * PaymentGatewayResult->reference); the legacy redirect-URL '?ref=' parse
+ * remains only as a fallback for rows written before the column existed
+ * (2026-12-22-050000 migration).
  *
  * Intended schedule: hourly (spark payment:reconcile; owner wires
- * app/Config/Tasks.php — deliberately NOT edited by this module).
+ * app/Config/Tasks.php). Overlapping runs are safe: the second run
+ * serializes on the attempt-row lock and resolves already-settled.
  *
  * @covers PAY-006
  */
@@ -59,20 +59,19 @@ final class ReconcilePayments
 {
     public function __construct(
         private readonly PaymentGatewayInterface $gateway,
-        private readonly OrderSnapshotQueryInterface $orderSnapshot,
-        private readonly OrderStatusMutationInterface $orderStatus,
+        private readonly SettlePaymentSucceeded $settlement,
         private readonly PaymentAttemptRepositoryInterface $attempts,
         private readonly PaymentTransactionRepositoryInterface $transactions,
-        private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
     ) {
     }
 
     /**
-     * @return array{scanned: int, synchronized: int, unresolved: int}
+     * Outcome semantics (session-19, F-09): committed counts only
+     * confirmed commits; failed carries every non-confirmed settlement.
      */
-    public function reconcile(int $limit = PaymentRules::RECONCILE_BATCH_LIMIT): array
+    public function reconcile(int $limit = PaymentRules::RECONCILE_BATCH_LIMIT): ReconciliationResult
     {
         $cutoff = $this->clock->now()
             ->modify(sprintf('-%d seconds', PaymentRules::RECONCILE_WINDOW_SECONDS))
@@ -80,16 +79,21 @@ final class ReconcilePayments
 
         $attemptRows = $this->attempts->listReconcilableOlderThan($cutoff, $limit);
 
-        $scanned      = 0;
-        $synchronized = 0;
-        $unresolved   = 0;
+        $scanned        = 0;
+        $committed      = 0;
+        $alreadySettled = 0;
+        $unresolved     = 0;
+        $failed         = 0;
 
         foreach ($attemptRows as $attempt) {
             $scanned++;
 
-            // Idempotency guard: already verified -> nothing to reconcile.
+            // Cheap idempotency pre-check OUTSIDE the lock: most
+            // already-settled attempts never reach a provider inquiry.
+            // (The locked re-read inside the settlement is the
+            // race-proof authority.)
             if ($this->transactions->findVerifiedForAttempt((int) $attempt->id) !== null) {
-                $unresolved++;
+                $alreadySettled++;
 
                 continue;
             }
@@ -156,97 +160,45 @@ final class ReconcilePayments
                 continue;
             }
 
-            $this->synchronize($attempt, $reference, $status->providerTxnId);
-            $synchronized++;
-        }
-
-        return ['scanned' => $scanned, 'synchronized' => $synchronized, 'unresolved' => $unresolved];
-    }
-
-    // ------------------------------------------------------------------
-    // Synchronization (the webhook-equivalent state commit)
-    // ------------------------------------------------------------------
-
-    private function synchronize(PaymentAttempt $attempt, string $reference, string $providerTxnId): void
-    {
-        $orderId = (int) $attempt->orderId;
-
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
-            $transactionId = $this->transactions->insert(
-                PaymentTransaction::recordVerified(
+            // Settlement through the shared serialization protocol: the
+            // attempt-row lock + canonical re-read + webhook-equivalent
+            // commit, or a typed failure — never a swallowed one.
+            try {
+                $result = $this->settlement->settle(
                     attemptId: (int) $attempt->id,
-                    providerTxnId: $providerTxnId,
+                    providerTxnId: $status->providerTxnId,
                     providerEventId: 'recon-' . $reference,
-                    orderId: $orderId,
-                    amountMinor: $attempt->amountMinor,
-                    currency: $attempt->currency,
-                    verifiedAt: $this->clock->nowString(),
-                ),
-            );
-
-            if ($attempt->status !== PaymentAttemptStatus::SUCCEEDED) {
-                TransitionGuard::assert(
-                    $attempt->statusValue(),
-                    PaymentAttemptStatus::SUCCEEDED->value,
-                    PaymentAttemptStatus::MAP,
-                    'payment_attempts#' . (string) $attempt->id,
+                    auditAction: 'payment.reconciled',
+                    auditContext: [
+                        'provider_txn_id' => $status->providerTxnId,
+                        'source'           => 'status-inquiry',
+                    ],
                 );
+            } catch (SettlementFailure $failure) {
+                log_message(
+                    'error',
+                    '[payment] reconciliation synchronization failed for attempt {ref}: {msg}',
+                    ['ref' => $attempt->attemptRef, 'msg' => $failure->getMessage()],
+                );
+                $this->note($attempt, 'synchronization-failed');
+                $failed++;
 
-                $this->attempts->updateStatus((int) $attempt->id, PaymentAttemptStatus::SUCCEEDED);
+                continue;
             }
 
-            // Order side: markPaid only while pending_payment (races with a
-            // late real webhook are logged and skipped — idempotent).
-            $orderStatus = (string) ($this->orderSnapshot->orderWithItems($orderId)?->order['status'] ?? '');
+            if ($result->status === SettlementStatus::ALREADY_SETTLED) {
+                // Raced a webhook/worker between the pre-check and the
+                // lock: the settlement exists — not re-asked, not
+                // re-counted as committed by THIS run.
+                $alreadySettled++;
 
-            if ($orderStatus === 'pending_payment') {
-                try {
-                    $this->orderStatus->markPaid($orderId, $providerTxnId, $this->clock->now());
-                } catch (InvalidTransitionException $exception) {
-                    log_message(
-                        'info',
-                        '[payment] order #{id} raced past pending_payment during reconciliation ({msg}); payment side stands.',
-                        ['id' => $orderId, 'msg' => $exception->getMessage()],
-                    );
-                }
+                continue;
             }
 
-            $this->outbox->append(new PaymentSucceeded(
-                $orderId,
-                $attempt->attemptRef,
-                $attempt->provider,
-                $attempt->amountMinor,
-                $attempt->currency,
-                $this->clock->now(),
-            ));
-
-            $this->audit->record(
-                'payment.reconciled',
-                'payment_transaction',
-                $transactionId,
-                [
-                    'order_id'        => $orderId,
-                    'attempt_ref'     => $attempt->attemptRef,
-                    'provider_txn_id' => $providerTxnId,
-                    'amount_minor'    => $attempt->amountMinor,
-                    'currency'        => $attempt->currency,
-                    'source'          => 'status-inquiry',
-                ],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
-
-            log_message(
-                'error',
-                '[payment] reconciliation synchronization failed for attempt {ref}: {msg}',
-                ['ref' => $attempt->attemptRef, 'msg' => $failure->getMessage()],
-            );
+            $committed++;
         }
+
+        return new ReconciliationResult($scanned, $committed, $alreadySettled, $unresolved, $failed);
     }
 
     // ------------------------------------------------------------------
@@ -254,22 +206,33 @@ final class ReconcilePayments
     // ------------------------------------------------------------------
 
     /**
-     * Audit-only note for examined-but-unresolved attempts (PAY-006:
-     * the reconciliation process itself is observable).
+     * Audit-only note for examined-but-unsettled attempts (PAY-006:
+     * the reconciliation process itself is observable). An audit
+     * infrastructure failure here must never abort the scan — log it and
+     * carry on (the failure is already counted; no success effect ever
+     * depends on this note).
      */
-    private function note(PaymentAttempt $attempt, string $outcome): void
+    private function note(\Modules\Payment\Domain\Entities\PaymentAttempt $attempt, string $outcome): void
     {
-        $this->audit->record(
-            'payment.reconciled',
-            'payment_attempt',
-            $attempt->id,
-            [
-                'order_id'    => (int) $attempt->orderId,
-                'attempt_ref' => $attempt->attemptRef,
-                'provider'    => $attempt->provider,
-                'outcome'     => $outcome,
-            ],
-        );
+        try {
+            $this->audit->record(
+                'payment.reconciled',
+                'payment_attempt',
+                $attempt->id,
+                [
+                    'order_id'    => (int) $attempt->orderId,
+                    'attempt_ref' => $attempt->attemptRef,
+                    'provider'    => $attempt->provider,
+                    'outcome'     => $outcome,
+                ],
+            );
+        } catch (Throwable $auditFailure) {
+            log_message(
+                'error',
+                '[payment] reconciliation outcome note could not be recorded for attempt {ref}: {msg}',
+                ['ref' => $attempt->attemptRef, 'msg' => $auditFailure->getMessage()],
+            );
+        }
     }
 
     /**

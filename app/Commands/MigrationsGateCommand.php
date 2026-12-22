@@ -57,9 +57,12 @@ final class MigrationsGateCommand extends BaseCommand
      * (Tests\Support namespace), never in production discovery.
      *
      * Reference counts for the constraint floors (same schema): 81
-     * foreign keys, 109 unique indexes on MySQL 8.4 (CI run 50797013040 on
-     * f1b1008; the SQLite lane reports 80/47 — driver-specific unique
-     * counting); floors keep a safety margin.
+     * foreign keys; 109 unique indexes through session-18, 111 since the
+     * session-19 settlement invariants (+2 UNIQUE keys on
+     * payment_transactions: attempt_id + provider_txn_id, migration
+     * 2026-12-22-080000) on MySQL 8.4; the SQLite lane reports 80 FK /
+     * 49 unique (driver-specific unique counting); floors keep a safety
+     * margin.
      */
     private const EXPECTED_TABLES = [
         // vendor: Shield auth

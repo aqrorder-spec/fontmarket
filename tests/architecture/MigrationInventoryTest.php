@@ -42,11 +42,12 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 25 module migrations across 15 module
+        // Settings 3 + Queue 3) and 26 module migrations across 15 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
-        // Modules\Payment).
+        // Modules\Payment, as did the session-19 settlement invariants
+        // migration).
         self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
         self::assertGreaterThan(
             0,
@@ -60,7 +61,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(25, $moduleFiles, 'The 25 module migrations must all be discovered.');
+        self::assertSame(26, $moduleFiles, 'The 26 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
