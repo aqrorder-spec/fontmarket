@@ -479,3 +479,63 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   controller's generic arm until session 17 fixed it). The full-stack
   HTTP lane caught this real defect; unit lanes with fakes never see
   resolution-time failures.
+
+## Session 18 — code refactoring, architecture compliance & release verification
+
+- **CI4's shared View renderer is a cross-request pollution surface in
+  test processes**: `Config\View::$saveData = true` makes every
+  `view()` call MERGE the fresh data over the renderer's SAVED data
+  (keys absent from the fresh payload inherit their stale values), and
+  `FeatureTestTrait` resets request/filters/validation per simulated
+  request but NOT the renderer. A lane that renders a branch-flag view
+  (library index `notFound=true` from the 404 detail/receipt lanes)
+  poisons every LATER render of the same view in the phpunit process.
+  Detection trap: plain `vendor/bin/phpunit` runs ALL testsuites in
+  ONE process (the canonical local full-suite invocation), while CI
+  runs them as TWO separate invocations with the shared SQLite
+  deleted between — an isolation defect can be INVISIBLE to CI yet
+  fail locally. The single-process run is a required local check.
+  Fix pattern: `Services::resetSingle('renderer')` per test in the
+  base TestCase (same family as the throttler/authorizer resets).
+- **TestResponse has NO getStatusCode()/getBody() getters**: __call
+  proxies to the DOM parser and returns NULL — `(string)
+  $response->getBody()` silently yields '' and
+  `$response->getStatusCode()` prints nothing. Use assertStatus/
+  assertSee (which read the inner response) for any introspection.
+- **A registrar-wiring lane needs self-registration**: module
+  `Config\Services::register()` runs at pre_system, which only
+  feature-lane requests fire — a unit test asserting the module's
+  service wiring must call the idempotent `register()` itself or it
+  depends on unrelated earlier tests having booted the framework.
+- **Reconcile/Expiry-window fixtures must be back-dated**: reconcile
+  scans `created_at < now - RECONCILE_WINDOW_SECONDS`; the in-memory
+  repo stamps inserts with the fixed clock's now — seed old rows via
+  `PaymentAttempt::fromRow` directly or the scan sees nothing.
+- **`PaymentAttempt` refs are shape-validated** ("PA-" + exactly 22
+  base62 chars) — fixture refs must respect the pattern or the entity
+  constructor refuses.
+- **CI4 `BaseConfig` auto-injects env**: `<lowercased class name>.
+  <property>` env keys (e.g. `email.SMTPHost`, `database.default.*`)
+  populate config properties with NO env() call in the file — verified
+  in `vendor/.../Config/BaseConfig.php` `initEnvValue()`. Do not
+  "fix" a config that documents env-based credentials but contains
+  no env() reads: the framework IS the injection mechanism. The same
+  applies to the reverse assumption (a suspicion of un-injectable
+  config is DISMISSED only after reading the vendor mechanism).
+- **PHP resource lifecycle**: an unreferenced socket/file handle is
+  closed deterministically by refcounting at frame teardown (return
+  OR exception unwind) — a "missing fclose on the error path" is a
+  hygiene note, not a runtime leak; do not refactor production code
+  for it without a real retention path (e.g. a static/scope holding
+  the resource).
+- **Sandbox recycled → PHP must be re-provisioned** from the cached
+  Debian pool debs (`/home/z/my-project/scripts/provision_php.sh`);
+  MySQL is NOT available locally — the MySQL 8.4 migration gate rides
+  the real CI run (documented convention), the SQLite disposable lane
+  validates chain mechanics locally.
+- **Provider identity on money paths belongs in SCHEMA, not in URL
+  parsing**: reconcile originally recovered the statusFor key by
+  parsing the fake adapter's redirect URL ('?ref='); the real PayPal
+  approve link carries '?token=' and the sweep was dead for the
+  selected provider until `payment_attempts.provider_reference`
+  persisted the gateway's own reference at initiation.

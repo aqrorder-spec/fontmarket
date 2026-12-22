@@ -42,6 +42,30 @@ rows whose tests landed with this session, the follow-up run recorded in
 | W5 settings persistence verification | **EXECUTED (agent half)** — code-level inspection recorded: persistence = codeigniter4/settings vendor package (own `settings` table via vendor migration, applied by the same `migrate --all` gate chain; module owns no migration by design — `SettingStoreInterface` docblock). New integration lane drives the vendor `DatabaseHandler` against the real test schema: set → fresh-handler-instance → get (restart semantics), unset, context-qualified `Marketplace.*` keys, and the typed `SettingsService` over a persistent store with audit + cache invalidation. MySQL-specific proof rides the CI migration gate (the phpunit lane is SQLite by design). | `tests/integration/Modules/Settings/SettingsDatabasePersistenceTest.php` |
 | W6 owner WAV-01 staging | **OWNER-GATED (unchanged)** — staging load test, quarterly MySQL rehearsal, cron 24h observation, production post-gate, sign-off. | `docs/runbooks/WAV-01-HANDOFF.md` |
 
+## Session-18 code refactoring, architecture compliance & release verification (owner order "SESSION 18")
+
+> Code batch: commits `4712c66` (test-isolation defects D-1/D-3 — the shared-renderer
+> saveData pollution that made the single-process full-suite invocation fail, and the
+> registrar lane's pre_system precondition) + `c1c2242` (payment D-2 — the
+> provider_reference column that makes reconciliation able to resolve REAL-provider
+> attempts, migration 2026-12-22-050000, entity/model/repo wiring, the first five
+> dedicated ReconcilePayments lanes). Current code-carrying run:
+> `50977156856` @ `c1c2242` — `success`, every step green: gate chain 32 files /
+> 18 namespaces / 64 tables / 81 FK / 109 unique / history 32/32==inventory,
+> main suite 1192/4967 + Security 229/706 on MySQL 8.4, composer audit exit 0,
+> vite build green. Ladder unchanged: 17 CI-VERIFIED / Engagement N/A — POST-MVP /
+> COMPLETE = 0; DEC-IDR-PAYMENT-ROUTE and all owner gates untouched.
+
+| Document | Session-18 change |
+|---|---|
+| `SESSION-18-DISCOVERY.md` | **NEW** — baseline verified live (main `0d5b25d`, runs `50967404676`/`50965150340`); the session-17 preflight path re-traced in code; the 13 required payment-safety lanes enumerated green; three suspected defects INVESTIGATED AND DISMISSED with vendor-source proof (SMTP env injection via BaseConfig; clamd socket lifecycle via refcounting; the CLI projection db() convention exception) |
+| `SESSION-18-RECONCILIATION.md` | **NEW** — F-06/F-07/F-08 re-verified closed at the session-18 start; R-1..R-5 reconciliation register (integration plan PayPal reconcile wording, matrix Payment NEEDS_REVIEW superseded, inventory 24→25, memory traps); observed CI evidence with the single-process local run that CI cannot see |
+| `SESSION-18-EVIDENCE-LEDGER.md` | **NEW** — A–I evidence register: CI step outputs, local gates, the D-1..D-3 defect register with fix commits + regression coverage + states, the 13-lane Phase-2 verification, Phase-3 review-only dispositions (MOCK-CONTRACT tiers honest), remaining technical debt as RECOMMENDATIONS, owner actions preserved, release-readiness decision |
+| `EXTERNAL-INTEGRATION-PLAN.md` | PayPal §: reconciliation owner procedure now reflects the stored provider_reference (the sweep is real-provider-capable; owner sandbox verification still owner-side) |
+| `MODULE-COMPLETION-MATRIX.md` | session-18 header note (Payment detail supersession: reconcile no longer NEEDS_REVIEW; inventory 31→32; evidence run `50977156856`); ladder unchanged |
+| `MigrationInventoryTest` | module migration expectation 24→25 (the inventory grew by one file — legitimate expectation update) |
+| `SDD_LEDGER.md` / `PROGRESS.md` / `README.md` / `MEMORY.md` | session-18 entries: the change-log row, the push/CI record with the honest before/after single-process evidence, the banner + latest-run line, the session-18 memory traps |
+
 ## Session-17 checkout payment-route safety (fixes the Session-16 finding F-1; ADR-0025)
 
 > Code batch (application code + regression lanes): commits `5aba5ca`

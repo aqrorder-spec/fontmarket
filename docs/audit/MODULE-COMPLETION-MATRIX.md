@@ -1,4 +1,22 @@
-# Module Completion Audit Matrix (session 14; sessions 15–17 updates)
+# Module Completion Audit Matrix (session 14; sessions 15–18 updates)
+
+> **Session-18 update** (2026-12-22, code batch `4712c66` + `c1c2242`):
+> the Payment detail's reconciliation NEEDS_REVIEW ("reference recovered
+> from the fake redirect_url 'ref' query parameter — documented,
+> sandbox-only") is SUPERSEDED — `payment_attempts.provider_reference`
+> (migration 2026-12-22-050000) now persists the gateway's own session
+> reference at initiation and `payment:reconcile` inquires by the STORED
+> column, so the lost-webhook recovery sweep is REAL-provider-capable
+> (PayPal approve links carry '?token=', never the old parse's '?ref=');
+> first dedicated ReconcilePayments lanes shipped (5). Also from this
+> batch: the D-1 test-isolation fix (shared-renderer reset) and the
+> registrar self-sufficiency fix (D-3). Current code-carrying evidence
+> run: `50977156856` @ `c1c2242` (main 1192/4967 + Security 229/706;
+> gate chain 32 files / 18 namespaces / 64 tables / 81 FK / 109 unique
+> / history 32/32 == inventory — the migration inventory grew 31→32 with
+> the new column migration; module migration count 24→25). Ladder
+> UNCHANGED: 17 in-MVP modules CI-VERIFIED, Engagement N/A — POST-MVP,
+> COMPLETE = 0; DEC-IDR-PAYMENT-ROUTE stays OPEN.
 
 > **Session-17 update** (2026-12-22, ADR-0025 — the F-1 remedial code
 > batch): the Checkout/Payment rows' IDR-flow notes are refreshed —

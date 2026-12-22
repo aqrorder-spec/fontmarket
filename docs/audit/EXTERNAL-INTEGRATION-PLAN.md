@@ -39,6 +39,13 @@
   `/v1/notifications/verify-webhook-signature` service, OAuth2 token
   cache, cURL transport (TLS-verified, timeouts), sandbox default base
   URL, unconfigured-credentials fail-closed.
+- Reconciliation capability is REAL-provider-capable since session-18:
+  `payment_attempts.provider_reference` persists the gateway's own
+  session reference at initiation (`InitiatePayment`), and the
+  `payment:reconcile` sweep inquires `statusFor` by the STORED column
+  (the legacy '?ref=' redirect parse remains only a fallback for rows
+  written before the column existed) — first dedicated
+  ReconcilePayments lanes ship with the batch.
 - 23 mock-contract lanes: `tests/unit/Modules/Payment/PayPalGatewayTest.php`
   (create/status/refund/verify request shapes + response mappings +
   currency gate + token caching + redaction).
