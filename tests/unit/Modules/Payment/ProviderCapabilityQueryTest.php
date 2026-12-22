@@ -56,6 +56,10 @@ final class ProviderCapabilityQueryTest extends TestCase
 
     public function testPayPalAcceptsUsd(): void
     {
+        // Pure-acceptance lane: the assert-accepts contract is "no
+        // exception" — explicitly marked (failOnRisky discipline).
+        self::expectNotToPerformAssertions();
+
         (new ProviderCapabilityQuery(self::CAPABILITY, 'paypal'))->assertRouteSupported('USD');
 
         // Repeated verdicts never flip (pure lookup, safe to re-ask).
@@ -96,6 +100,8 @@ final class ProviderCapabilityQueryTest extends TestCase
 
     public function testTheFakeRouteAcceptsTheFullMarketplaceSet(): void
     {
+        self::expectNotToPerformAssertions();
+
         (new ProviderCapabilityQuery(self::CAPABILITY, 'fake'))->assertRouteSupported('USD');
         (new ProviderCapabilityQuery(self::CAPABILITY, 'fake'))->assertRouteSupported('IDR');
     }
@@ -157,6 +163,8 @@ final class ProviderCapabilityQueryTest extends TestCase
 
     public function testTheSeamIsRegisteredThroughTheModuleServicesRegistrar(): void
     {
+        self::expectNotToPerformAssertions();
+
         // Registrar wiring lane: the shared seam resolves through the REAL
         // module services with the PRODUCTION capability map — the
         // configured-provider path (default 'fake' in the test env) carries

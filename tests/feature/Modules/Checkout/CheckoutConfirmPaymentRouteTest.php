@@ -65,8 +65,6 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
     /** @var string|null */
     protected $namespace = null;
 
-    private const BUYER_EMAIL = 'route-buyer@example.test';
-
     private int $buyerId;
 
     /** Original payment.provider env snapshot (restored in tearDown). */
@@ -83,10 +81,10 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
     protected function tearDown(): void
     {
+        // Restore the provider env + the shared initiation seam BEFORE
+        // the base per-test row isolation (rows are the base TestCase's
+        // own job — never duplicated here).
         $this->restoreProviderEnv();
-
-        // Rows only (FK-safe master clear) — never table drops.
-        \Tests\Support\Table::truncateMaster();
 
         parent::tearDown();
     }
@@ -296,27 +294,28 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
     private function loginRouteBuyer(): void
     {
+        // FRESH user per test (Analytics lane pattern): the users table is
+        // never truncated and Shield's real migration makes the test-added
+        // `email` column unreachable as a lookup key (Shield stores email
+        // in auth_identities), so a shared fixed username would collide
+        // UNIQUE(username) on the second test — random suffix, one login,
+        // no reuse.
+        $suffix = bin2hex(random_bytes(4));
+
+        helper('auth');
+
         $users = model(\CodeIgniter\Shield\Models\UserModel::class);
 
-        $existing = $users->where('email', self::BUYER_EMAIL)->first();
+        $user = new \CodeIgniter\Shield\Entities\User();
+        $user->fill([
+            'username' => 'route-buyer-' . $suffix,
+            'email'    => 'route-buyer-' . $suffix . '@example.test',
+            'password' => 'SecretRoute1234!',
+        ]);
+        $users->save($user);
 
-        if ($existing !== null) {
-            $user = $existing;
-        } else {
-            $user = new \CodeIgniter\Shield\Entities\User();
-            $user->fill([
-                'username' => 'route-buyer',
-                'email'    => self::BUYER_EMAIL,
-                'password' => 'SecretRoute1234!',
-            ]);
-            $users->save($user);
-
-            $user = $users->findById($users->getInsertID());
-        }
-
-        if (! in_array('buyer', $user->getGroups(), true)) {
-            $user->addGroup('buyer');
-        }
+        $user = $users->findById($users->getInsertID());
+        $user->addGroup('buyer');
 
         $this->buyerId = (int) $user->id;
 
@@ -324,9 +323,11 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
     }
 
     /**
-     * Stage one published IDR-priced product + active option + the
-     * checkout session row referencing it (the confirm revalidation
-     * reads CURRENT rows — the snapshot prices are never trusted).
+     * Stage one published product + active option + the checkout session
+     * row referencing it (the confirm revalidation reads CURRENT rows —
+     * the snapshot prices are never trusted). The snapshot items carry
+     * the FULL CartItemView::toArray shape the landing view renders
+     * (product_display_name is REQUIRED by the view — no null guard).
      */
     private function stageSession(string $sessionRef, string $currency): string
     {
@@ -381,12 +382,18 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
             'cart_snapshot'  => (string) json_encode([
                 'items' => [
                     [
-                        'product_id'       => $productId,
-                        'option_id'         => $optionId,
-                        'quantity'          => 1,
-                        'unit_price_minor'  => 2500,
-                        'line_total_minor'  => 2500,
-                        'currency'          => $currency,
+                        'item_id'             => 1,
+                        'product_id'          => $productId,
+                        'product_slug'        => 'route-font-' . $suffix,
+                        'product_display_name' => 'Route Font ' . $suffix,
+                        'option_id'           => $optionId,
+                        'template_id'         => 90001,
+                        'template_name'       => 'Route Desktop License',
+                        'quantity'            => 1,
+                        'unit_price_minor'    => 2500,
+                        'line_total_minor'    => 2500,
+                        'currency'            => $currency,
+                        'inactive'            => false,
                     ],
                 ],
                 'subtotal_minor' => 2500,

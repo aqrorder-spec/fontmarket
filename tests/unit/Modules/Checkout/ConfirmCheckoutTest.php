@@ -85,10 +85,12 @@ final class ConfirmCheckoutTest extends TestCase
         $view = $this->initiate();
 
         try {
-            // PayPal-shaped capability list (no IDR): the route is refused
-            // BEFORE the placement seam is ever called.
+            // A provider capability list that does NOT carry the session
+            // currency (the PayPal x IDR shape; the full-stack HTTP lane
+            // covers the REAL PayPal map) — the route is refused BEFORE
+            // the placement seam is ever called.
             $this->confirm(
-                routeCapability: new StubProviderCapabilityQuery(['USD']),
+                routeCapability: new StubProviderCapabilityQuery(['IDR']),
             )->handle(self::BUYER, $view->sessionRef);
 
             self::fail('The unsupported route must be refused before placement.');
@@ -138,9 +140,10 @@ final class ConfirmCheckoutTest extends TestCase
     {
         $view = $this->initiate();
 
-        // A refusing route, called twice through two fresh use cases —
-        // the verdict never flips and never mutates session state.
-        $refusing = new StubProviderCapabilityQuery(['USD']);
+        // A refusing route (capability list without the session currency),
+        // called twice through two fresh use cases — the verdict never
+        // flips and never mutates session state.
+        $refusing = new StubProviderCapabilityQuery(['IDR']);
 
         $first = $this->confirm(routeCapability: $refusing);
         $place = $this->place;
