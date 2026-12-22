@@ -117,6 +117,24 @@ abstract class TestCase extends CIUnitTestCase
         \Config\Services::resetSingle('authorizer');
         \Config\Services::resetSingle('actorContext');
 
+        // Shared-renderer data isolation (session-18): CI4's View persists
+        // its data across render() calls while Config\View::$saveData is
+        // true (view() merges: keys absent from the fresh payload retain
+        // their SAVED values), and FeatureTestTrait resets
+        // request/filters/validation per simulated request but NOT the
+        // renderer. A branch flag set by one lane's render — e.g. this
+        // project's library index notFound=true from the 404 detail/receipt
+        // lanes — therefore SURVIVED into every later render of the same
+        // view in this phpunit process, replacing a real listing with the
+        // not-found branch (observed as the Security-suite re-execution of
+        // LibraryAccessTest failing once `vendor/bin/phpunit` ran both
+        // testsuites in one process; CI masked it by running the suites as
+        // separate invocations). Reset the shared renderer per test — the
+        // same instance-reset pattern as authorizer/actorContext above;
+        // production is unaffected (every HTTP request boots a fresh
+        // renderer; no long-lived worker renders views).
+        \Config\Services::resetSingle('renderer');
+
         // Rate-limit isolation (session-13 security harness): every test
         // starts with CLEAN throttle buckets. The throttler + its (Mock)
         // cache are PROCESS-shared, so buckets would otherwise accumulate

@@ -54,6 +54,23 @@ final class ProviderCapabilityQueryTest extends TestCase
     // PayPal route (DEC-006 closed 2026-12-22: PayPal)
     // ----------------------------------------------------------------
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Registrar self-sufficiency (session-18): the module's service
+        // factories register at pre_system, which fires only when an
+        // earlier test in this phpunit process has booted the full
+        // framework (a feature lane). In an isolated or ad-hoc multi-file
+        // run (e.g. only the Payment unit lanes) no earlier boot exists
+        // and the registrar lane below failed with "Service
+        // providerCapabilityQuery is not registered" — an order-dependent
+        // precondition on UNRELATED lanes' side effects. register() is
+        // idempotent factory registration; calling it makes this class
+        // self-contained.
+        PaymentServices::register();
+    }
+
     public function testPayPalAcceptsUsd(): void
     {
         // Pure-acceptance lane: the assert-accepts contract is "no

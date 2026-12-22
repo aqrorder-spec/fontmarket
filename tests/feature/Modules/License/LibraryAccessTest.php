@@ -147,6 +147,33 @@ final class LibraryAccessTest extends TestCase
         $this->get('account/library/999999')->assertStatus(404);
     }
 
+    /**
+     * Renderer-data pollution regression (session-18): CI4's shared View
+     * persists data across render() calls while Config\View::$saveData is
+     * true, and FeatureTestTrait resets request/filters/validation per
+     * simulated request but NOT the renderer. The 404 lanes above render
+     * the library index view with notFound=true; without the per-test
+     * renderer reset in Tests\Support\TestCase::setUp() that flag SURVIVED
+     * into this lane's listing render (the not-found branch replaced the
+     * row table) whenever the suite ran in ONE phpunit process — observed
+     * as the Security-suite re-execution of this class failing on
+     * testBuyerSeesOwnLibraryRows when `vendor/bin/phpunit` ran both
+     * testsuites. Declaration order matters: this lane MUST stay AFTER the
+     * 404 lanes so a plain class-only run reproduces the pollution chain.
+     */
+    public function testBuyerListingAfterEarlierNotFoundRendersTheRow(): void
+    {
+        $buyerId = $this->loginAs('buyer');
+        $this->seedEntitlementFor($buyerId);
+
+        $response = $this->get('account/library');
+        $response->assertStatus(200);
+        $response->assertSee('Product 201');
+        $response->assertSee('FM-2026-0001');
+        $response->assertSee('Active');
+        $response->assertDontSee('That license was not found in your library.');
+    }
+
     // --------------------------------------------------------------------
     // Helpers
     // --------------------------------------------------------------------
