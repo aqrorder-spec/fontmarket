@@ -72,6 +72,9 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $outA = $this->awaitChild($a, 'worker A');
         $outB = $this->awaitChild($b, 'worker B');
 
+        $this->assertTrue($outA['ok'] === true, 'S1 worker A failed: ' . json_encode($outA));
+        $this->assertTrue($outB['ok'] === true, 'S1 worker B failed: ' . json_encode($outB));
+
         // Exactly one committed settlement across the two workers; the
         // loser resolves already-settled; NOBODY reports a failure.
         $this->assertSame(1, $outA['committed'] + $outB['committed'], 'Exactly one worker commits the settlement.');
@@ -110,7 +113,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         // is observably held: its settlement blocks on FOR UPDATE, the
         // holder commits, the webhook re-reads canonical state and
         // resolves already-settled — never a second settlement.
-        $this->awaitMarker($holderMarker, 'settlement holder lock');
+        $this->awaitMarker($holderMarker, 'settlement holder lock', $holder);
 
         $webhook = $this->spawnChild('webhook', $this->webhookArgs(
             'WH-S2-1',
@@ -121,7 +124,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $outHolder  = $this->awaitChild($holder, 'settlement holder');
         $outWebhook = $this->awaitChild($webhook, 'webhook worker');
 
-        $this->assertTrue($outHolder['ok']);
+        $this->assertTrue($outHolder['ok'] === true, 'S2 settlement holder failed: ' . json_encode($outHolder));
         $this->assertSame('committed', $outHolder['status']);
 
         $this->assertTrue($outWebhook['ok'], 'The blocked webhook resolves — never a raw DB error.');
@@ -153,7 +156,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
             'holdMarker'     => $holderMarker,
             'holdMs'         => 4000,
         ]);
-        $this->awaitMarker($holderMarker, 'S3 holder lock');
+        $this->awaitMarker($holderMarker, 'S3 holder lock', $holder);
 
         // Worker B settles a DIFFERENT attempt with the SAME provider
         // transaction id: the schema UNIQUE (provider_txn_id) is the
@@ -168,7 +171,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $outHolder = $this->awaitChild($holder, 'S3 holder');
         $outB      = $this->awaitChild($workerB, 'S3 worker B');
 
-        $this->assertTrue($outHolder['ok']);
+        $this->assertTrue($outHolder['ok'] === true, 'S3 settlement holder failed: ' . json_encode($outHolder));
         $this->assertSame('committed', $outHolder['status']);
 
         $this->assertFalse($outB['ok'], 'The second attempt\'s settlement with the same provider transaction id does NOT succeed.');
@@ -207,12 +210,13 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
             'findHoldMarker' => $findMarker,
             'findHoldMs'    => 5000,
         ]);
-        $this->awaitMarker($findMarker, 'intake race window');
+        $this->awaitMarker($findMarker, 'intake race window', $b);
 
         // A delivers the SAME event while B's stale read is held: A's
         // intake row lands, A settles fully.
         $a = $this->spawnChild('webhook', $this->webhookArgs('WH-S4-1', 'CAPTURE-S4', $orderNumber));
         $outA = $this->awaitChild($a, 'first delivery');
+        $this->assertTrue($outA['ok'] === true, 'S4 first delivery failed: ' . json_encode($outA));
         $this->assertTrue($outA['processed']);
 
         // B wakes, inserts, hits the UNIQUE provider_event_id duplicate
@@ -221,7 +225,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         // settlement, ONE paid transition.
         $outB = $this->awaitChild($b, 'duplicate delivery');
 
-        $this->assertTrue($outB['ok'], 'The duplicate-key race resolves — never a raw DB error to the provider.');
+        $this->assertTrue($outB['ok'] === true, 'S4 duplicate delivery failed: ' . json_encode($outB));
         $this->assertSame(1, (int) $outB['intakeDuplicateKeys'], 'The duplicate insert provably hit the UNIQUE anchor.');
         $this->assertTrue($outB['processed']);
 
@@ -248,7 +252,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
             'markHoldMarker' => $killMarker,
             'markHoldMs'     => 8000,
         ]);
-        $this->awaitMarker($killMarker, 'interruption point');
+        $this->awaitMarker($killMarker, 'interruption point', $a);
         $this->killChild($a, 'interrupted worker');
 
         // Zero partial state: the intake row exists (autocommitted) but
@@ -264,6 +268,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $retry = $this->spawnChild('webhook', $this->webhookArgs('WH-S5-1', 'CAPTURE-S5', $orderNumber));
         $out   = $this->awaitChild($retry, 'retry delivery');
 
+        $this->assertTrue($out['ok'] === true, 'S5 retry delivery failed: ' . json_encode($out));
         $this->assertTrue($out['processed']);
         $this->assertSame(0, (int) $out['intakeDuplicateKeys']);
 

@@ -94,6 +94,10 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
     /**
      * Await a child's exit and decode its JSON outcome line.
      *
+     * When the child reports a failure, its stdout/stderr tails are
+     * attached to the decoded payload so every later assertion message
+     * carries the child's own error text (CI-visible diagnosis).
+     *
      * @param resource{proc: resource, stdout: resource, stderr: resource} $child
      *
      * @return array<string, mixed>
@@ -110,7 +114,6 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
 
         $stdout = (string) stream_get_contents($child['stdout']);
         $stderr = (string) stream_get_contents($child['stderr']);
-        $exit   = (int) $status['exitcode'];
         proc_close($child['proc']);
 
         $lines = array_values(array_filter(array_map('trim', explode("\n", $stdout))));
@@ -121,7 +124,37 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
         $this->assertIsArray($decoded, sprintf('%s outcome line is JSON. raw: %s', $label, substr($last, 0, 400)));
 
         /** @var array<string, mixed> $decoded */
+        if (($decoded['ok'] ?? null) !== true) {
+            $decoded['_stdout_tail'] = substr($stdout, -600);
+            $decoded['_stderr_tail'] = substr($stderr, -600);
+        }
+
         return $decoded;
+    }
+
+    /**
+     * @param resource{proc: resource, stdout: resource, stderr: resource} $child
+     * @param array<string, mixed> $child
+     */
+    protected function peekChildOutput(array $child): string
+    {
+        $peek = '';
+
+        foreach (['stdout', 'stderr'] as $stream) {
+            if (! is_resource($child[$stream])) {
+                continue;
+            }
+
+            stream_set_blocking($child[$stream], false);
+            $chunk = (string) stream_get_contents($child[$stream]);
+            stream_set_blocking($child[$stream], true);
+
+            if ($chunk !== '') {
+                $peek .= sprintf("[%s] %s\n", $stream, substr($chunk, -600));
+            }
+        }
+
+        return $peek === '' ? '(no output yet)' : $peek;
     }
 
     /**
@@ -152,12 +185,26 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
         fclose($child['stderr']);
     }
 
-    protected function awaitMarker(string $path, string $what): void
+    /**
+     * @param resource{proc: resource, stdout: resource, stderr: resource} $child
+     * @param array<string, mixed> $child
+     */
+    protected function awaitMarker(string $path, string $what, array $child = []): void
     {
         $deadline = time() + self::MARKER_TIMEOUT_SECONDS;
 
         while (! is_file($path)) {
-            $this->assertLessThan($deadline, time(), sprintf('Timed out waiting for the %s marker.', $what));
+            if (time() >= $deadline) {
+                $peek = $child !== [] ? $this->peekChildOutput($child) : '(no child reference)';
+                $status = $child !== [] ? proc_get_status($child['proc']) : [];
+                $this->fail(sprintf(
+                    "Timed out waiting for the %s marker (child running=%s). Child output so far:\n%s",
+                    $what,
+                    $status['running'] ?? 'n/a',
+                    $peek,
+                ));
+            }
+
             clearstatcache();
             usleep(50_000);
         }
