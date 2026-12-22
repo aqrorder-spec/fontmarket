@@ -94,3 +94,22 @@ a:hover { text-decoration: underline; }
   .fm-header .fm-container { flex-wrap: wrap; }
   .fm-nav { order: 3; width: 100%; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Engagement (ENG — reviews & wishlist, ADR-0026)                     */
+/* ------------------------------------------------------------------ */
+
+.fm-reviews__summary, .fm-reviews__own, .fm-reviews__submit { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; margin: 18px 0; background: #fff; }
+.fm-reviews__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.fm-review { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-review__header { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.fm-review__report { margin-top: 8px; }
+.fm-review__report form { display: grid; gap: 6px; margin-top: 6px; }
+
+.fm-wishlists__create { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; margin: 18px 0; background: #fff; }
+.fm-wishlists__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fm-wishlist { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+
+.fm-wishlist-view__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fm-wishlist-view__items .fm-card { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-card--unavailable { opacity: 0.65; }

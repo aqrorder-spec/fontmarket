@@ -165,7 +165,8 @@ class Services extends BaseService
         $modules = config(Modules::class)->modules ?? [
             'Identity', 'Creator', 'License', 'Catalog', 'Asset', 'Search',
             'Cart', 'Order', 'Checkout', 'Payment', 'Delivery', 'Finance',
-            'Notification', 'Analytics', 'Admin', 'Settings',
+            'Notification', 'Analytics', 'Promotion', 'Engagement', 'Admin',
+            'Settings',
         ];
 
         foreach ($modules as $module) {

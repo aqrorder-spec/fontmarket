@@ -77,6 +77,7 @@ class Modules extends BaseModules
         'Notification',
         'Analytics',
         'Promotion',
+        'Engagement',
         'Admin',
         'Settings',
     ];
