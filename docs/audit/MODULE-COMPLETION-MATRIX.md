@@ -498,15 +498,36 @@ member of the main Tests suite that re-ran green in the current run
 - **F Prod-readiness**: MANUAL-REQUIRED — owner verifies persisted
   settings on production MySQL.
 
-### 2.18 Engagement — N/A — POST-MVP
+### 2.18 Engagement — CI-VERIFIED (ADR-0026 activation)
 
-- **A–F**: N/A — POST-MVP for every dimension, reason: designed inert
-  placeholder (PRD §4.2/§6.11 post-MVP scope gate; `modules/Engagement/
-  README.md` declares INERT with activation steps; TRACEABILITY note
-  2026-12-20; session-13 formal disposition in `docs/audit/README.md`).
-  No code, routes, migrations, tables, events, or tests exist — that is the
-  DESIGNED state, not a defect. Activation requires a fresh PO scope
-  change; do not re-flag as an MVP gap.
+- **A Code**: 3 controllers (reviews / wishlists / admin moderation),
+  10 commands (submit/update-own/delete-own/report/moderate/
+  moderate-report/create-wishlist/add-item/remove-item/
+  update-visibility), 4 queries (review/wishlist/admin + eligibility
+  adapter), 3 migrations (reviews; wishlists+wishlist_items;
+  review_reports), 5 views (storefront reviews, account wishlists,
+  public collection, admin queue + detail).
+- **B Business flow**: verified-purchase review submission (License
+  entitlement seam — ACTIVE entitlement for the product only) →
+  pre-moderation (pending → approved/rejected; approved → suspended →
+  approved; owner edits only pending; soft delete preserves evidence) →
+  public listing + computed rating summary (never materialized);
+  reports (one per review/reporter, never auto-suspending) resolved
+  explicitly by moderators; wishlists private-default with a
+  public-collection switch and pure-reference items (Catalog seam
+  cards, live). PRD: ENG subset per ADR-0026; review replies,
+  incentivized reviews, social feeds stay POST-MVP.
+- **C Tests**: unit (status machine, entities, commands with in-memory
+  fakes) + integration (repository constraints/queues) + feature
+  (public page visibility, verified-purchase gate, IDOR floors,
+  wishlist flow, moderation surface) + architecture guards
+  (MigrationInventoryTest 29 migrations, cache-guard list).
+  Evidence: this batch's CI run (see the session evidence pack).
+- **D Provider**: N/A. **E**: N/A — no outbound provider surface.
+- **F Prod-readiness**: MANUAL-REQUIRED — owner moderates the first
+  live reviews (queue UX), activates the engagement.reviews.moderate
+  grant for real moderator accounts, and verifies production-MySQL
+  behavior (SQLite evidence is the test lane, not production proof).
 
 ## 3. Discrepancies vs previous audit documents (procedure step 10)
 
