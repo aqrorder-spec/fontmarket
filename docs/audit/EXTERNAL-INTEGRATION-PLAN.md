@@ -5,10 +5,14 @@
 > here: **DEC-006 = PayPal** (ADR-0021), **storage = AWS S3 + local
 > ClamAV** (ADR-0022/ADR-0023), **currencies = IDR/USD** (ADR-0024).
 > Code baseline: session-15 batch `1173b12` + CI-fix `359fc72`;
-> current green evidence run `50965150340` @ `9d498ce` (session-17
-> checkout payment-route safety batch — main suite 1186/4933 +
-> Security 228/701; the session-16 baseline was `50946738866` @
-> `359fc72` with 1165/4837 + Security 212/634). Session-16
+> superseded by the session-19 code-carrying run `51044926139` @
+> `dfad23a` (deep-audit repair pack — main suite 1204/5021 + Security
+> 229/706 + the MySQL 8.4 concurrency suite 5/525; the settlement
+> serialization protocol + schema uniques landed this session —
+> webhook × reconcile settlement is now serialized and
+> CI-concurrency-proven; the session-17 run was `50965150340` @
+> `9d498ce` — 1186/4933 + Security 228/701; the session-16 baseline
+> `50946738866` @ `359fc72` — 1165/4837 + Security 212/634). Session-16
 > reconciliation note: implementation claims below re-verified against
 > code that session (SESSION-16-RECONCILIATION §3). Session-17 note:
 > the IDR consequences + owner IDR-flow steps below are refreshed to

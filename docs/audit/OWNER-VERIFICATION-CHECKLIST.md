@@ -4,8 +4,10 @@
 > "Fontmarket — Owner Decisions, Production Integration & Release
 > Readiness" (2026-12-22), §10. Every agent-side (GitHub-verifiable)
 > box in **Section A** is closed with recorded CI evidence at the current
-> code-carrying run `50965150340` @ `9d498ce` (session-17 checkout
-> payment-route safety batch — 1186/4933 + Security 228/701; the
+> code-carrying run `51044926139` @ `dfad23a` (session-19 deep-audit
+> repair pack — main 1204/5021 + Security 229/706 + the MySQL 8.4
+> concurrency suite 5/525; the session-17 run was `50965150340` @
+> `9d498ce` — 1186/4933 + Security 228/701; the
 > session-16 baseline was `50946738866` @ `359fc72` with 1165/4837 +
 > Security 212/634; the `1173b12` run `50945591405` remains the recorded
 > failure history). Sections B–D are owner-only: the agent does NOT

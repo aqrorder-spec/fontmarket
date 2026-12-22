@@ -11,10 +11,14 @@
 > first dedicated ReconcilePayments lanes shipped (5). Also from this
 > batch: the D-1 test-isolation fix (shared-renderer reset) and the
 > registrar self-sufficiency fix (D-3). Current code-carrying evidence
-> run: `50977156856` @ `c1c2242` (main 1192/4967 + Security 229/706;
-> gate chain 32 files / 18 namespaces / 64 tables / 81 FK / 109 unique
-> / history 32/32 == inventory — the migration inventory grew 31→32 with
-> the new column migration; module migration count 24→25). Ladder
+> SUPERSEDED by the session-19 run: `51044926139` @ `dfad23a` (main
+> 1204/5021 + Security 229/706 + the NEW MySQL 8.4 concurrency suite OK
+> 5/525 — the settlement serialization evidence on independent
+> connections/processes; gate chain 33 files / 18 namespaces / 64 tables
+> / 81 FK / 111 unique / history 33/33 == inventory — the inventory grew
+> 32→33 with the settlement-invariants migration; module migration count
+> 25→26; F-09/F-10 closed in code, register in
+> SESSION-19-EVIDENCE-LEDGER.md). Ladder
 > UNCHANGED: 17 in-MVP modules CI-VERIFIED, Engagement N/A — POST-MVP,
 > COMPLETE = 0; DEC-IDR-PAYMENT-ROUTE stays OPEN.
 
@@ -104,7 +108,7 @@ ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
 | Cart | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL repricing/concurrency verification |
 | Order | VERIFIED-CI | TBD on refund policy subset (DEC-012) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Refund policy rides DEC-012 (Finance/Payment) |
 | Checkout | VERIFIED-CI | TBD on guest checkout (DEC-009; auth-only enforced) | VERIFIED-CI (session-17: pre-order payment-route preflight + buyer-safe refusal vocabulary, full-stack HTTP lane) | N/A — gateway handoff is Payment's | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | DEC-009 ratification; real-gateway handoff rides Payment |
-| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness; PayPal USD path implemented; session-17 preflight: the unsupported-provider×currency route — e.g. PayPal x IDR — is refused BEFORE the order row exists (ADR-0025), buyer-safe message; DEC-IDR-PAYMENT-ROUTE TBD) | VERIFIED-CI (+23 PayPal mock-contract lanes `1173b12`; session-17: ProviderCapabilityQuery verdict matrix + Security-suite fail-closed lanes) | PARTIAL-MOCK — real PayPal adapter registered (ADR-0021; mock-labeled contract tests only; sandbox + live evidence owner-gated) | CREDENTIALS-NAMED — `payment.paypal.clientId/clientSecret/webhookId` values owner-set (sandbox first; live explicit base URL) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: PayPal sandbox drills (EXTERNAL-INTEGRATION-PLAN §1); DEC-IDR-PAYMENT-ROUTE decision for IDR orders |
+| Payment | VERIFIED-CI | VERIFIED-CI (fake-gateway harness; PayPal USD path implemented; session-19: webhook + reconciliation settle through ONE serialized protocol — attempt-row FOR UPDATE lock + canonical re-read + schema uniques uk_payment_transactions_attempt_id/provider_txn_id — settlement race F-10 closed with the MySQL 8.4 concurrency CI evidence (5/525); reconciliation's outcome vocabulary is commit-confirmed only (F-09); session-17 preflight: the unsupported-provider×currency route — e.g. PayPal x IDR — is refused BEFORE the order row exists (ADR-0025), buyer-safe message; DEC-IDR-PAYMENT-ROUTE TBD) | VERIFIED-CI (+23 PayPal mock-contract lanes `1173b12`; session-17: ProviderCapabilityQuery verdict matrix + Security-suite fail-closed lanes) | PARTIAL-MOCK — real PayPal adapter registered (ADR-0021; mock-labeled contract tests only; sandbox + live evidence owner-gated) | CREDENTIALS-NAMED — `payment.paypal.clientId/clientSecret/webhookId` values owner-set (sandbox first; live explicit base URL) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: PayPal sandbox drills (EXTERNAL-INTEGRATION-PLAN §1); DEC-IDR-PAYMENT-ROUTE decision for IDR orders |
 | Delivery | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | PARTIAL-MOCK — presign/download contracts of the real S3 adapter proven (mock transport); private-S3 signed-URL/streaming on live storage owner-gated (W3) | rides `asset.s3.*` (owner-gated values) | MANUAL-REQUIRED | **CI-VERIFIED** (real adapter code; NOT integration-verified) | Owner: delivery presigned-URL drill on staging (EXTERNAL-INTEGRATION-PLAN §2 drill 5) |
 | Finance | VERIFIED-CI | TBD on commission/payout/hold (DEC-008/010/011/012/014); currency support set now gated to IDR/USD at pricing write (ADR-0024) | VERIFIED-CI | N/A in module scope (transfer/reconciliation provider decisions remain owner TBD DEC-011) | provider credentials TBD with DEC-011 decision | MANUAL-REQUIRED | **CI-VERIFIED** | Ratify DEC-008/010/011/014; transfer provider evidence when ratified |
 | Notification | VERIFIED-CI | VERIFIED-CI (fake transport) | VERIFIED-CI | TEST-PRESENT — queue/outbox real (DB driver); email transport is Null sender | **BLOCKED** — SMTP credentials owner-set at deploy | MANUAL-REQUIRED | **CI-VERIFIED** | Real SMTP deliverability + bounce/complaint + queue cron observation (W6) |

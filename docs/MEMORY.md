@@ -539,3 +539,40 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   approve link carries '?token=' and the sweep was dead for the
   selected provider until `payment_attempts.provider_reference`
   persisted the gateway's own reference at initiation.
+
+## Session 19 — deep-audit repair pack: settlement serialization facts worth remembering
+
+- **config() takes the SHORT name**: `config('Database')` resolves the
+  app's `Config\Database`; passing a framework FQCN
+  (`CodeIgniter\Database\Config::class`) resolves the WRONG object —
+  the first concurrency-lane CI run failed with the parent silently
+  still on SQLite3 because the repoint mutated an instance nothing
+  else used. Same trap for any config the framework base-names.
+- **CI4 config instances are mutable at runtime**: repointing
+  `->tests`/`->default` + purging `Database::$instances` (protected
+  static, reflection) re-routes db_connect() mid-process — the whole
+  MySQL concurrency parent runs phpunit on the 'tests' group that is
+  now MySQL; children boot bootConsole (development) and repoint
+  'default'. Nothing about this is documented in the user guide; it is
+  harness-only technique, never production code.
+- **Boot::bootConsole runs NO pre_system**: module service registries
+  (`Config\Services::registerModules()`) must be invoked explicitly in
+  standalone scripts; spark/bootSpark do it through the kernel loop.
+- **CI4 enums in this codebase are PURE (no backing values)**: emit
+  `->name`, not `->value` (`SettlementStatus::$value` ErrorException in
+  the child's outcome line).
+- **MySQL FK index discipline**: never DROP a plain key a foreign key
+  uses without first creating another covering index (errno 1553) —
+  the settlement-invariants migration creates the uniques FIRST and
+  drops the plain keys after; and never TRUNCATE an FK-referenced
+  table (errno 1701) in teardowns — DELETE FROM in child-first order.
+- **uniqid('', true) contains a DOT** — not base62: entity reference
+  fixtures must derive from hex/bin2hex, and the entity
+  (`PaymentAttempt::REFERENCE_PATTERN`) WILL reject the row at
+  hydration in any child process reading the staged fixture.
+- **The child-process diagnostics pattern**: a standalone CI4-booted
+  child that emits ONE JSON line (outcome or caught error) + parent
+  tail-attachment of stdout/stderr into failure messages turned a
+  five-failure CI mystery into an exact one-line root cause in a single
+  re-run — worth keeping for every future multi-process lane.
+- **proc_close already closes the pipes** — do not fclose them again.

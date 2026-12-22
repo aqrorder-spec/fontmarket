@@ -64,6 +64,11 @@ rows whose tests landed with this session, the follow-up run recorded in
 | `EXTERNAL-INTEGRATION-PLAN.md` | PayPal §: reconciliation owner procedure now reflects the stored provider_reference (the sweep is real-provider-capable; owner sandbox verification still owner-side) |
 | `MODULE-COMPLETION-MATRIX.md` | session-18 header note (Payment detail supersession: reconcile no longer NEEDS_REVIEW; inventory 31→32; evidence run `50977156856`); ladder unchanged |
 | `MigrationInventoryTest` | module migration expectation 24→25 (the inventory grew by one file — legitimate expectation update) |
+| `SESSION-19-DISCOVERY.md` | **NEW** — baseline verified live (main `aca4d8e` == the repair pack's inspected HEAD; runs `50979240225`/`50977156856` green — the pack was NOT stale); all three findings reproduced in code before editing; the repair design (shared settlement protocol, outcome semantics, uniques, the MySQL concurrency lane) |
+| `SESSION-19-EVIDENCE-LEDGER.md` | **NEW** — F-09 (seven failure-injection lanes), F-10 (the five MySQL 8.4 concurrency scenarios on independent child processes — run `51044926139` OK 5/525), F-11; the commit register incl. the five honest intermediate failing runs; residual risks with honest tiers; owner actions preserved |
+| `SESSION-19-RECONCILIATION.md` | **NEW** — the F-11 cross-book register: the header fix, every living book refreshed to the session-19 baseline, the R-19-1..R-19-5 discrepancy register, the not-touched list |
+| `MODULE-FLOW-ACCEPTANCE.csv` | session-19: all 80 ci_run cells `50946738866`→`51044926139`; the reconcile-sweep row's test path now cites the real lanes; +1 settlement-serialization row |
+| `MODULE-COMPLETION-MATRIX.md` | session-19 header note (Payment row: settlement serialization CI-concurrency tier; inventory 32→33; unique 109→111; evidence run `51044926139`) |
 | `SDD_LEDGER.md` / `PROGRESS.md` / `README.md` / `MEMORY.md` | session-18 entries: the change-log row, the push/CI record with the honest before/after single-process evidence, the banner + latest-run line, the session-18 memory traps |
 
 ## Session-17 checkout payment-route safety (fixes the Session-16 finding F-1; ADR-0025)
