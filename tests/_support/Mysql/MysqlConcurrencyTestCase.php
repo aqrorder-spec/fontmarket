@@ -180,7 +180,9 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
 
     /**
      * FK-safe teardown of every table the lane writes (rows only — the
-     * schema belongs to the job's earlier migrate --all).
+     * schema belongs to the job's earlier migrate --all). DELETE FROM in
+     * child-first order: MySQL TRUNCATE refuses tables referenced by
+     * foreign keys (errno 1701) even when empty.
      */
     private function cleanConcurrencyTables(): void
     {
@@ -197,8 +199,10 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'users',
         ];
 
+        $db = db_connect();
+
         foreach ($tables as $table) {
-            db()->table($table)->truncate();
+            $db->query('DELETE FROM ' . $db->escapeIdentifiers($table));
         }
     }
 }

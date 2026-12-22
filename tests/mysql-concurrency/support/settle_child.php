@@ -83,6 +83,12 @@ if (! defined('ENVIRONMENT')) {
 
 Boot::bootConsole($paths);
 
+// The module service registries fire at pre_system in the web/spark
+// entries; bootConsole does not run the kernel loop, so the Payment/
+// Order seams the settlement drives must be registered explicitly
+// (same registrar the kernel's pre_system uses).
+\Config\Services::registerModules();
+
 MysqlLane::repoint();
 
 // ----------------------------------------------------------------------

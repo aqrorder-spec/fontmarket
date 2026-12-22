@@ -103,7 +103,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
             'providerTxnId'  => 'CAPTURE-S2',
             'providerEventId' => 'recon-PAYID-S2',
             'holdMarker'     => $holderMarker,
-            'holdMs'         => 1200,
+            'holdMs'         => 4000,
         ]);
 
         // The webhook for the same order/attempt enters WHILE the lock
@@ -151,7 +151,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
             'providerTxnId'  => 'TXN-AMBIG',
             'providerEventId' => 'recon-PAYID-S3A',
             'holdMarker'     => $holderMarker,
-            'holdMs'         => 1200,
+            'holdMs'         => 4000,
         ]);
         $this->awaitMarker($holderMarker, 'S3 holder lock');
 
@@ -205,7 +205,7 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $findMarker = $this->marker('s4-find');
         $b = $this->spawnChild('webhook', $this->webhookArgs('WH-S4-1', 'CAPTURE-S4', $orderNumber) + [
             'findHoldMarker' => $findMarker,
-            'findHoldMs'    => 1500,
+            'findHoldMs'    => 5000,
         ]);
         $this->awaitMarker($findMarker, 'intake race window');
 

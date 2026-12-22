@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\Mysql;
 
-use CodeIgniter\Database\Config;
-
 /**
  * MySQL 8.4 concurrency lane plumbing (session-19, F-10): the shared
  * helper used by BOTH the phpunit parent process and the standalone
@@ -75,16 +73,20 @@ final class MysqlLane
      * groups at the MySQL service, then purge the cached shared connection
      * instances so the next db_connect() builds from the repointed
      * settings. Call BEFORE any database use in the process.
+     *
+     * NOTE: config('Database') resolves the app's Config\Database instance
+     * (the config() helper takes the SHORT name — passing a framework FQCN
+     * resolves the wrong class, the exact first-run CI failure).
      */
     public static function repoint(): void
     {
-        $dbConfig = config(Config::class);
+        $dbConfig = config('Database');
         $mysql    = self::group();
 
         $dbConfig->tests   = $mysql;
         $dbConfig->default = $mysql;
 
-        $instances = new \ReflectionProperty(Config::class, 'instances');
+        $instances = new \ReflectionProperty(\Config\Database::class, 'instances');
         $instances->setAccessible(true);
 
         $map = $instances->getValue();
