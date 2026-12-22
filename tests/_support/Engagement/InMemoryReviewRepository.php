@@ -14,8 +14,12 @@ use Modules\Engagement\Domain\Enums\ReviewStatus;
  * duplicate policy is enforced HERE too, so the in-memory lane exercises
  * the same conflict path the SQLite/MySQL constraint produces
  * (ADR-0026 §4).
+ *
+ * Deliberately NOT final: the SubmitReview race lane subclasses it to
+ * interleave a "concurrent insert" between the advisory pre-check and
+ * the failed insert (the constraint-race translation path).
  */
-final class InMemoryReviewRepository implements ReviewRepositoryInterface
+class InMemoryReviewRepository implements ReviewRepositoryInterface
 {
     /** @var list<array<string, mixed>> review rows (id sequential from 1) */
     public array $rows = [];

@@ -65,6 +65,10 @@ final class Table
                 'user_profiles', 'identity_tokens', 'creator_profiles',
                 // delivery children
                 'download_events', 'download_grants',
+                // ENG review evidence + queues (ADR-0026; children first)
+                'review_reports', 'reviews',
+                // ENG wishlist value rows (children first)
+                'wishlist_items', 'wishlists',
                 // order/license chain children
                 'order_status_histories', 'entitlements', 'license_snapshots', 'order_items',
                 // finance children

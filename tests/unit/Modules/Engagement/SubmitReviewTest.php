@@ -113,40 +113,31 @@ final class SubmitReviewTest extends TestCase
     public function testConstraintRaceSurfacesAsTheDomainConflict(): void
     {
         // A concurrent insert lands AFTER the advisory pre-check but
-        // BEFORE the transaction commits: the repository (mirroring the
-        // UNIQUE constraint) refuses the insert and the catch path
-        // re-checks the duplicate floor (ADR-0026 §4).
+        // BEFORE our transaction commits: the repository (mirroring the
+        // UNIQUE constraint) refuses our insert and the catch path
+        // re-checks the duplicate floor (ADR-0026 §4) — the buyer sees
+        // the DuplicateReview domain conflict, never a driver error.
         $this->eligibility->entitle(77, self::PRODUCT);
 
         $racing = new class () extends InMemoryReviewRepository {
-            public bool $raceArmed = true;
-
             public function insert(Review $review): Review
             {
-                if ($this->raceArmed) {
-                    $this->raceArmed = false;
+                // The rival submission wins the UNIQUE(buyer, product)
+                // slot first (its transaction commits)...
+                parent::insert(Review::submit(
+                    $review->productId,
+                    $review->buyerId,
+                    5,
+                    null,
+                    'Concurrent first submission wins the race.',
+                ));
 
-                    throw new \RuntimeException('reviews insert failed (constraint or driver error).');
-                }
-
-                return parent::insert($review);
+                // ...so our own insert loses the constraint race.
+                throw new \RuntimeException('reviews insert failed (constraint or driver error).');
             }
         };
 
         $command = new SubmitReview($racing, $this->eligibility, $this->audit);
-
-        // The race window is "lost" — simulate by pre-seeding the row the
-        // re-check will find: arm the failure, then place the row.
-        $racing->rows[] = [
-            'id'         => 99,
-            'product_id' => self::PRODUCT,
-            'buyer_id'   => 77,
-            'rating'     => 3,
-            'title'      => null,
-            'body'       => 'Concurrent first submission wins the race.',
-            'status'     => 'pending',
-            'deleted_at' => null,
-        ];
 
         $this->expectException(DuplicateReview::class);
 
