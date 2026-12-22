@@ -67,6 +67,21 @@ final class FakeLicenseEntitlementQuery implements EntitlementQueryInterface
         return null;
     }
 
+    public function findActiveForProduct(int $userId, int $productId): ?EntitlementDetail
+    {
+        foreach ($this->rows as $row) {
+            if (
+                (int) $row['buyer_id'] === $userId
+                && (int) ($row['product_id'] ?? 0) === $productId
+                && ($row['status'] ?? '') === 'active'
+            ) {
+                return EntitlementDetail::fromRow($row);
+            }
+        }
+
+        return null;
+    }
+
     /**
      * The canned list is empty by design: no test in the Delivery lane
      * consumes the buyer library listing (License's own lane covers it).

@@ -38,4 +38,25 @@ interface PublishedProductQueryInterface
      * (callers render 404 behavior, never exceptions, on the read path).
      */
     public function findPublishedBySlug(string $slug): ?ProductDetail;
+
+    /**
+     * Lightweight public CARD for one product id (ADR-0026 Engagement
+     * seam: wishlist item floor + wishlist rendering); null for unknown
+     * or not-published products. Deliberately NOT the composed detail
+     * projection and NOT cached — one joined row read, no license/taxonomy
+     * fan-out, so the ERN-4 detail read budget is untouched.
+     */
+    public function findPublishedCardById(int $productId): ?ProductCard;
+
+    /**
+     * Batched lightweight cards for many product ids (ADR-0026 Engagement
+     * seam: wishlist rendering — the ERN-4 discipline, ONE WHERE IN read
+     * regardless of card count). Unknown or not-published ids are absent
+     * from the result map.
+     *
+     * @param list<int> $productIds
+     *
+     * @return array<int, ProductCard> cards keyed by product id
+     */
+    public function findPublishedCardsByIds(array $productIds): array;
 }

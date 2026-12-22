@@ -21,3 +21,9 @@
 | [ADR-18](ADR-0018-cache-aside-file-handler-redis-swap.md) | Cache-aside over the framework cache; file handler MVP, Redis swap at deploy time | ACCEPTED (2026-12-20, Phase-6/PRD §15.2) |
 | [ADR-19](ADR-0019-coupon-promotion-mkt.md) | Coupon/promotion MKT scope: coupon core only, platform-funded order-level discount, redemption at placement | ACCEPTED (2026-12-21, Phase-6/PRD §6.10) |
 | [ADR-20](ADR-0020-route-filter-rate-limiting.md) | Route-filter rate limiting (token bucket, per-ip+path keys, tunable engineering defaults) on the PRD §14.1 abuse surfaces | ACCEPTED (2026-12-22, session-13 security harness) |
+| [ADR-21](ADR-0021-paypal-gateway-adapter.md) | PayPal gateway adapter (OAuth2, idempotency, webhook, sandbox/live split) | ACCEPTED (2026-12-22, session 15 DEC-006) |
+| [ADR-22](ADR-0022-s3-sigv4-adapter.md) | S3 adapter with hand-rolled SigV4 (presigned GET/PUT, INSTREAM policy) | ACCEPTED (2026-12-22, session 14 DEC-005) |
+| [ADR-23](ADR-0023-clamd-antivirus-scanner.md) | ClamAV INSTREAM scanner, fail-closed policy for unscannable uploads | ACCEPTED (2026-12-22, session 14) |
+| [ADR-24](ADR-0024-supported-currencies-idr-usd.md) | Supported currency set IDR + USD (DEC-009) | ACCEPTED (2026-12-22, session 15) |
+| [ADR-25](ADR-0025-pre-order-payment-route-capability-preflight.md) | Pre-order payment-route capability preflight (provider x currency, fail-closed) | ACCEPTED (2026-12-22, session 17) |
+| [ADR-26](ADR-0026-engagement-reviews-wishlist-activation.md) | Engagement activation: verified-purchase reviews (pre-moderation, 1..5 stars, unique buyer/product), reports, private-default wishlists, computed rating summary | ACCEPTED (2026-12-23, owner post-MVP instruction) |

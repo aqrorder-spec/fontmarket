@@ -56,6 +56,27 @@ interface ProductRepositoryInterface
     public function findPublishedBySlug(string $slug): ?array;
 
     /**
+     * Public card projection for one product id (published only; null
+     * otherwise) — the ADR-0026 Engagement wishlist item floor and any
+     * id-addressed public card read. Same joined row shape as
+     * listPublished (product fields + family_name + foundry).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findPublishedById(int $productId): ?array;
+
+    /**
+     * Batched public card projection for many product ids (published
+     * only) — the ERN-4 discipline (one WHERE IN read, never per-item
+     * fan-out). Missing/unpublished ids are absent from the result.
+     *
+     * @param list<int> $productIds
+     *
+     * @return array<int, array<string, mixed>> rows keyed by product id
+     */
+    public function findPublishedByIds(array $productIds): array;
+
+    /**
      * Creator-scoped listing (CAT-001: creator sees own products in every
      * status; IDOR-safe because rows are filtered by creator id).
      *

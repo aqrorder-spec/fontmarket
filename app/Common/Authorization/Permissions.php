@@ -46,6 +46,9 @@ final class Permissions
     // ---- Promotion -----------------------------------------------------------
     public const PROMOTIONS_COUPONS_MANAGE = 'promotions.coupons.manage';
 
+    // ---- Engagement (ADR-0026: reviews & wishlist post-MVP activation) ------
+    public const ENGAGEMENT_REVIEWS_MODERATE = 'engagement.reviews.moderate';
+
     // ---- Admin --------------------------------------------------------------
     public const ADMIN_USERS_MANAGE = 'admin.users.manage';
     public const ADMIN_SETTINGS_MANAGE = 'admin.settings.manage';
@@ -83,6 +86,7 @@ final class Permissions
         self::ASSETS_UPLOAD,
         self::NOTIFICATION_TEMPLATES_MANAGE,
         self::PROMOTIONS_COUPONS_MANAGE,
+        self::ENGAGEMENT_REVIEWS_MODERATE,
     ];
 
     /**
@@ -116,6 +120,7 @@ final class Permissions
             self::CREATOR_APPLICATIONS_DECIDE,
             self::CATALOG_TAXONOMY_MANAGE,
             self::CATALOG_COLLECTIONS_MANAGE,
+            self::ENGAGEMENT_REVIEWS_MODERATE,
         ],
         'finance' => [
             self::CATALOG_PUBLIC_READ,

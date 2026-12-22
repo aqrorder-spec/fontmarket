@@ -65,5 +65,6 @@ class AuthGroups extends ShieldAuthGroups
         Permissions::ANALYTICS_READ                       => 'Read analytics dashboards.',
         Permissions::ASSETS_UPLOAD                        => 'Upload assets for own products.',
         Permissions::NOTIFICATION_TEMPLATES_MANAGE         => 'Manage notification templates.',
+        Permissions::ENGAGEMENT_REVIEWS_MODERATE           => 'Moderate buyer reviews and resolve review reports (ADR-0026).',
     ];
 }

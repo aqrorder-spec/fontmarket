@@ -114,6 +114,31 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
         return $cached === null ? null : ProductDetail::fromArray($cached);
     }
 
+    public function findPublishedCardById(int $productId): ?ProductCard
+    {
+        // ADR-0026 Engagement seam: ONE joined row, no composed-detail
+        // budget, no cache token (wishlist reads are authenticated and
+        // low-traffic; correctness of the published-status gate outranks
+        // any caching benefit here).
+        $row = $this->products->findPublishedById($productId);
+
+        return $row === null ? null : ProductCard::fromRow($row);
+    }
+
+    public function findPublishedCardsByIds(array $productIds): array
+    {
+        // ADR-0026 Engagement seam: ONE WHERE IN read (ERN-4 batched
+        // discipline — the card budget stays constant regardless of the
+        // wishlist page size).
+        $cards = [];
+
+        foreach ($this->products->findPublishedByIds($productIds) as $productId => $row) {
+            $cards[(int) $productId] = ProductCard::fromRow($row);
+        }
+
+        return $cards;
+    }
+
     /**
      * Composes the full detail projection (the uncached budget: product
      * + styles + metadata + options + one batched template read + taxonomy

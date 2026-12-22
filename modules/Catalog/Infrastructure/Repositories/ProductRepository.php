@@ -141,6 +141,39 @@ final class ProductRepository implements ProductRepositoryInterface
         return $row;
     }
 
+    public function findPublishedById(int $productId): ?array
+    {
+        $row = $this->listBuilder([])
+            ->where('products.id', $productId)
+            ->where('products.status', ProductStatus::PUBLISHED->value)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row;
+    }
+
+    public function findPublishedByIds(array $productIds): array
+    {
+        if ($productIds === []) {
+            return [];
+        }
+
+        $rows = $this->listBuilder([])
+            ->whereIn('products.id', array_map('intval', $productIds))
+            ->where('products.status', ProductStatus::PUBLISHED->value)
+            ->get()
+            ->getResultArray();
+
+        $keyed = [];
+
+        foreach ($rows as $row) {
+            $keyed[(int) $row['id']] = $row;
+        }
+
+        return $keyed;
+    }
+
     public function listByCreator(int $creatorUserId, PageRequest $page, ?array $statuses = null): PageResult
     {
         $countBuilder = $this->model->builder()->where('products.creator_id', $creatorUserId);

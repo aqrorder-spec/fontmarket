@@ -27,6 +27,7 @@ Roles = Shield groups. Deny-by-default: permission not listed = denied. One user
 | admin.users.manage | — | — | — | — | ✓ | user admin |
 | admin.settings.manage | — | — | — | — | ✓ | settings |
 | promotions.coupons.manage | — | — | — | — | ✓ | MKT coupon admin (create/update/activate/deactivate + redemption ledger; ADR-0019) |
+| engagement.reviews.moderate | — | — | ✓ | — | ✓ | ENG review moderation (approve/reject/suspend/reinstate + report resolution; ADR-0026) |
 | admin.audit.read | — | — | — | ✓ | ✓ | audit viewer |
 | analytics.read | — | — | — | ✓ | ✓ | dashboards |
 | assets.upload (own) | — | ✓ | — | — | ✓ | upload intents |

@@ -53,4 +53,17 @@ interface EntitlementQueryInterface
      * deliberately no invented logic here).
      */
     public function findActiveForAssetVersion(int $userId, int $assetVersionId): ?EntitlementDetail;
+
+    /**
+     * Product-scoped ACTIVE entitlement read (ADR-0026: ENG review
+     * eligibility): the buyer's ACTIVE entitlement covering this product,
+     * null when none exists. Verified-purchase floors (review submission)
+     * MUST consume this seam — never client-claimed order ids, cart
+     * contents, or pending/failed payment state (an entitlement row only
+     * exists after License issuance on a paid order).
+     *
+     * Match policy: product_id equality + ACTIVE status only; revoked
+     * entitlements do not qualify.
+     */
+    public function findActiveForProduct(int $userId, int $productId): ?EntitlementDetail;
 }

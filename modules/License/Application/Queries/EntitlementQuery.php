@@ -125,4 +125,26 @@ final class EntitlementQuery implements EntitlementQueryInterface
 
         return $row === null ? null : EntitlementDetail::fromRow($row);
     }
+
+    public function findActiveForProduct(int $userId, int $productId): ?EntitlementDetail
+    {
+        // Product-scoped ACTIVE entitlement (ADR-0026 review-eligibility
+        // seam): same ACTIVE-only semantics as findActiveForAssetVersion;
+        // revoked entitlements do not qualify. Product equality only —
+        // expiry semantics stay TBD (no invented logic).
+        $row = $this->model->builder()
+            ->select(self::DETAIL_PROJECTION)
+            ->where('entitlements.buyer_id', $userId)
+            ->where('entitlements.status', 'active')
+            ->where('entitlements.product_id', $productId)
+            ->join('order_items', 'order_items.id = entitlements.order_item_id')
+            ->join('license_snapshots', 'license_snapshots.id = entitlements.license_snapshot_id')
+            ->join('orders', 'orders.id = entitlements.order_id')
+            ->orderBy('entitlements.id', 'ASC')
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : EntitlementDetail::fromRow($row);
+    }
 }

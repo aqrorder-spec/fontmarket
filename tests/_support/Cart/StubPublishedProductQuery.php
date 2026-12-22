@@ -7,6 +7,7 @@ namespace Tests\Support\Cart;
 use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
 use Modules\Catalog\Application\Contracts\PublishedProductQueryInterface;
+use Modules\Catalog\Application\DTO\ProductCard;
 use Modules\Catalog\Application\DTO\ProductDetail;
 
 /**
@@ -29,6 +30,29 @@ final class StubPublishedProductQuery implements PublishedProductQueryInterface
     public function findPublishedBySlug(string $slug): ?ProductDetail
     {
         return $this->details[$slug] ?? null;
+    }
+
+    /**
+     * Interface completeness for the ADR-0026 additive seam method: the
+     * Cart lane never resolves cards by id (returns null = "not
+     * published/unknown" — the safe default).
+     */
+    public function findPublishedCardById(int $productId): ?ProductCard
+    {
+        return null;
+    }
+
+    /**
+     * Interface completeness for the ADR-0026 additive seam method (the
+     * Cart lane never batch-resolves cards).
+     *
+     * @param list<int> $productIds
+     *
+     * @return array<int, ProductCard>
+     */
+    public function findPublishedCardsByIds(array $productIds): array
+    {
+        return [];
     }
 
     public function listPublished(array $filters, PageRequest $page): PageResult
