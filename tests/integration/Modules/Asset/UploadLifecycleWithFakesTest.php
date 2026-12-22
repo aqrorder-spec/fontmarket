@@ -144,6 +144,48 @@ final class UploadLifecycleWithFakesTest extends TestCase
         self::assertContains('asset.validation_passed', $this->audit->actions());
     }
 
+    /**
+     * ADR-0023 fail-closed policy (owner requirement: never silently
+     * skip scanning when the AV engine is unavailable): an unavailable
+     * scanner THROWS; the session stays quarantined in the scanning
+     * stage, the version is never ready, no passed scan row exists,
+     * and promotion never happens. The upload is retriable later when
+     * the engine returns — the state machine holds the quarantined
+     * posture until then.
+     */
+    public function testUnavailableScannerLeavesTheUploadQuarantinedNeverReady(): void
+    {
+        $actor = $this->actorContext(7, ['creator'], ['assets.upload']);
+
+        $sessionId = $this->initiate($actor, 'private-master');
+        $this->writeTempFile(self::SFNT_BYTES, $tempPath);
+
+        $complete = $this->completeCommand();
+        $session = $complete->handle($actor, $sessionId, $tempPath);
+
+        try {
+            $this->processCommand(new \Tests\Support\Asset\UnavailableScannerFake())
+                ->handle($actor, (int) $session->id);
+            self::fail('An unavailable scanner must propagate — never a silent pass.');
+        } catch (\Modules\Asset\Infrastructure\Adapters\Scanning\ScannerUnavailable) {
+            // expected: the scan did not complete
+        }
+
+        // Quarantined posture: the session walked into the scanning
+        // stage and stopped — never ready, never rejected.
+        $stored = $this->sessions->findById((int) $session->id);
+        self::assertSame(UploadStatus::SCANNING->value, $stored->status->value);
+
+        $version = $this->versions->findById((int) $session->versionId);
+        self::assertFalse($version->isReady());
+        self::assertTrue($version->objectKey->isQuarantined(), 'bytes stay under the quarantine root');
+
+        // No passed scan row exists -> promotion is impossible by the
+        // STR-006 machine backstop (refuses promotion without a passed
+        // scan record).
+        self::assertFalse($this->scans->hasPassedScan((int) $session->versionId));
+    }
+
     public function testUploadedEventPayloadCarriesAssetVersionAndNullableProduct(): void
     {
         $actor = $this->actorContext(7, ['creator'], ['assets.upload']);
@@ -327,14 +369,14 @@ final class UploadLifecycleWithFakesTest extends TestCase
         );
     }
 
-    private function processCommand(): ProcessUploadSession
+    private function processCommand(?\Modules\Asset\Domain\Contracts\AssetScannerInterface $scanner = null): ProcessUploadSession
     {
         return new ProcessUploadSession(
             $this->sessions,
             $this->versions,
             $this->assets,
             $this->scans,
-            new NoopAssetScanner(),
+            $scanner ?? new NoopAssetScanner(),
             new BasicAssetValidator(),
             $this->storage,
             $this->outbox,

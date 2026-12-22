@@ -61,6 +61,8 @@ final class DatabaseProvider
 
         return match ($provider) {
             FakePaymentGateway::PROVIDER_ID => new FakePaymentGateway(),
+            \Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway::PROVIDER_ID
+                => \Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway::fromEnvironment(),
             default => throw GatewayUnavailable::forProvider($provider),
         };
     }

@@ -92,6 +92,40 @@ final class ProductionPostureGuardTest extends TestCase
         self::assertSame([], $this->guard->assert('production'));
     }
 
+    /**
+     * Session-15 (ADR-0022/ADR-0023): env-selected REAL adapters
+     * (asset.storageAdapter=s3 + asset.scanner=clamd) make the
+     * production posture SAFE without the acknowledgment flag — the
+     * spark-entry phase sees the env signal even before module
+     * registration, and register() re-binds the real adapter classes.
+     */
+    public function testProductionWithEnvSelectedRealAdaptersPasses(): void
+    {
+        putenv('asset.storageAdapter=s3');
+        putenv('asset.scanner=clamd');
+        $_SERVER['asset.storageAdapter'] = 's3';
+        $_SERVER['asset.scanner'] = 'clamd';
+
+        try {
+            AssetServices::register();
+
+            self::assertSame(
+                \Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter::class,
+                AssetServices::binding(StorageAdapterInterface::class),
+            );
+            self::assertSame(
+                \Modules\Asset\Infrastructure\Adapters\Scanning\ClamdAssetScanner::class,
+                AssetServices::binding(AssetScannerInterface::class),
+            );
+
+            self::assertSame([], $this->guard->assert('production'));
+        } finally {
+            putenv('asset.storageAdapter');
+            putenv('asset.scanner');
+            unset($_SERVER['asset.storageAdapter'], $_ENV['asset.storageAdapter'], $_SERVER['asset.scanner'], $_ENV['asset.scanner']);
+        }
+    }
+
     public function testAcknowledgmentValuesAreRecognized(): void
     {
         AssetServices::register();

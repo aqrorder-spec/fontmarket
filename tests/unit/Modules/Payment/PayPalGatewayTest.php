@@ -1,0 +1,541 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Modules\Payment;
+
+use Common\Money\Money;
+use Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Modules\Payment\Domain\Exceptions\UnsupportedCurrency;
+use Modules\Payment\Domain\Exceptions\WebhookSignatureInvalid;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalEnvironment;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalHttpResponse;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalOAuthToken;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
+use Tests\Support\Payment\AdvancingClock;
+use Tests\Support\Payment\PayPalFakeTransport;
+use Tests\Support\TestCase;
+
+/**
+ * PayPal adapter CONTRACT tests — MOCK ONLY (scripted fake transport;
+ * no live network I/O). Per the owner's evidence rule these lanes are
+ * explicitly labeled mock: they prove the adapter's request shapes
+ * and response mappings against PayPal's documented REST contracts
+ * (Orders v2, Captures refund v2, Webhooks verify v1), and NOTHING
+ * about live/sandbox connectivity — that verification is owner-side
+ * work recorded in docs/audit/EXTERNAL-INTEGRATION-PLAN.md.
+ *
+ * @covers PAY-002 PAY-003 PAY-006 PAY-007 (DEC-006: PayPal — adapter)
+ */
+final class PayPalGatewayTest extends TestCase
+{
+    private const BASE = 'https://api-m.sandbox.paypal.com';
+
+    private PayPalFakeTransport $transport;
+
+    private AdvancingClock $clock;
+
+    private PayPalPaymentGateway $gateway;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->transport = new PayPalFakeTransport();
+        $this->clock    = new AdvancingClock();
+
+        $environment = new PayPalEnvironment(self::BASE, 'client-id-test', 'client-secret-test', 'webhook-id-test');
+
+        $this->gateway = new PayPalPaymentGateway(
+            $environment,
+            $this->transport,
+            new PayPalOAuthToken($environment, $this->transport, $this->clock),
+            $this->clock,
+        );
+    }
+
+    /** Queue the OAuth token response every API call needs. */
+    private function queueToken(): void
+    {
+        $this->transport->queueJson(200, ['access_token' => 'token-1', 'expires_in' => 3600]);
+    }
+
+    private function request(): PaymentGatewayRequest
+    {
+        return new PaymentGatewayRequest(
+            orderId: 5,
+            orderNumber: 'FM-PayPalTest0000001',
+            amountMinor: 4500,
+            currency: 'USD',
+            returnUrl: 'https://marketplace.test/account/orders',
+            cancelUrl: 'https://marketplace.test/cart',
+            idempotencyKey: 'checkout-idem-key-1',
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Adapter identity + configuration posture
+    // ----------------------------------------------------------------
+
+    public function testProviderIdIsPayPal(): void
+    {
+        $this->assertSame('paypal', $this->gateway->provider());
+    }
+
+    public function testTheRestCurrencyListExcludesIdr(): void
+    {
+        $this->assertNotContains('IDR', PayPalPaymentGateway::REST_CURRENCIES);
+        $this->assertContains('USD', PayPalPaymentGateway::REST_CURRENCIES);
+    }
+
+    public function testUnconfiguredEnvironmentFailsClosed(): void
+    {
+        $environment = new PayPalEnvironment(self::BASE, '', 'client-secret-test', 'webhook-id-test');
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('payment.paypal.clientId');
+
+        $environment->assertConfigured();
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-002: createPayment (Orders v2)
+    // ----------------------------------------------------------------
+
+    public function testCreatePaymentPostsServerVerifiedAmountAndCurrency(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'PAYID-TEST-123',
+            'status' => 'CREATED',
+            'links'  => [
+                ['rel' => 'self', 'href' => 'https://api-m.sandbox.paypal.com/v2/checkout/orders/PAYID-TEST-123'],
+                ['rel' => 'approve', 'href' => 'https://www.sandbox.paypal.com/checkoutnow?token=PAYID-TEST-123'],
+            ],
+        ]);
+
+        $result = $this->gateway->createPayment($this->request());
+
+        $this->assertSame('PAYID-TEST-123', $result->reference);
+        $this->assertSame('https://www.sandbox.paypal.com/checkoutnow?token=PAYID-TEST-123', $result->redirectUrl);
+        $this->assertSame('CREATED', $result->rawStatus);
+
+        // Request contract: OAuth token call first, then the order create.
+        $this->assertSame(2, $this->transport->callCount());
+
+        $tokenRequest = $this->transport->requests()[0];
+        $this->assertSame('POST', $tokenRequest['method']);
+        $this->assertSame(self::BASE . '/v1/oauth2/token', $tokenRequest['url']);
+        $this->assertSame('grant_type=client_credentials', $tokenRequest['body']);
+        $this->assertSame('Basic ' . base64_encode('client-id-test:client-secret-test'), $tokenRequest['headers']['Authorization']);
+        $this->assertSame('application/x-www-form-urlencoded', $tokenRequest['headers']['Content-Type']);
+
+        $createRequest = $this->transport->requests()[1];
+        $this->assertSame('POST', $createRequest['method']);
+        $this->assertSame(self::BASE . '/v2/checkout/orders', $createRequest['url']);
+        $this->assertSame('Bearer token-1', $createRequest['headers']['Authorization']);
+        $this->assertSame('checkout-idem-key-1', $createRequest['headers']['PayPal-Request-Id']);
+
+        $body = $this->transport->requestBody(1);
+
+        $this->assertSame('CAPTURE', $body['intent']);
+        $this->assertSame('FM-PayPalTest0000001', $body['purchase_units'][0]['custom_id']);
+        $this->assertSame('5', $body['purchase_units'][0]['reference_id']);
+        $this->assertSame('USD', $body['purchase_units'][0]['amount']['currency_code']);
+        $this->assertSame(Money::fromMinor(4500, 'USD')->toDecimalString(), $body['purchase_units'][0]['amount']['value']);
+        $this->assertSame('45.00', $body['purchase_units'][0]['amount']['value']);
+    }
+
+    public function testCreatePaymentRefusesIdrBeforeAnyProviderCall(): void
+    {
+        // IDR is NOT on PayPal's official REST currency list — the gate
+        // fires BEFORE the transport is ever consulted (call count 0).
+        $this->expectException(UnsupportedCurrency::class);
+        $this->expectExceptionMessage('IDR');
+
+        try {
+            $this->gateway->createPayment(new PaymentGatewayRequest(
+                orderId: 5,
+                orderNumber: 'FM-PayPalIdr00000001',
+                amountMinor: 150000,
+                currency: 'IDR',
+                returnUrl: 'https://marketplace.test/account/orders',
+                cancelUrl: null,
+                idempotencyKey: 'checkout-idem-key-idr',
+            ));
+        } finally {
+            $this->assertSame(0, $this->transport->callCount(), 'No provider I/O for a currency PayPal cannot process.');
+        }
+    }
+
+    public function testCreatePaymentTransportFailureFailsClosedAsGatewayUnavailable(): void
+    {
+        $this->queueToken();
+        $this->transport->queueFailure();
+
+        $this->expectException(GatewayUnavailable::class);
+
+        $this->gateway->createPayment($this->request());
+    }
+
+    // ----------------------------------------------------------------
+    // OAuth token caching
+    // ----------------------------------------------------------------
+
+    public function testBearerTokenIsCachedWithinItsExpiryWindow(): void
+    {
+        // ONE token response: two API calls must share it (the second
+        // create would re-fetch if the token were not cached).
+        $this->queueToken();
+
+        $this->transport->queueJson(201, ['id' => 'ORDER-1', 'status' => 'CREATED', 'links' => []]);
+        $this->transport->queueJson(201, ['id' => 'ORDER-2', 'status' => 'CREATED', 'links' => []]);
+
+        $this->gateway->createPayment($this->request());
+        $this->gateway->createPayment(new PaymentGatewayRequest(
+            orderId: 6,
+            orderNumber: 'FM-PayPalTest0000002',
+            amountMinor: 100,
+            currency: 'USD',
+            returnUrl: 'https://marketplace.test/account/orders',
+            cancelUrl: null,
+            idempotencyKey: 'checkout-idem-key-2',
+        ));
+
+        // 3 calls total: 1 token + 2 order creates (token reused).
+        $this->assertSame(3, $this->transport->callCount());
+        $this->assertSame('Bearer token-1', $this->transport->header(1, 'Authorization'));
+        $this->assertSame('Bearer token-1', $this->transport->header(2, 'Authorization'));
+    }
+
+    public function testExpiredTokenIsRefreshedOnTheNextCall(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, ['id' => 'ORDER-1', 'status' => 'CREATED', 'links' => []]);
+
+        $this->gateway->createPayment($this->request());
+
+        // expires_in 3600 with a 60s margin -> advance past 3540s.
+        $this->clock->advance(3600);
+
+        $this->queueToken();
+        $this->transport->queueJson(201, ['id' => 'ORDER-2', 'status' => 'CREATED', 'links' => []]);
+
+        $this->gateway->createPayment(new PaymentGatewayRequest(
+            orderId: 6,
+            orderNumber: 'FM-PayPalTest0000002',
+            amountMinor: 100,
+            currency: 'USD',
+            returnUrl: 'https://marketplace.test/account/orders',
+            cancelUrl: null,
+            idempotencyKey: 'checkout-idem-key-2',
+        ));
+
+        $this->assertSame(4, $this->transport->callCount(), 'token re-fetched after expiry');
+        $this->assertSame(self::BASE . '/v1/oauth2/token', $this->transport->url(2));
+        $this->assertSame('Bearer token-1', $this->transport->header(3, 'Authorization'));
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-006: statusFor (order status inquiry)
+    // ----------------------------------------------------------------
+
+    public function testStatusForCompletedOrderMapsSucceededWithCaptureIdAndAmount(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'     => 'ORDER-COMPLETE',
+            'status' => 'COMPLETED',
+            'purchase_units' => [
+                [
+                    'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+                    'payments' => [
+                        'captures' => [
+                            [
+                                'id'     => 'CAPTURE-9',
+                                'status' => 'COMPLETED',
+                                'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $status = $this->gateway->statusFor('ORDER-COMPLETE');
+
+        $this->assertSame('succeeded', $status->status);
+        $this->assertSame('CAPTURE-9', $status->providerTxnId);
+        $this->assertSame(4500, $status->amountMinor);
+        $this->assertSame('USD', $status->currency);
+
+        $this->assertSame('GET', $this->transport->requests()[1]['method']);
+        $this->assertSame(self::BASE . '/v2/checkout/orders/ORDER-COMPLETE', $this->transport->requests()[1]['url']);
+    }
+
+    public function testStatusForPendingStatesMapPending(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id' => 'ORDER-CREATED', 'status' => 'CREATED',
+            'purchase_units' => [['amount' => ['currency_code' => 'USD', 'value' => '45.00']]],
+        ]);
+
+        $status = $this->gateway->statusFor('ORDER-CREATED');
+
+        $this->assertSame('pending', $status->status);
+        $this->assertSame(4500, $status->amountMinor);
+    }
+
+    public function testStatusForUnknownReferenceAnswersNull(): void
+    {
+        $this->queueToken();
+        $this->transport->queue(new PayPalHttpResponse(404, '{"name":"RESOURCE_NOT_FOUND"}'));
+
+        $this->assertNull($this->gateway->statusFor('ORDER-MISSING'));
+    }
+
+    public function testStatusForProviderErrorFailsClosed(): void
+    {
+        $this->queueToken();
+        $this->transport->queue(new PayPalHttpResponse(500, '{"name":"INTERNAL_ERROR"}'));
+
+        $this->expectException(GatewayUnavailable::class);
+
+        $this->gateway->statusFor('ORDER-ERR');
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-007: refund (captures refund)
+    // ----------------------------------------------------------------
+
+    public function testRefundPostsAgainstTheCaptureIdWithServerAmount(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'REFUND-1',
+            'status' => 'COMPLETED',
+        ]);
+
+        $result = $this->gateway->refund(new RefundGatewayRequest(
+            providerTxnId: 'CAPTURE-9',
+            amountMinor: 4500,
+            currency: 'USD',
+            reason: 'owner-approved refund',
+        ));
+
+        $this->assertSame('REFUND-1', $result->refundId);
+        $this->assertSame('processed', $result->status);
+        $this->assertSame('COMPLETED', $result->rawStatus);
+
+        $refundRequest = $this->transport->requests()[1];
+        $this->assertSame('POST', $refundRequest['method']);
+        $this->assertSame(self::BASE . '/v2/payments/captures/CAPTURE-9/refund', $refundRequest['url']);
+
+        $body = $this->transport->requestBody(1);
+        $this->assertSame('USD', $body['amount']['currency_code']);
+        $this->assertSame('45.00', $body['amount']['value']);
+        $this->assertSame('owner-approved refund', $body['note_to_payer']);
+    }
+
+    public function testRefundPendingMapsApproved(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, ['id' => 'REFUND-2', 'status' => 'PENDING']);
+
+        $result = $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'USD', ''));
+
+        $this->assertSame('approved', $result->status);
+    }
+
+    public function testRefundRefusesIdrCurrency(): void
+    {
+        $this->expectException(UnsupportedCurrency::class);
+
+        $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'IDR', ''));
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-003: verifyWebhook (official verification service)
+    // ----------------------------------------------------------------
+
+    /**
+     * @return array{rawBody: string, headers: array<string, string>}
+     */
+    private function webhook(array $resource = [], string $eventType = 'PAYMENT.CAPTURE.COMPLETED'): array
+    {
+        $resource += [
+            'id'        => 'CAPTURE-WH-1',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '45.00'],
+            'custom_id' => 'FM-PayPalTest0000001',
+        ];
+
+        $event = [
+            'id'         => 'WH-EVENT-1',
+            'event_type' => $eventType,
+            'resource'   => $resource,
+        ];
+
+        return [
+            'rawBody' => (string) json_encode($event, JSON_UNESCAPED_SLASHES),
+            'headers' => [
+                'PayPal-Auth-Algo'        => 'SHA256withRSA',
+                'PayPal-Cert-Url'         => 'https://cert.paypal.com/cert',
+                'PayPal-Transmission-Id'  => 'trans-1',
+                'PayPal-Transmission-Sig' => 'sig-1',
+                'PayPal-Transmission-Time' => '2026-12-22T00:00:00Z',
+            ],
+        ];
+    }
+
+    public function testVerifyWebhookSendsTheOfficialVerificationRequestAndMapsSuccess(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $webhook = $this->webhook();
+        $event   = $this->gateway->verifyWebhook(new IncomingWebhook(
+            'paypal',
+            $webhook['headers'],
+            $webhook['rawBody'],
+        ));
+
+        $this->assertSame('WH-EVENT-1', $event->providerEventId);
+        $this->assertSame('CAPTURE-WH-1', $event->providerTxnId);
+        $this->assertSame('payment_succeeded', $event->eventKind);
+        $this->assertSame(4500, $event->amountMinor);
+        $this->assertSame('USD', $event->currency);
+        $this->assertSame('FM-PayPalTest0000001', $event->orderReference);
+
+        // The verification request contract (official service).
+        $verifyRequest = $this->transport->requests()[1];
+        $this->assertSame('POST', $verifyRequest['method']);
+        $this->assertSame(self::BASE . '/v1/notifications/verify-webhook-signature', $verifyRequest['url']);
+
+        $body = $this->transport->requestBody(1);
+        $this->assertSame('SHA256withRSA', $body['auth_algo']);
+        $this->assertSame('https://cert.paypal.com/cert', $body['cert_url']);
+        $this->assertSame('trans-1', $body['transmission_id']);
+        $this->assertSame('sig-1', $body['transmission_sig']);
+        $this->assertSame('2026-12-22T00:00:00Z', $body['transmission_time']);
+        $this->assertSame('webhook-id-test', $body['webhook_id']);
+        $this->assertSame('WH-EVENT-1', $body['webhook_event']['id']);
+        $this->assertSame('FM-PayPalTest0000001', $body['webhook_event']['resource']['custom_id']);
+    }
+
+    public function testRedactedPayloadNeverCarriesUnwhitelistedProviderFields(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $webhook = $this->webhook([
+            'payer_info' => ['email' => 'payer@example.com', 'phone' => '+1-555-0100'],
+            'shipping'  => ['address' => ['line1' => 'secret street 1']],
+        ]);
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
+
+        $redacted = (string) $event->rawRedactedPayload;
+
+        $this->assertStringNotContainsString('payer@example.com', $redacted);
+        $this->assertStringNotContainsString('secret street', $redacted);
+        $this->assertStringNotContainsString('phone', $redacted);
+        $this->assertStringContainsString('CAPTURE-WH-1', $redacted);
+        $this->assertStringContainsString('"custom_id":"FM-PayPalTest0000001"', $redacted);
+    }
+
+    public function testFailureVerdictIsARejectedSignature(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'FAILURE']);
+
+        $webhook = $this->webhook();
+
+        $this->expectException(WebhookSignatureInvalid::class);
+
+        $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
+    }
+
+    public function testMissingTransmissionHeaderIsARejectedSignatureBeforeAnyProviderCall(): void
+    {
+        $webhook = $this->webhook();
+
+        unset($webhook['headers']['PayPal-Transmission-Sig']);
+
+        $this->expectException(WebhookSignatureInvalid::class);
+
+        $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
+
+        // Header floor fires BEFORE the transport (0 calls) — nothing
+        // reaches PayPal with incomplete signature material.
+        $this->assertSame(0, $this->transport->callCount());
+    }
+
+    public function testMalformedBodyIsARejectedSignature(): void
+    {
+        $webhook = $this->webhook();
+
+        $this->expectException(WebhookSignatureInvalid::class);
+
+        $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], 'not-json{'));
+    }
+
+    public function testDeniedCaptureMapsPaymentFailedAndRefundedMapsRefundProcessed(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $denied = $this->webhook([], 'PAYMENT.CAPTURE.DENIED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $denied['headers'], $denied['rawBody']));
+        $this->assertSame('payment_failed', $event->eventKind);
+
+        // Same oauth instance: the token is still cached, so only the
+        // second verify call goes to the transport.
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $refunded = $this->webhook([], 'PAYMENT.CAPTURE.REFUNDED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $refunded['headers'], $refunded['rawBody']));
+        $this->assertSame('refund_processed', $event->eventKind);
+    }
+
+    public function testUnknownEventTypeRidesAlongRecordedOnly(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $webhook = $this->webhook([], 'CUSTOMS.BORDER.COMPLETED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
+
+        // Unknown kinds keep the raw provider event_type — ProcessWebhook
+        // records them with NO state change (documented no-op arm).
+        $this->assertSame('CUSTOMS.BORDER.COMPLETED', $event->eventKind);
+    }
+
+    public function testResourceWithoutOrderAnchorIsRejected(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        // No custom_id -> no order anchor -> malformed (never guessed).
+        $webhook = $this->webhook();
+        $webhook['rawBody'] = (string) json_encode([
+            'id'         => 'WH-EVENT-2',
+            'event_type' => 'PAYMENT.CAPTURE.COMPLETED',
+            'resource'   => [
+                'id'     => 'CAPTURE-WH-2',
+                'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+            ],
+        ], JSON_UNESCAPED_SLASHES);
+
+        $this->expectException(WebhookSignatureInvalid::class);
+
+        $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
+    }
+}

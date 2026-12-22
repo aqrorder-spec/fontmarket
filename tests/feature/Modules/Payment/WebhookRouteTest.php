@@ -148,6 +148,54 @@ final class WebhookRouteTest extends TestCase
         $result->assertJSONFragment(['error' => ['code' => 'PAYMENT_PROVIDER_UNKNOWN']]);
     }
 
+    /**
+     * Session-15 header passthrough: the controller forwards the FULL
+     * header map to the application service (the old code hard-coded
+     * X-Fake-Signature only, which would starve the PayPal adapter of
+     * its PayPal-Transmission-* / PayPal-Cert-Url / PayPal-Auth-Algo
+     * signature material). Extra provider-style headers ride along
+     * untouched; the fake adapter picks what it needs.
+     */
+    public function testFullHeaderMapPassesThroughIncludingProviderStyleHeaders(): void
+    {
+        $webhook = $this->webhook(['event_id' => 'evt-feature-hdr-1', 'transaction_id' => 'ftxn-feature-hdr-1']);
+
+        $result = $this
+            ->withHeaders([
+                'X-Fake-Signature'     => $webhook['signature'],
+                'PayPal-Auth-Algo'     => 'SHA256withRSA',
+                'PayPal-Cert-Url'      => 'https://cert.example.com/cert',
+                'PayPal-Transmission-Id' => 'transmission-1',
+                'PayPal-Transmission-Sig' => 'sig-placeholder',
+                'PayPal-Transmission-Time' => '2026-12-22T00:00:00Z',
+                'X-Custom-Probe'       => 'rides-along',
+            ])
+            ->withBody($webhook['rawBody'])
+            ->post('webhooks/payments/fake');
+
+        $result->assertStatus(200);
+        $result->assertJSONFragment(['processed' => true, 'duplicate' => false]);
+    }
+
+    /**
+     * Adapters do case-insensitive header lookups (IncomingWebhook::
+     * header), so a differently-cased signature header still verifies —
+     * proof the passthrough map keeps the inbound casing intact while
+     * lookups stay caseless.
+     */
+    public function testSignatureHeaderLookupIsCaseInsensitive(): void
+    {
+        $webhook = $this->webhook(['event_id' => 'evt-feature-case-1', 'transaction_id' => 'ftxn-feature-case-1']);
+
+        $result = $this
+            ->withHeaders(['x-fake-signature' => $webhook['signature']])
+            ->withBody($webhook['rawBody'])
+            ->post('webhooks/payments/fake');
+
+        $result->assertStatus(200);
+        $result->assertJSONFragment(['processed' => true, 'duplicate' => false]);
+    }
+
     // ----------------------------------------------------------------
     // PAY-004: single business effect, idempotent re-delivery
     // ----------------------------------------------------------------

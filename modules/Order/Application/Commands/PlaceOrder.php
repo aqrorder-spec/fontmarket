@@ -207,8 +207,12 @@ final class PlaceOrder implements PlaceOrderInterface
             }
         }
 
-        // Money floor: currency shape + non-negative minors (shared kernel).
+        // Money floor: currency shape + non-negative minors (shared kernel)
+        // PLUS the marketplace currency allowlist (owner decision
+        // 2026-12-22: IDR/USD) — the persisted order currency is gated
+        // server-side at placement, never trusted from the client.
         try {
+            \Common\Money\SupportedCurrencies::assertSupported($request->currency);
             Money::fromMinor($request->subtotalMinor, $request->currency);
             Money::fromMinor($request->totalMinor, $request->currency);
         } catch (\InvalidArgumentException $exception) {

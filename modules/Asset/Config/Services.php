@@ -64,16 +64,18 @@ final class Services
 
     /**
      * Module registration entry point (app/Config\Services::registerModules()):
-     * re-asserts default bindings only — no side effects on the event
-     * dispatcher, no outbox/audit rebinding (cross-module contracts are
-     * owned by Notification/Admin).
+     * re-asserts default bindings — now ENV-AWARE (ADR-0022/ADR-0023:
+     * asset.storageAdapter=s3 / asset.scanner=clamd select the real
+     * adapters) — no side effects on the event dispatcher, no
+     * outbox/audit rebinding (cross-module contracts are owned by
+     * Notification/Admin).
      */
     public static function register(): void
     {
         self::$bindings = [
-            StorageAdapterInterface::class  => LocalFilesystemAdapter::class,
+            StorageAdapterInterface::class  => AdapterSelection::storageAdapterClass(),
             AssetValidatorInterface::class   => BasicAssetValidator::class,
-            AssetScannerInterface::class    => NoopAssetScanner::class,
+            AssetScannerInterface::class    => AdapterSelection::scannerClass(),
             EntitlementQueryInterface::class => NullEntitlementQuery::class,
         ];
     }
@@ -108,9 +110,7 @@ final class Services
     public static function storageAdapter(bool $getShared = true): StorageAdapterInterface
     {
         return self::shared(__FUNCTION__, $getShared, static function (): StorageAdapterInterface {
-            $class = self::$bindings[StorageAdapterInterface::class];
-
-            return new $class();
+            return self::construct(self::$bindings[StorageAdapterInterface::class]);
         });
     }
 
@@ -126,9 +126,7 @@ final class Services
     public static function assetScanner(bool $getShared = true): AssetScannerInterface
     {
         return self::shared(__FUNCTION__, $getShared, static function (): AssetScannerInterface {
-            $class = self::$bindings[AssetScannerInterface::class];
-
-            return new $class();
+            return self::construct(self::$bindings[AssetScannerInterface::class]);
         });
     }
 
@@ -239,5 +237,25 @@ final class Services
         }
 
         return self::$instances[$key] ??= $factory();
+    }
+
+    /**
+     * Adapter construction protocol: env-configured real adapters expose
+     * fromEnvironment() (fail-closed on missing mandatory values); the
+     * dev-default adapters keep their no-arg constructors.
+     *
+     * @template T of object
+     *
+     * @param class-string<T> $class
+     *
+     * @return T
+     */
+    private static function construct(string $class): object
+    {
+        if (method_exists($class, 'fromEnvironment')) {
+            return $class::fromEnvironment();
+        }
+
+        return new $class();
     }
 }

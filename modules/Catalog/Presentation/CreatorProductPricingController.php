@@ -8,6 +8,7 @@ use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Money\Money;
+use Common\Money\SupportedCurrencies;
 use Modules\Catalog\Domain\Exceptions\InvalidLicenseOption;
 use Modules\Catalog\Domain\Exceptions\ProductNotEditable;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
@@ -37,7 +38,7 @@ final class CreatorProductPricingController extends Controller
 
         $rules = [
             'price'    => ['label' => 'Price', 'rules' => 'permit_empty|decimal'],
-            'currency' => ['label' => 'Currency', 'rules' => 'permit_empty|exact_length[3]|alpha'],
+            'currency' => ['label' => 'Currency', 'rules' => 'permit_empty|in_list[IDR,USD]'],
         ];
 
         if (! $this->validate($rules)) {
@@ -90,7 +91,10 @@ final class CreatorProductPricingController extends Controller
             return ['priceMinor' => null, 'currency' => null];
         }
 
-        // Money::fromDecimal validates the pair (ADR-0010: int minor units).
+        // Money::fromDecimal validates the pair (ADR-0010: int minor units)
+        // and SupportedCurrencies enforces the marketplace allowlist
+        // (owner decision 2026-12-22: IDR/USD) on the server side.
+        SupportedCurrencies::assertSupported($currency);
         $money = Money::fromDecimal($price, $currency);
 
         return ['priceMinor' => $money->minor, 'currency' => $money->currency];

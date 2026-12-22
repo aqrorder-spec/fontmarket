@@ -104,6 +104,26 @@ final class InitiatePaymentTest extends TestCase
         $this->command()->initiate($this->request(['currency' => 'EUR']));
     }
 
+    /**
+     * Marketplace allowlist (owner decision 2026-12-22: IDR/USD): an
+     * order persisted in a currency outside the set (legacy/drifted row;
+     * placement now gates this) never opens a payment session — fail
+     * closed BEFORE the provider is ever consulted.
+     */
+    public function testRejectsOrderCurrencyOutsideTheMarketplaceSet(): void
+    {
+        $this->orders->add(8, 'FM-PayTestEur0000000001', 'pending_payment', 7, 'EUR', 3000);
+
+        $this->expectException(\Modules\Payment\Domain\Exceptions\UnsupportedCurrency::class);
+
+        $this->command()->initiate($this->request([
+            'orderId'      => 8,
+            'orderNumber'  => 'FM-PayTestEur0000000001',
+            'amountMinor'  => 3000,
+            'currency'     => 'EUR',
+        ]));
+    }
+
     // ----------------------------------------------------------------
     // PAY-001: pending_payment-only gate
     // ----------------------------------------------------------------

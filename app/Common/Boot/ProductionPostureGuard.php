@@ -59,21 +59,39 @@ final class ProductionPostureGuard
 
         $violations = [];
 
+        // Effective storage adapter: an env-selected REAL adapter
+        // (asset.storageAdapter=s3, ADR-0022) overrides the bound class
+        // at BOTH boot phases (the spark entry runs this guard BEFORE
+        // module registration, so env selection is the boot-order-safe
+        // signal; register() later re-binds the same class).
         $storage = AssetServices::binding(StorageAdapterInterface::class);
 
-        if ($storage === LocalFilesystemAdapter::class) {
+        $envStorage = \Modules\Asset\Config\AdapterSelection::storageAdapterClass();
+
+        if ($envStorage !== LocalFilesystemAdapter::class) {
+            $storage = $envStorage;
+        }
+
+        if ($storage === LocalFilesystemAdapter::class || $storage === null) {
             $violations[] = sprintf(
-                'storage adapter bound to the local filesystem (%s) — production object storage (S3/SigV4, ADR-0007) is not deployed',
-                $storage,
+                'storage adapter bound to the local filesystem (%s) — production object storage (S3/SigV4, ADR-0007/ADR-0022) is not deployed',
+                $storage ?? 'unset',
             );
         }
 
+        // Effective scanner (asset.scanner=clamd, ADR-0023).
         $scanner = AssetServices::binding(AssetScannerInterface::class);
 
-        if ($scanner === NoopAssetScanner::class) {
+        $envScanner = \Modules\Asset\Config\AdapterSelection::scannerClass();
+
+        if ($envScanner !== NoopAssetScanner::class) {
+            $scanner = $envScanner;
+        }
+
+        if ($scanner === NoopAssetScanner::class || $scanner === null) {
             $violations[] = sprintf(
-                'asset scanner bound to the no-op engine (%s) — bytes are NOT inspected; a real AV engine must be deployed at the STR-006 seam',
-                $scanner,
+                'asset scanner bound to the no-op engine (%s) — bytes are NOT inspected; a real AV engine (clamd, ADR-0023) must be deployed at the STR-006 seam',
+                $scanner ?? 'unset',
             );
         }
 

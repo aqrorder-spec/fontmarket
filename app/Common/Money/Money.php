@@ -30,10 +30,18 @@ final class Money implements JsonSerializable
         return new self($minor, $currency);
     }
 
-    /** Parse from a decimal string like "12500.00" (locale-independent). */
+    /**
+     * Parse from a decimal string like "12500.00" (locale-independent).
+     *
+     * Precision policy (owner decision 2026-12-22, session 15): exactly
+     * 0-2 fraction digits are representable in minor units; MORE than 2
+     * fraction digits is REJECTED, never silently truncated or corrupted
+     * (the old regex admitted 1-4 digits while scaling by only 100 —
+     * "125.123" would have persisted as minor 12623).
+     */
     public static function fromDecimal(string $decimal, string $currency): self
     {
-        if (preg_match('/^\d+(\.\d{1,4})?$/', $decimal) !== 1) {
+        if (preg_match('/^\d+(\.\d{1,2})?$/', $decimal) !== 1) {
             throw new InvalidArgumentException(sprintf('Invalid decimal amount "%s".', $decimal));
         }
 

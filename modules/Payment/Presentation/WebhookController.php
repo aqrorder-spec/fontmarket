@@ -47,18 +47,24 @@ final class WebhookController extends Controller
     /**
      * Webhook entry point.
      *
-     * The header map passes the signature headers the adapters verify
-     * against; any future adapter-specific header rides along unchanged
-     * (the adapter picks what it needs — the controller never parses
-     * provider payloads).
+     * The FULL header map passes through to the application service — the
+     * adapter picks what it needs (the fake reads X-Fake-Signature; the
+     * PayPal adapter reads the PayPal-Transmission-* / PayPal-Cert-Url /
+     * PayPal-Auth-Algo set). The controller never parses provider
+     * payloads and never filters headers itself: filtering here would
+     * starve future adapters of their signature material (session-15
+     * fix — the old code hard-coded X-Fake-Signature only).
      */
     public function handle(string $provider): ResponseInterface
     {
         $rawBody = (string) ($this->request->getBody() ?? '');
 
-        $headers = [
-            'X-Fake-Signature' => $this->request->getHeaderLine('X-Fake-Signature'),
-        ];
+        $headers = [];
+
+        foreach ($this->request->headers() as $header) {
+            $name = $header->getName();
+            $headers[$name] = $header->getValueLine();
+        }
 
         try {
             $outcome = PaymentServices::processWebhook()->handle($provider, $headers, $rawBody);

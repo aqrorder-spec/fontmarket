@@ -32,4 +32,16 @@ class StorageAdapterException extends RuntimeException
     {
         return new self(sprintf('Object "%s" does not exist.', $objectKey));
     }
+
+    /** Real-adapter configuration posture failure (ADR-0022 fail-closed). */
+    public static function configurationMissing(string $reason): self
+    {
+        return new self(sprintf('Storage adapter configuration is incomplete: %s.', $reason));
+    }
+
+    /** Transport-level failure surfaced through the adapter seam. */
+    public static function transportFailure(string $reason): self
+    {
+        return new self(sprintf('Storage transport failure: %s.', $reason));
+    }
 }

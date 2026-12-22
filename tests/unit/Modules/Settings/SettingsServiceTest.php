@@ -145,7 +145,7 @@ final class SettingsServiceTest extends TestCase
         $this->assertSame('IDR', $this->service->defaultCurrency());
 
         $this->expectException(InvalidSettingValue::class);
-        $this->expectExceptionMessage('USD, IDR, EUR');
+        $this->expectExceptionMessage('IDR, USD');
 
         $this->service->update('defaultCurrency', 'XXX', 7, 'invalid');
     }
@@ -217,7 +217,7 @@ final class SettingsServiceTest extends TestCase
 
     public function testEveryChangeIsAudited(): void
     {
-        $this->service->update('defaultCurrency', 'EUR', 7, 'currency switch');
+        $this->service->update('defaultCurrency', 'IDR', 7, 'currency switch');
         $this->service->update('maintenanceMode', '1', 7, 'maintenance window');
 
         $this->assertSame(['settings.updated', 'settings.updated'], $this->audit->actions());

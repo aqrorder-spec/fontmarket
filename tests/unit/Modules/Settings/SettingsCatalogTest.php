@@ -99,7 +99,7 @@ final class SettingsCatalogTest extends TestCase
         $this->assertSame(SettingDefinition::TYPE_STRING, $definition->type);
         $this->assertSame('USD', $definition->default); // TBD DEC-008
         $this->assertSame(SettingsCatalog::CURRENCIES, $definition->allowList);
-        $this->assertSame(['USD', 'IDR', 'EUR'], $definition->allowList);
+        $this->assertSame(['IDR', 'USD'], $definition->allowList, 'owner decision 2026-12-22: IDR/USD; EUR removed');
     }
 
     public function testNoDefinitionIsSecret(): void
@@ -132,6 +132,6 @@ final class SettingsCatalogTest extends TestCase
             $this->assertNotSame('', $rules[$key]['rules']);
         }
 
-        $this->assertSame('required|in_list[USD,IDR,EUR]', $rules['defaultCurrency']['rules']);
+        $this->assertSame('required|in_list[IDR,USD]', $rules['defaultCurrency']['rules']);
     }
 }

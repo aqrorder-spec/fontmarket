@@ -32,10 +32,12 @@ final class SettingsCatalog
     public const CONTEXT = 'Marketplace';
 
     /**
-     * ISO-4217 allow-list for defaultCurrency (TBD DEC-008; add codes here
-     * only — the catalog is the single closed list).
+     * ISO-4217 allow-list for defaultCurrency — the marketplace supported
+     * set (owner decision 2026-12-22: IDR/USD; single closed list in
+     * Common\Money\SupportedCurrencies, mirrored here because the catalog
+     * is what validates persisted settings). TBD DEC-008 (default).
      */
-    public const CURRENCIES = ['USD', 'IDR', 'EUR'];
+    public const CURRENCIES = \Common\Money\SupportedCurrencies::ALL;
 
     /** @var array<string, SettingDefinition>|null memoized PRD §13.2 rows */
     private static ?array $definitions = null;

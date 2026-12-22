@@ -1,0 +1,541 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Payment\Infrastructure\Adapters\PayPal;
+
+use Common\Money\Money;
+use Common\Time\Clock;
+use Modules\Payment\Config\PaymentRules;
+use Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
+use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
+use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
+use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Modules\Payment\Domain\Exceptions\UnsupportedCurrency;
+use Modules\Payment\Domain\Exceptions\WebhookSignatureInvalid;
+use Throwable;
+
+/**
+ * REAL PayPal adapter (DEC-006 = PayPal, owner-confirmed 2026-12-22;
+ * ADR-0021) over the frozen PaymentGatewayInterface seam — the Order
+ * domain never learns a PayPal fact, provider concerns stay inside
+ * this adapter family.
+ *
+ * API surface (Orders v2 + Webhooks v1, PayPal REST):
+ *   - createPayment  POST /v2/checkout/orders (intent CAPTURE; server
+ *                    created session; approve link = buyer redirect)
+ *   - statusFor      GET  /v2/checkout/orders/{id} (reconciliation)
+ *   - refund         POST /v2/payments/captures/{captureId}/refund
+ *   - verifyWebhook  POST /v1/notifications/verify-webhook-signature
+ *                    (PayPal's official verification service — the
+ *                    transmission headers + webhook id + event are
+ *                    validated BY PayPal, not re-implemented locally)
+ *
+ * Security posture (owner requirements, all enforced here):
+ *   - amounts/currency ALWAYS come from the server-verified order
+ *     snapshot through PaymentGatewayRequest — nothing from the
+ *     frontend is ever trusted;
+ *   - webhook authenticity = PayPal's official verify endpoint; ANY
+ *     failure (missing header, malformed body, FAILURE verdict,
+ *     transport failure) throws WebhookSignatureInvalid — never a
+ *     soft pass;
+ *   - webhook payload handed onward ONLY as the whitelist-REDACTED
+ *     VerifiedPaymentEvent (never the raw provider body);
+ *   - credentials only from the environment (PayPalEnvironment);
+ *   - currency capability checked against PayPal's OFFICIAL REST
+ *     currency list BEFORE any provider call — IDR is NOT on that
+ *     list (checked 2026-12-22, developer.paypal.com/api/codes/
+ *     currency, page dated 2026-11-25) so IDR orders fail closed
+ *     with UnsupportedCurrency::forProvider instead of a doomed
+ *     provider call; the IDR payment route is an owner decision
+ *     (docs/audit/EXTERNAL-INTEGRATION-PLAN.md §PayPal).
+ *
+ * MOCK vs REAL evidence note: unit tests script this adapter through
+ * a fake transport — they prove request/response CONTRACTS only.
+ * Sandbox verification (real sandbox creds) and live verification are
+ * owner-side steps per docs/audit/EXTERNAL-INTEGRATION-PLAN.md; this
+ * adapter defaults to the SANDBOX base URL so a misconfigured
+ * deployment cannot silently hit live.
+ *
+ * @covers PAY-002 PAY-003 PAY-006 PAY-007 (DEC-006 closed: PayPal)
+ */
+final class PayPalPaymentGateway implements PaymentGatewayInterface
+{
+    public const PROVIDER_ID = 'paypal';
+
+    private const ORDERS_PATH = '/v2/checkout/orders';
+
+    private const CAPTURES_REFUND_PATH = '/v2/payments/captures/';
+
+    private const VERIFY_WEBHOOK_PATH = '/v1/notifications/verify-webhook-signature';
+
+    /**
+     * PayPal REST-API supported currencies (official list,
+     * developer.paypal.com/api/codes/currency, checked 2026-12-22 —
+     * page last updated 2026-11-25). NOTE: IDR is NOT on this list.
+     * Zero-decimal PayPal currencies (HUF, JPY, TWD) cannot be
+     * marketplace order currencies (IDR/USD) so the minor-unit scale
+     * mismatch they would cause is unreachable by construction.
+     */
+    public const REST_CURRENCIES = [
+        'AUD', 'BRL', 'CAD', 'CNY', 'CZK', 'DKK', 'EUR', 'HKD', 'HUF',
+        'ILS', 'JPY', 'MYR', 'MXN', 'TWD', 'NZD', 'NOK', 'PHP', 'PLN',
+        'GBP', 'RUB', 'SGD', 'SEK', 'CHF', 'THB', 'USD',
+    ];
+
+    /** Transmission headers the official verification service needs. */
+    private const TRANSMISSION_HEADERS = [
+        'PayPal-Auth-Algo',
+        'PayPal-Cert-Url',
+        'PayPal-Transmission-Id',
+        'PayPal-Transmission-Sig',
+        'PayPal-Transmission-Time',
+    ];
+
+    /** Whitelisted keys kept in the REDACTED webhook payload (PAY-005). */
+    private const REDACT_KEYS = ['id', 'event_type', 'create_time', 'resource'];
+
+    /** Whitelisted keys kept from resource (nested level). */
+    private const REDACT_RESOURCE_KEYS = ['id', 'status', 'amount', 'custom_id'];
+
+    public function __construct(
+        private readonly PayPalEnvironment $environment,
+        private readonly PayPalHttpTransport $transport,
+        private readonly PayPalOAuthToken $oauth,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    /** Adapter id — webhook routing + adapter selection. */
+    public function provider(): string
+    {
+        return self::PROVIDER_ID;
+    }
+
+    /**
+     * Build from environment values (transport = live cURL). Missing
+     * credentials fail loud on first use — fail-closed, never a silent
+     * fallback to any other provider.
+     */
+    public static function fromEnvironment(?Clock $clock = null): self
+    {
+        $environment = PayPalEnvironment::fromEnvironment();
+        $transport   = new CurlPayPalHttpTransport();
+        $clock     ??= service('clock');
+
+        return new self(
+            $environment,
+            $transport,
+            new PayPalOAuthToken($environment, $transport, $clock),
+            $clock,
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-002: server-side payment session creation (Orders v2)
+    // ----------------------------------------------------------------
+
+    public function createPayment(PaymentGatewayRequest $request): PaymentGatewayResult
+    {
+        $this->assertProviderCurrency($request->currency);
+
+        $payload = [
+            'intent'          => 'CAPTURE',
+            'purchase_units' => [
+                [
+                    'reference_id' => (string) $request->orderId,
+                    'custom_id'    => $request->orderNumber,
+                    'description'  => 'Order ' . $request->orderNumber,
+                    'amount'       => [
+                        'currency_code' => $request->currency,
+                        'value'         => Money::fromMinor($request->amountMinor, $request->currency)->toDecimalString(),
+                    ],
+                ],
+            ],
+        ];
+
+        $json = $this->api(
+            'POST',
+            self::ORDERS_PATH,
+            (string) json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            ['PayPal-Request-Id' => $request->idempotencyKey],
+        );
+
+        $id     = $this->stringAt($json, 'id');
+        $status = $this->stringAt($json, 'status');
+
+        if ($id === '' || $status === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'order creation response missing id/status');
+        }
+
+        $approveUrl = null;
+
+        foreach (($json['links'] ?? []) as $link) {
+            if (is_array($link) && ($link['rel'] ?? '') === 'approve' && isset($link['href']) && is_string($link['href'])) {
+                $approveUrl = $link['href'];
+                break;
+            }
+        }
+
+        return new PaymentGatewayResult(
+            reference: $id,
+            redirectUrl: $approveUrl,
+            rawStatus: $status,
+            expiresAtSeconds: $this->clock->now()->getTimestamp() + PaymentRules::ATTEMPT_TTL_SECONDS,
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-006: status inquiry by provider reference (reconciliation)
+    // ----------------------------------------------------------------
+
+    public function statusFor(string $providerReference): ?PaymentGatewayStatus
+    {
+        $reference = trim($providerReference);
+
+        if ($reference === '') {
+            return null;
+        }
+
+        $response = $this->tryApi('GET', self::ORDERS_PATH . '/' . rawurlencode($reference));
+
+        if ($response->status === 404) {
+            return null; // provider reports no such reference
+        }
+
+        if (! $response->ok() || ($json = $response->json()) === null) {
+            throw GatewayUnavailable::forFailure('paypal', 'status inquiry failed (HTTP ' . $response->status . ')');
+        }
+
+        $status = $this->stringAt($json, 'status');
+
+        $amount = null;
+
+        foreach (($json['purchase_units'] ?? []) as $unit) {
+            if (! is_array($unit)) {
+                continue;
+            }
+
+            // Prefer the capture's amount (what was actually taken).
+            foreach (($unit['payments']['captures'] ?? []) as $capture) {
+                if (is_array($capture) && isset($capture['amount'], $capture['id'])) {
+                    $amount ??= $capture['amount'];
+                    $captureId ??= (string) $capture['id'];
+                }
+            }
+
+            $amount ??= $unit['amount'] ?? null;
+        }
+
+        if ($amount === null || ! is_array($amount)) {
+            throw GatewayUnavailable::forFailure('paypal', 'status inquiry response missing amount');
+        }
+
+        return new PaymentGatewayStatus(
+            providerTxnId: $captureId ?? $this->stringAt($json, 'id'),
+            status: $this->mapOrderStatus($status),
+            amountMinor: $this->minorFromAmount($amount),
+            currency: $this->stringAt($amount, 'currency_code'),
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-007: refunds (captures refund endpoint)
+    // ----------------------------------------------------------------
+
+    public function refund(RefundGatewayRequest $request): RefundGatewayResult
+    {
+        $this->assertProviderCurrency($request->currency);
+
+        $payload = [
+            'amount' => [
+                'currency_code' => $request->currency,
+                'value'         => Money::fromMinor($request->amountMinor, $request->currency)->toDecimalString(),
+            ],
+        ];
+
+        if ($request->reason !== '') {
+            // note_to_payer max length 255 (PayPal API contract).
+            $payload['note_to_payer'] = mb_substr($request->reason, 0, 255);
+        }
+
+        $json = $this->api(
+            'POST',
+            self::CAPTURES_REFUND_PATH . rawurlencode($request->providerTxnId) . '/refund',
+            (string) json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            ['PayPal-Request-Id' => 'refund-' . $request->providerTxnId . '-' . $request->amountMinor],
+        );
+
+        $refundId = $this->stringAt($json, 'id');
+
+        if ($refundId === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'refund response missing id');
+        }
+
+        return new RefundGatewayResult(
+            refundId: $refundId,
+            status: $this->mapRefundStatus($this->stringAt($json, 'status')),
+            rawStatus: $this->stringAt($json, 'status'),
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // PAY-003: webhook verification (PayPal's official service)
+    // ----------------------------------------------------------------
+
+    public function verifyWebhook(IncomingWebhook $webhook): VerifiedPaymentEvent
+    {
+        // (1) Transmission headers present (case-insensitive lookup).
+        $transmission = [];
+
+        foreach (self::TRANSMISSION_HEADERS as $header) {
+            $value = $webhook->header($header);
+
+            if ($value === '') {
+                throw WebhookSignatureInvalid::forMissingHeader($header);
+            }
+
+            $transmission[$header] = $value;
+        }
+
+        // (2) Payload floor (failure is a verification failure — the
+        // body is never echoed).
+        $event = json_decode($webhook->rawBody, true);
+
+        if (! is_array($event)) {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        $eventId = $this->stringAt($event, 'id');
+        $eventType = $this->stringAt($event, 'event_type');
+
+        if ($eventId === '' || $eventType === '') {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        // (3) PayPal's official verification service: the transmission
+        // material + our webhook id + the exact event object go back to
+        // PayPal, which answers SUCCESS or FAILURE.
+        $verifyPayload = [
+            'auth_algo'        => $transmission['PayPal-Auth-Algo'],
+            'cert_url'         => $transmission['PayPal-Cert-Url'],
+            'transmission_id'  => $transmission['PayPal-Transmission-Id'],
+            'transmission_sig' => $transmission['PayPal-Transmission-Sig'],
+            'transmission_time' => $transmission['PayPal-Transmission-Time'],
+            'webhook_id'       => $this->environment->webhookId,
+            'webhook_event'    => $event,
+        ];
+
+        $json = $this->api(
+            'POST',
+            self::VERIFY_WEBHOOK_PATH,
+            (string) json_encode($verifyPayload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            [],
+        );
+
+        $verdict = $this->stringAt($json, 'verification_status');
+
+        if (strtoupper($verdict) !== 'SUCCESS') {
+            throw WebhookSignatureInvalid::forProvider(self::PROVIDER_ID);
+        }
+
+        // (4) Signature-verified payload -> whitelist-rebuilt event.
+        return $this->buildVerifiedEvent($eventId, $eventType, $event);
+    }
+
+    // ----------------------------------------------------------------
+    // Internals
+    // ----------------------------------------------------------------
+
+    /**
+     * Provider capability gate: PayPal's OFFICIAL REST currency list —
+     * the marketplace set (IDR/USD) is checked by the commands; this is
+     * the provider-side half (e.g. IDR is NOT PayPal-processable).
+     *
+     * @throws UnsupportedCurrency currency outside PayPal's REST list
+     */
+    private function assertProviderCurrency(string $currency): void
+    {
+        if (! in_array(strtoupper(trim($currency)), self::REST_CURRENCIES, true)) {
+            throw UnsupportedCurrency::forProvider(self::PROVIDER_ID, $currency, self::REST_CURRENCIES);
+        }
+    }
+
+    /**
+     * @param array<string, string> $extraHeaders
+     *
+     * @return array<string, mixed>
+     */
+    private function api(string $method, string $path, string $body, array $extraHeaders = []): array
+    {
+        $response = $this->tryApi($method, $path, $body, $extraHeaders);
+
+        if (! $response->ok() || ($json = $response->json()) === null) {
+            throw GatewayUnavailable::forFailure('paypal', 'API call failed (HTTP ' . $response->status . ')');
+        }
+
+        return $json;
+    }
+
+    /**
+     * @param array<string, string> $extraHeaders
+     */
+    private function tryApi(string $method, string $path, string $body = '', array $extraHeaders = []): PayPalHttpResponse
+    {
+        $headers = array_merge([
+            'Authorization' => 'Bearer ' . $this->oauth->bearerToken(),
+            'Content-Type'  => 'application/json',
+        ], $extraHeaders);
+
+        try {
+            return $this->transport->send(
+                $method,
+                $this->environment->apiBaseUrl . $path,
+                $headers,
+                $body,
+            );
+        } catch (PayPalTransportFailure $failure) {
+            throw GatewayUnavailable::forFailure('paypal', $failure->getMessage());
+        }
+    }
+
+    /** PayPal order status -> adapter status vocabulary (PAY-006). */
+    private function mapOrderStatus(string $raw): string
+    {
+        return match (strtoupper($raw)) {
+            'COMPLETED' => 'succeeded',
+            'CREATED', 'APPROVED', 'PENDING' => 'pending',
+            'VOIDED' => 'expired',
+            default => 'failed',
+        };
+    }
+
+    /** PayPal refund status -> RefundGatewayResult vocabulary (PAY-007). */
+    private function mapRefundStatus(string $raw): string
+    {
+        return match (strtoupper($raw)) {
+            'COMPLETED' => 'processed',
+            'PENDING' => 'approved',
+            default => 'rejected',
+        };
+    }
+
+    /**
+     * Verified event from the signature-verified payload — amounts,
+     * currency, capture id, and order reference come from the
+     * PAYLOAD PayPal just verified, and the outgoing payload is
+     * whitelist-rebuilt (PAY-005).
+     */
+    private function buildVerifiedEvent(string $eventId, string $eventType, array $event): VerifiedPaymentEvent
+    {
+        $resource = $event['resource'] ?? null;
+
+        if (! is_array($resource)) {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        $captureId = $this->stringAt($resource, 'id');
+
+        if ($captureId === '') {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        $amount = $resource['amount'] ?? null;
+
+        if (! is_array($amount)) {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        $currency = $this->stringAt($amount, 'currency_code');
+        $value     = $this->stringAt($amount, 'value');
+        $orderReference = $this->stringAt($resource, 'custom_id');
+
+        if ($currency === '' || $value === '' || $orderReference === '') {
+            // No amount / currency / order anchor -> the event cannot be
+            // matched to an order; treat as malformed (never guessed).
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        try {
+            $amountMinor = Money::fromDecimal($value, $currency)->minor;
+        } catch (Throwable) {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        return new VerifiedPaymentEvent(
+            providerEventId: $eventId,
+            providerTxnId: $captureId,
+            eventKind: $this->mapEventKind($eventType),
+            amountMinor: $amountMinor,
+            currency: $currency,
+            orderReference: $orderReference,
+            rawRedactedPayload: $this->redact($eventId, $eventType, $resource),
+        );
+    }
+
+    /** PayPal event_type -> VerifiedPaymentEvent kind vocabulary. */
+    private function mapEventKind(string $eventType): string
+    {
+        return match ($eventType) {
+            'PAYMENT.CAPTURE.COMPLETED' => 'payment_succeeded',
+            'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.DECLINED' => 'payment_failed',
+            'PAYMENT.CAPTURE.REFUNDED' => 'refund_processed',
+            default => $eventType, // unknown kinds ride along: recorded, no state change
+        };
+    }
+
+    /**
+     * Whitelist redaction (PAY-005): only event id/type/time and the
+     * resource's id/status/amount/custom_id survive — payer data,
+     * shipping, links, and every other provider field are dropped.
+     *
+     * @return array<string, mixed>
+     */
+    private function redact(string $eventId, string $eventType, array $resource): string
+    {
+        $keep = [
+            'id'         => $eventId,
+            'event_type' => $eventType,
+        ];
+
+        $resourceKeep = [];
+
+        foreach (self::REDACT_RESOURCE_KEYS as $key) {
+            if (array_key_exists($key, $resource)) {
+                $resourceKeep[$key] = $resource[$key];
+            }
+        }
+
+        $keep['resource'] = $resourceKeep;
+
+        $encoded = (string) json_encode($keep, JSON_UNESCAPED_SLASHES);
+
+        return $encoded === '' ? '{"redacted":"empty"}' : $encoded;
+    }
+
+    /** @param array<string, mixed> $json */
+    private function stringAt(array $json, string $key): string
+    {
+        $value = $json[$key] ?? null;
+
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * PayPal amount object -> marketplace minor units.
+     *
+     * @param array<string, mixed> $amount
+     */
+    private function minorFromAmount(array $amount): int
+    {
+        $currency = $this->stringAt($amount, 'currency_code');
+        $value   = $this->stringAt($amount, 'value');
+
+        return Money::fromDecimal($value, $currency)->minor;
+    }
+}

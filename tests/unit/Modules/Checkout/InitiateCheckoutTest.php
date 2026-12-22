@@ -11,6 +11,7 @@ use Modules\Checkout\Application\Commands\InitiateCheckout;
 use Modules\Checkout\Domain\Entities\CheckoutSession;
 use Modules\Checkout\Domain\Events\CheckoutStarted;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
+use Modules\Checkout\Domain\Exceptions\UnsupportedCheckoutCurrency;
 use Tests\Support\Checkout\FixedClock;
 use Tests\Support\Checkout\InMemoryCheckoutSessionRepository;
 use Tests\Support\Checkout\SpyOutbox;
@@ -63,6 +64,19 @@ final class InitiateCheckoutTest extends TestCase
             'firstInactive'  => true,
             'secondInactive' => true,
         ]))->handle(self::BUYER);
+    }
+
+    /**
+     * Marketplace currency allowlist (owner decision 2026-12-22: IDR/USD):
+     * a cart resolved in a currency outside the set — only reachable
+     * through legacy/drifted pricing rows, since the pricing write path
+     * enforces the same set — fails closed instead of opening a session.
+     */
+    public function testRejectsACartCurrencyOutsideTheMarketplaceSet(): void
+    {
+        $this->expectException(UnsupportedCheckoutCurrency::class);
+
+        $this->command(StubCartReadQuery::cart(['currency' => 'EUR']))->handle(self::BUYER);
     }
 
     public function testPermissionGateFiresBeforeAnyCartRead(): void

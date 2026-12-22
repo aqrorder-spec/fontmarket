@@ -94,6 +94,13 @@ final class InitiatePayment implements InitiatePaymentInterface
             );
         }
 
+        // (2b) Marketplace currency allowlist (owner decision 2026-12-22:
+        // IDR/USD) — the persisted-order currency is re-asserted before a
+        // payment session is opened; legacy/drifted rows fail closed.
+        if (! \Common\Money\SupportedCurrencies::isSupported($expectedCurrency)) {
+            throw \Modules\Payment\Domain\Exceptions\UnsupportedCurrency::forMarketplace($expectedCurrency);
+        }
+
         // (3) Idempotent replay: same checkout key -> the SAME attempt.
         $existing = $this->attempts->findByIdempotencyKey($request->idempotencyKey);
 

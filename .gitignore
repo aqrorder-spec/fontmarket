@@ -122,3 +122,7 @@ tests/.phpunit.cache/
 # Visual Studio Code
 .vscode/
 writable/test-db.sqlite
+
+# Clamd protocol-test droppings (tests/_support/Asset/fake_clamd_server.php)
+tests/_support/Asset/*.ready
+tests/_support/Asset/*.received

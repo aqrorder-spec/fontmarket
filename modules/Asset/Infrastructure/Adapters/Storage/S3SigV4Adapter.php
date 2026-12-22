@@ -1,0 +1,371 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Infrastructure\Adapters\Storage;
+
+/**
+ * REAL AWS S3 adapter (ADR-0022; owner decision 2026-12-22: AWS S3)
+ * over the frozen StorageAdapterInterface / S3PresignedAdapterInterface
+ * seams — pure-PHP SigV4 (S3SigV4Signer), NO AWS SDK dependency
+ * (composer.json stays untouched, hard project rule).
+ *
+ * Environment configuration (names only — values NEVER in source
+ * control; a missing mandatory set throws StorageAdapterException at
+ * construction = fail-closed, mirroring the payment gateway posture):
+ *   - asset.s3.bucket        (mandatory)
+ *   - asset.s3.region        (mandatory)
+ *   - asset.s3.accessKeyId   (mandatory, secret)
+ *   - asset.s3.secretAccessKey (mandatory, secret)
+ *   - asset.s3.endpoint      (optional host override, e.g. a regional
+ *                              endpoint or an S3-compatible gateway)
+ *   - asset.s3.pathStyle     (optional bool, default false = virtual-
+ *                              hosted style)
+ *   - asset.s3.useHttps      (optional bool, default true)
+ *
+ * Security posture:
+ *   - object keys are server-minted OpaqueId values; the adapter
+ *     validates the key SHAPE (same pattern as LocalFilesystemAdapter)
+ *     before it ever reaches a URL — client paths never construct S3
+ *     URIs;
+ *   - every operation is SigV4-signed with the payload SHA-256
+ *     (x-amz-content-sha256) so tampering in transit fails;
+ *   - copy is quarantine->final promotion only (caller-side machine);
+ *   - 403 answers fail closed (StorageAdapterException) — an access
+ *     denial is never treated as "missing" or "success";
+ *   - production bucket posture (Block Public Access + IAM least
+ *     privilege) is owner-side configuration per WAV-01.
+ *
+ * MOCK vs REAL evidence note: adapter tests script the transport (fake)
+ * — request/response CONTRACTS only. Verification against real AWS S3
+ * (credentials, bucket policy, reachability) is owner-side work per
+ * docs/audit/EXTERNAL-INTEGRATION-PLAN.md.
+ *
+ * @covers STR-001 STR-002 STR-003 STR-007 (ADR-0022)
+ */
+final class S3SigV4Adapter implements S3PresignedAdapterInterface
+{
+    private const KEY_PATTERN = '#^[a-z0-9-]+/[0-9A-Za-z]{22}\.[a-z0-9]{1,8}$#';
+
+    private const DEFAULT_ENDPOINT_REGION_PREFIX = 's3.';
+
+    private const DEFAULT_ENDPOINT_SUFFIX = '.amazonaws.com';
+
+    public function __construct(
+        private readonly string $bucket,
+        private readonly string $region,
+        private readonly S3SigV4Signer $signer,
+        private readonly S3HttpTransport $transport,
+        private readonly string $endpointHost = '',
+        private readonly bool $pathStyle = false,
+        private readonly bool $useHttps = true,
+    ) {
+        if ($this->bucket === '' || $this->region === '') {
+            throw StorageAdapterException::configurationMissing(
+                'asset.s3.bucket / asset.s3.region are mandatory for the S3 adapter',
+            );
+        }
+    }
+
+    /**
+     * From environment (production factory — cURL transport). Missing
+     * mandatory configuration throws (fail-closed); see class docblock
+     * for the env names.
+     */
+    public static function fromEnvironment(): self
+    {
+        $accessKey = trim((string) env('asset.s3.accessKeyId', ''));
+        $secretKey = trim((string) env('asset.s3.secretAccessKey', ''));
+
+        if ($accessKey === '' || $secretKey === '') {
+            throw StorageAdapterException::configurationMissing(
+                'asset.s3.accessKeyId / asset.s3.secretAccessKey are mandatory for the S3 adapter (set them in the environment; secrets never live in source control)',
+            );
+        }
+
+        $region = trim((string) env('asset.s3.region', ''));
+        $bucket = trim((string) env('asset.s3.bucket', ''));
+
+        return new self(
+            $bucket,
+            $region,
+            new S3SigV4Signer($accessKey, $secretKey, $region),
+            new CurlS3HttpTransport(),
+            trim((string) env('asset.s3.endpoint', '')),
+            self::boolish((string) env('asset.s3.pathStyle', '')),
+            ! self::boolish((string) env('asset.s3.useHttp', '')),
+        );
+    }
+
+    public function bucketName(): string
+    {
+        return $this->bucket . '@' . $this->region;
+    }
+
+    // ----------------------------------------------------------------
+    // Object operations (SigV4 header auth)
+    // ----------------------------------------------------------------
+
+    public function put(string $objectKey, string $bytes, string $contentType): void
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        $payloadHash = $this->signer->hash($bytes);
+
+        $response = $this->send('PUT', $this->uriOf($objectKey), [
+            'host'         => $this->hostHeader(),
+            'content-type' => $contentType,
+        ], $payloadHash, $bytes);
+
+        if (! $response->ok()) {
+            throw StorageAdapterException::writeFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+        }
+    }
+
+    public function get(string $objectKey): ?string
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        $response = $this->send('GET', $this->uriOf($objectKey), [
+            'host' => $this->hostHeader(),
+        ], $this->signer->emptyPayloadHash(), '');
+
+        if ($response->status === 404) {
+            return null;
+        }
+
+        if (! $response->ok()) {
+            throw StorageAdapterException::readFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+        }
+
+        return $response->body;
+    }
+
+    public function exists(string $objectKey): bool
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        $response = $this->send('HEAD', $this->uriOf($objectKey), [
+            'host' => $this->hostHeader(),
+        ], $this->signer->emptyPayloadHash(), '');
+
+        if ($response->status === 200) {
+            return true;
+        }
+
+        if ($response->status === 404) {
+            return false;
+        }
+
+        // 403 and anything else: indeterminate — fail closed.
+        throw StorageAdapterException::readFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+    }
+
+    public function delete(string $objectKey): void
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        $response = $this->send('DELETE', $this->uriOf($objectKey), [
+            'host' => $this->hostHeader(),
+        ], $this->signer->emptyPayloadHash(), '');
+
+        // 2xx or 404 are acceptable (missing keys are OK by contract).
+        if (! $response->ok() && $response->status !== 404) {
+            throw StorageAdapterException::writeFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+        }
+    }
+
+    public function copy(string $sourceKey, string $targetKey): void
+    {
+        $this->assertWellFormedKey($sourceKey);
+        $this->assertWellFormedKey($targetKey);
+
+        $response = $this->send(
+            'PUT',
+            $this->uriOf($targetKey),
+            [
+                'host'               => $this->hostHeader(),
+                'x-amz-copy-source'  => $this->copySource($sourceKey),
+            ],
+            $this->signer->emptyPayloadHash(),
+            '',
+        );
+
+        if (! $response->ok()) {
+            throw StorageAdapterException::writeFailed($targetKey, 'S3 answered HTTP ' . $response->status);
+        }
+    }
+
+    public function localReadablePath(string $objectKey): string
+    {
+        // Remote adapter contract: materialize the bytes as a local temp
+        // file; cleanup is the caller's (interface docblock).
+        $bytes = $this->get($objectKey);
+
+        if ($bytes === null) {
+            throw StorageAdapterException::missingObject($objectKey);
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'fm-s3-');
+
+        if ($path === false || file_put_contents($path, $bytes) === false) {
+            throw StorageAdapterException::readFailed($objectKey, 'could not materialize a local temp file');
+        }
+
+        return (string) $path;
+    }
+
+    // ----------------------------------------------------------------
+    // Presigned URLs (query auth) — STR-003
+    // ----------------------------------------------------------------
+
+    public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
+    {
+        $upper = strtoupper($method);
+
+        if ($upper !== 'GET' && $upper !== 'PUT') {
+            return null; // presign supports GET/PUT only
+        }
+
+        $this->assertWellFormedKey($objectKey);
+
+        return $this->signer->presignedUrl(
+            $this->scheme(),
+            $this->hostHeader(),
+            $this->uriOf($objectKey),
+            $upper,
+            $ttlSeconds,
+            gmdate('Ymd\THis\Z'),
+        );
+    }
+
+    /**
+     * @return array{url: string, expires_at: string, required_headers: array<string, string>}
+     */
+    public function presignUpload(string $objectKey, string $contentType, int $ttlSeconds): array
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        // STR-003: bound to EXACTLY key + method + content-type + TTL.
+        $url = $this->signer->presignedUrl(
+            $this->scheme(),
+            $this->hostHeader(),
+            $this->uriOf($objectKey),
+            'PUT',
+            $ttlSeconds,
+            gmdate('Ymd\THis\Z'),
+            ['content-type' => $contentType],
+        );
+
+        return [
+            'url'               => $url,
+            'expires_at'        => gmdate('Y-m-d H:i:s', time() + max(1, $ttlSeconds)),
+            'required_headers'  => ['Content-Type' => $contentType],
+        ];
+    }
+
+    /**
+     * @return array{url: string, expires_at: string}
+     */
+    public function presignDownload(string $objectKey, int $ttlSeconds): array
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        $url = $this->signer->presignedUrl(
+            $this->scheme(),
+            $this->hostHeader(),
+            $this->uriOf($objectKey),
+            'GET',
+            $ttlSeconds,
+            gmdate('Ymd\THis\Z'),
+        );
+
+        return [
+            'url'        => $url,
+            'expires_at' => gmdate('Y-m-d H:i:s', time() + max(1, $ttlSeconds)),
+        ];
+    }
+
+    // ----------------------------------------------------------------
+    // Internals
+    // ----------------------------------------------------------------
+
+    /**
+     * Signed request through the transport seam.
+     *
+     * @param array<string, string> $headers unsigned header map (host + op-specific)
+     */
+    private function send(string $method, string $uri, array $headers, string $payloadHash, string $body): S3HttpResponse
+    {
+        $amzDate = gmdate('Ymd\THis\Z');
+
+        $signed = $this->signer->authorizationHeaders(
+            $method,
+            $uri,
+            $headers,
+            $payloadHash,
+            $amzDate,
+        );
+
+        try {
+            return $this->transport->send(
+                $method,
+                $this->scheme() . '://' . $this->hostHeader() . $uri,
+                $headers + $signed,
+                $body,
+            );
+        } catch (S3TransportFailure $failure) {
+            throw StorageAdapterException::transportFailure($failure->getMessage());
+        }
+    }
+
+    /** Virtual-hosted or path-style host header. */
+    private function hostHeader(): string
+    {
+        $host = $this->endpointHost !== ''
+            ? $this->endpointHost
+            : self::DEFAULT_ENDPOINT_REGION_PREFIX . $this->region . self::DEFAULT_ENDPOINT_SUFFIX;
+
+        return $this->pathStyle ? $host : $this->bucket . '.' . $host;
+    }
+
+    /** URI for the key: path-style carries the bucket in the path. */
+    private function uriOf(string $objectKey): string
+    {
+        $encodedKey = implode('/', array_map(
+            static fn (string $segment): string => rawurlencode($segment),
+            explode('/', $objectKey),
+        ));
+
+        return $this->pathStyle
+            ? '/' . rawurlencode($this->bucket) . '/' . $encodedKey
+            : '/' . $encodedKey;
+    }
+
+    /** Copy-source header value (path-style vs virtual-hosted). */
+    private function copySource(string $sourceKey): string
+    {
+        return $this->pathStyle
+            ? '/' . rawurlencode($this->bucket) . '/' . implode('/', array_map('rawurlencode', explode('/', $sourceKey)))
+            : '/' . $this->bucket . '/' . implode('/', array_map('rawurlencode', explode('/', $sourceKey)));
+    }
+
+    private function scheme(): string
+    {
+        return $this->useHttps ? 'https' : 'http';
+    }
+
+    private function assertWellFormedKey(string $objectKey): void
+    {
+        if (preg_match(self::KEY_PATTERN, $objectKey) !== 1) {
+            throw StorageAdapterException::malformedKey($objectKey);
+        }
+    }
+
+    private static function boolish(string $value): bool
+    {
+        $normalized = strtolower(trim($value));
+
+        return $normalized === '1' || $normalized === 'true' || $normalized === 'yes' || $normalized === 'on';
+    }
+}

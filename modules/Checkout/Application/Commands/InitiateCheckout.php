@@ -104,6 +104,14 @@ final class InitiateCheckout
             throw CartNotCheckable::allInactive();
         }
 
+        // Currency allowlist (owner decision 2026-12-22: IDR/USD): the
+        // marketplace-supported set is enforced server-side before a
+        // session can exist; a drifted/legacy cart row fails closed here
+        // instead of opening a checkout in an unusable currency.
+        if (! \Common\Money\SupportedCurrencies::isSupported($currency)) {
+            throw \Modules\Checkout\Domain\Exceptions\UnsupportedCheckoutCurrency::forCurrency($currency);
+        }
+
         $discount = CheckoutRules::DISCOUNT_MINOR_DEFAULT;
         $fee      = CheckoutRules::FEE_MINOR_DEFAULT;
         $tax      = CheckoutRules::TAX_MINOR_DEFAULT;
