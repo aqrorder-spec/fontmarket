@@ -20,6 +20,7 @@ use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
 use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
 use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Throwable;
 
@@ -132,6 +133,22 @@ final class CheckoutController extends Controller
 
             return redirect()->to('/checkout/' . $sessionRef)
                 ->with('error', $failure->getMessage());
+        } catch (GatewayUnavailable $refused) {
+            // session-17 P1 (regression lane caught this): the configured
+            // provider id has no registered adapter — the refusal can
+            // surface either at the PRE-ORDER preflight (translated inside
+            // the use case) or HERE, at the payment seam RESOLUTION
+            // (thrown while the confirm service itself is being built,
+            // before the use case runs — so no order row exists either
+            // way). Same buyer-safe vocabulary as the preflight refusal;
+            // the provider id and registry internals stay in the log lane.
+            log_message('error', '[checkout] payment seam refused for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $refused->getMessage(),
+            ]);
+
+            return redirect()->to('/checkout/' . $sessionRef)
+                ->with('error', PaymentRouteRefused::forUnavailableProvider()->getMessage());
         } catch (CouponNoLongerValid $refused) {
             // Loud refusal: the buyer removes the coupon and confirms again
             // — the price never changes silently (PRD §6.10).

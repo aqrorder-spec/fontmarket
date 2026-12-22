@@ -58,7 +58,12 @@
    no attempt row, session stays `initiated`, so a retry replays the
    SAME order (placement idempotency key) — never a second order. The
    provider's failure detail rides in `->reason()` for the log lane
-   only.
+   only. A third surface completes the set (caught by the session-17
+   regression lane): an unregistered provider id also refuses at the
+   payment seam RESOLUTION while the confirm service itself is built —
+   the controller translates that `GatewayUnavailable` to the same
+   buyer-safe provider-unavailable vocabulary; no order row exists in
+   that path either.
 7. **Idempotency preserved**: the preflight is deterministic and
    side-effect-free, so a replayed confirm behaves identically; the
    state-machine gate (initiated->confirmed) still fires first for
