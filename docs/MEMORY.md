@@ -582,3 +582,47 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
 - **RouteCollection assertions in unit tests**: keys are compiled regexes ('webhooks/payments/([^/]+)'), verb-scoped (getRoutes('GET'/'POST')), and getRoutes() with no verb resolves HTTPVerb='*' finding nothing in phpunit context — always assert per-verb.
 - **Wave-2 migration lessons (ADR-0028, 2026-12-23)**: (1) the tests lane runs DBPrefix='db_' — any hand-written cross-table SQL inside migrations must prefix-qualify table names ($this->db->DBPrefix), the query builder only auto-prefixes table names it controls; (2) SQLite's Forge REFUSES custom FK names — pass no name and both drivers converge on the auto name {DBPrefix}{table}_{column}_foreign, which down() can drop; (3) CI4 processIndexes auto-names keys {DBPrefix}{table}_{column} on BOTH drivers (keys from createTable are named differently: MySQLi bare column, SQLite prefixed-table_column — the settlement-invariants drop pattern); (4) SQLite cannot MODIFY columns — driver-branch type alignment (creator_applications.decided_by) is MySQL-only, SQLite FKs don't need type matching; (5) backfills run through the DOMAIN derivations (LedgerAccount::deriveAccountKey / LedgerTransaction::deriveSourceKey) so migration and repository writers share ONE format.
 - **Schema-contract manifest discipline**: adding/editing migrations requires the deliberate manifest update (fingerprints via git hash-object, column/unique/FK entries, counts) + the fixtures runner's count assertions — the gate fails closed otherwise, which is the point. MariaDB metadata normalizers live in normalizeDefault (narrowly scoped + extraction-fixture-tested).
+
+## Session 20 (2026-12-23, production-readiness remediation wave 3 — atomic & transaction foundation)
+
+- **Wave 3 executed in 7 logical commits + 1 docs commit** off `23de1e6` (waves 1+2 CI-green:
+  runs 51366126838 + 51366126789 re-verified by API before starting). ADR-0029 documents the
+  design; the wave-3 plan doc carries the REA re-verification of every finding.
+- **The reusable 3-state boundary is `Common\Tx\AtomicTransaction::run($context, $effects, ?$connection)`**:
+  effects-phase failures RETHROW THE ORIGINAL domain exception after rollback (that is why every
+  existing lane stayed green while the helper landed); only the transaction-mechanics arms are
+  typed (`TransactionFailure::notOpened/silentFailure/commitRefused/commitAmbiguous`). The
+  silent-failure arm is the point of the whole exercise: a flagged `transStatus()` used to be
+  committed silently; now it rolls back loudly.
+- **CI4 nested-transaction semantics matter for the design**: inner `transBegin()` returns true
+  and only the OUTERMOST commit/rollback acts — so the helper must be the ONLY boundary of a
+  command; `SettlePaymentSucceeded` keeps its own protocol (the succeeded webhook lane is NOT
+  wrapped).
+- **PAY-001's stable key = the session's own initiation idempotency key** (22-char base62 fits
+  `payment_attempts.idempotency_key` VARCHAR(191)); one session = one order = one payment
+  attempt; a confirm retry after a step-10 failure replays the SAME attempt. The pre-wave-3
+  `OpaqueId::generate()` per burst was the double-provider-session defect.
+- **MySQL REPEATABLE READ bites count-then-write claims**: a plain consistent read keeps the
+  transaction's snapshot and MISSES a parallel claim's committed row — the coupon claim's counts
+  are LOCKING reads (`SELECT ... FOR UPDATE` reads the latest committed state); on SQLite they
+  degrade to plain counts (storage-level serialization).
+- **CAS discipline**: status writes carry `WHERE status = expected` + `affectedRows() > 0` →
+  bool; every in-memory fake mirrors the conditional so unit lanes assert the semantics.
+  `model->builder()->where(...)->update()` + `db()->affectedRows()` is the CI4 recipe
+  (`Model::update()` swallows the affected-row signal).
+- **Model `$allowedFields` silently DROPS new columns** — the refunds provider column cost an
+  hour of "provider empty" mystery until the model's allowlist was checked; on insert the
+  row simply lacked the column value. Check `$allowedFields` BEFORE suspecting the migration.
+- **Test-isolation gotchas re-learned**: (1) in-memory fakes are NOT transactional — a
+  throwing outbox inside the helper leaves the fake's state touched; the DB-side rollback is
+  proven by real-connection lanes (re-stage or assert on the DB); (2) partial phpunit
+  invocations can fail on cross-lane shared-DB dependencies (user rows) that the full-suite
+  order seeds — run the FULL suite before believing a regression.
+- **The MySQL 8.4 concurrency suite still rides the settlement protocol only**; the new locks
+  (webhook-row, payout-request, coupon claim) are exercised on the SQLite lane through
+  lock-hook fakes; their MySQL behavior is the same FOR UPDATE discipline CI already proves.
+- **Final-class lesson (third strike)**: test fakes declared `final` cannot be extended by
+  anonymous class doubles — prefer interface-implementing doubles or non-final fakes
+  (SpyCouponRedemptionRecorder vs a fresh interface double; InMemory* kept non-final where
+  subclassing was plausible).
+
