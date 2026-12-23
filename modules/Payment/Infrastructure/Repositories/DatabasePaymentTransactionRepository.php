@@ -112,6 +112,34 @@ final class DatabasePaymentTransactionRepository implements PaymentTransactionRe
         );
     }
 
+    /**
+     * F-04 refund-cap serialization anchor (mirrors the attempt-row lock
+     * pattern): MySQL/InnoDB executes the projection SELECT with
+     * FOR UPDATE — every refund entry point (manual command, refund
+     * webhook) blocks here until the concurrent refund writer commits,
+     * then re-reads the cumulative refunded/reserved total against the
+     * canonical state. Non-MySQLi drivers (the SQLite test lane) take
+     * the plain in-transaction re-read.
+     */
+    public function lockForUpdate(int $transactionId): ?PaymentTransaction
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($transactionId);
+        }
+
+        $compiled = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('id', $transactionId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : \Modules\Payment\Domain\Entities\PaymentTransaction::fromRow($row);
+    }
+
     public function markVerified(int $transactionId, string $providerTxnId, string $verifiedAt): void
     {
         $this->model->update($transactionId, [

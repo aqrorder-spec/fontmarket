@@ -106,6 +106,7 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
         private readonly string $providerId,
         private readonly ?PaymentGatewayStatus $status,
         private readonly ?VerifiedPaymentEvent $event,
+        private readonly ?RefundGatewayResult $refundResult = null,
     ) {
     }
 
@@ -143,7 +144,10 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
 
     public function refund(RefundGatewayRequest $request): RefundGatewayResult
     {
-        throw new LogicException('settle_child.php never refunds.');
+        // F-04 (financial P0 wave): the refund mode's scripted provider
+        // verdict; every other mode never reaches a refund call.
+        return $this->refundResult
+            ?? throw new LogicException('settle_child.php has no scripted refund result.');
     }
 }
 
@@ -312,6 +316,63 @@ try {
                 'duplicate'          => $outcome->duplicate,
                 'intakeDuplicateKeys' => $webhookEvents->intakeDuplicateKeys,
             ], 0);
+        })(),
+        'refund' => (static function () use ($args): void {
+            // F-04 (financial P0 wave): the REAL manual refund command
+            // driven on this child's own MySQL connection — the
+            // serialized reservation boundary is the thing the parent
+            // races two of these against.
+            $gateway = new ChildScriptedGateway(
+                'fake',
+                null,
+                null,
+                new RefundGatewayResult(
+                    refundId: (string) ($args['providerRefundId'] ?? ('RFK-CHILD-' . uniqid('', true))),
+                    status: (string) ($args['gatewayStatus'] ?? 'processed'),
+                    rawStatus: 'processed',
+                ),
+            );
+
+            $refund = new \Modules\Payment\Application\Commands\ProcessRefund(
+                OrderSeamProvider::orderSnapshotQuery(),
+                OrderSeamProvider::orderStatusMutation(),
+                $gateway,
+                DatabaseProvider::paymentTransactionRepository(),
+                DatabaseProvider::refundRepository(),
+                service('outbox'),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            try {
+                $view = $refund->handle(
+                    (int) ($args['actorId'] ?? 9),
+                    (int) ($args['orderId'] ?? 0),
+                    (int) ($args['amountMinor'] ?? 0),
+                    (string) ($args['reason'] ?? 'concurrency child'),
+                );
+
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'refund',
+                    'status'   => $view->status,
+                    'refundRef' => $view->refundRef,
+                ], 0);
+            } catch (\Modules\Payment\Domain\Exceptions\RefundNotPossible $refused) {
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'refund',
+                    'status'   => 'refused',
+                    'reason'   => $refused->getMessage(),
+                ], 0);
+            } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable $unavailable) {
+                emit([
+                    'ok'       => false,
+                    'mode'     => 'refund',
+                    'status'   => 'unavailable',
+                    'error'    => $unavailable->getMessage(),
+                ], 1);
+            }
         })(),
         'expire' => (static function () use ($args): void {
             // F-02 (financial P0 wave): the order-expiry sweep's two

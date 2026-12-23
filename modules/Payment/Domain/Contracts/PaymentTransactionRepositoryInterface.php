@@ -34,6 +34,20 @@ interface PaymentTransactionRepositoryInterface
     public function findVerifiedForOrder(int $orderId): ?PaymentTransaction;
 
     /**
+     * F-04 (financial P0 wave): THE refund-cap serialization anchor —
+     * re-read the payment transaction row LOCKED FOR UPDATE inside the
+     * caller's open transaction. Every refund entry point (manual
+     * command, refund webhook, reconciliation) locks THIS row first and
+     * re-reads the cumulative refunded/reserved total inside the same
+     * boundary, so two distinct refund operations can never both pass
+     * the remaining-balance check.
+     *
+     * MUST be called inside an open transaction; null when the row
+     * vanished.
+     */
+    public function lockForUpdate(int $transactionId): ?PaymentTransaction;
+
+    /**
      * pending -> verified (guarded upstream through TransitionGuard by
      * the application command); stamps provider_txn_id + verified_at.
      */

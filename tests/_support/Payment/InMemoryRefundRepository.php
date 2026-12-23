@@ -76,6 +76,27 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         return array_reverse($scoped);
     }
 
+    /**
+     * F-04 (financial P0 wave): the OPEN refund reservations of a
+     * payment transaction (requested|approved), oldest first — the
+     * webhook lane's convergence lookup.
+     *
+     * @return list<\Modules\Payment\Domain\Entities\Refund>
+     */
+    public function findOpenForTransaction(int $paymentTransactionId): array
+    {
+        $open = array_values(array_filter(
+            $this->rows,
+            static fn (\Modules\Payment\Domain\Entities\Refund $refund): bool =>
+                (int) $refund->paymentTransactionId === $paymentTransactionId
+                && in_array($refund->statusValue(), ['requested', 'approved'], true),
+        ));
+
+        usort($open, static fn ($a, $b): int => ($a->id ?? 0) <=> ($b->id ?? 0));
+
+        return $open;
+    }
+
     public function refundedTotalMinorFor(int $paymentTransactionId): int
     {
         $reserved = 0;

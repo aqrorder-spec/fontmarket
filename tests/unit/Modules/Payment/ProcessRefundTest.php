@@ -174,6 +174,98 @@ final class ProcessRefundTest extends TestCase
         $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds());
     }
 
+    // ----------------------------------------------------------------
+    // F-04 (financial P0 wave): the serialized refund-cap reservation
+    // ----------------------------------------------------------------
+
+    /**
+     * Seed an OPEN manual refund reservation (the shape a concurrent
+     * refund operation leaves behind — requested, provider refund id
+     * not yet recorded).
+     */
+    private function seedOpenReservation(int $amountMinor): int
+    {
+        return $this->refunds->insert(\Modules\Payment\Domain\Entities\Refund::request(
+            refundRef: 'RF-' . str_pad((string) random_int(1, 999999999), 22, '0', STR_PAD_LEFT),
+            paymentTransactionId: $this->verifiedTransactionId,
+            orderId: self::ORDER_ID,
+            amountMinor: $amountMinor,
+            currency: 'USD',
+            provider: 'fake',
+            reason: 'in-flight concurrent refund',
+            actorId: 9,
+        ));
+    }
+
+    public function testAnInFlightReservationConsumesTheCapEvenUnprocessed(): void
+    {
+        // A concurrent refund operation reserved 3000 (requested, not yet
+        // processed); a SECOND refund of 2000 would push the cumulative
+        // reservation past the captured 4500 — refused inside the
+        // serialized boundary, provider never called.
+        $this->seedOpenReservation(3000);
+
+        try {
+            $this->command()->handle(9, self::ORDER_ID, 2000, 'second');
+            $this->fail('The over-cap refund must be refused against the in-flight reservation.');
+        } catch (RefundNotPossible $refused) {
+            $this->assertStringContainsString('refunded', $refused->getMessage());
+        }
+
+        // Nothing new was reserved.
+        $this->assertCount(1, $this->refunds->rows);
+    }
+
+    public function testTwoRefundsThatFitUnderTheCapBothSucceed(): void
+    {
+        // 2500 + 2000 == 4500: the second sees the first's reservation
+        // and still fits the unrefunded remainder exactly.
+        $this->seedOpenReservation(2500);
+
+        $view = $this->command()->handle(9, self::ORDER_ID, 2000, 'fits');
+
+        $this->assertSame('processed', $view->status);
+        $this->assertCount(2, $this->refunds->rows);
+        $this->assertSame(4500, $this->refunds->refundedTotalMinorFor($this->verifiedTransactionId));
+    }
+
+    public function testTransportFailureKeepsTheReservationOpen(): void
+    {
+        // The provider call fails AFTER the reservation was durably
+        // committed — an ambiguous outcome (e.g. a timeout) never
+        // releases capacity; the row stays 'requested' (conservative:
+        // over-reservation is safe, under-reservation is not).
+        $command = new ProcessRefund(
+            $this->orders,
+            $this->orderStatus,
+            new FailingRefundGateway(),
+            $this->transactions,
+            $this->refunds,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(),
+        );
+
+        try {
+            $command->handle(9, self::ORDER_ID, 1000, 'ambiguous');
+            $this->fail('The transport failure must surface.');
+        } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable) {
+        }
+
+        $open = $this->refunds->findOpenForTransaction($this->verifiedTransactionId);
+
+        $this->assertCount(1, $open, 'The reservation stays OPEN — an ambiguous provider outcome never releases capacity.');
+        $this->assertSame('requested', $open[0]->statusValue());
+
+        // And the held reservation still consumes the cap for a later
+        // refund that would over-commit.
+        try {
+            $this->command()->handle(9, self::ORDER_ID, self::TOTAL_MINOR, 'would over-commit');
+            $this->fail('The held reservation must still bound later refunds.');
+        } catch (RefundNotPossible) {
+        }
+    }
+
     public function testTheOriginalVerifiedTransactionStandsUntouched(): void
     {
         $this->command()->handle(9, self::ORDER_ID, 1000, 'partial');
@@ -237,5 +329,42 @@ final class ProcessRefundTest extends TestCase
         $second = $this->command()->handle(9, self::ORDER_ID, 2000, 'the remainder');
 
         $this->assertSame('processed', $second->status);
+    }
+}
+
+/**
+ * F-04 lane double: a gateway whose refund transport ALWAYS fails (the
+ * ambiguous-outcome posture — reservation stays open).
+ */
+final class FailingRefundGateway implements \Modules\Payment\Domain\Contracts\PaymentGatewayInterface
+{
+    public function provider(): string
+    {
+        return 'fake';
+    }
+
+    public function createPayment(\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function capture(string $providerReference, string $idempotencyKey): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function verifyWebhook(\Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook $webhook): \Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function refund(\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult
+    {
+        throw new \RuntimeException('provider refund transport failed (ambiguous)');
+    }
+
+    public function statusFor(string $providerReference): ?\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        return null;
     }
 }

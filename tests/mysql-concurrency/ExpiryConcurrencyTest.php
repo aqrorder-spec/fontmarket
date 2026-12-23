@@ -92,7 +92,7 @@ final class ExpiryConcurrencyTest extends MysqlConcurrencyTestCase
 
         $succeededEvents = db()->table('outbox_events')
             ->where('event_name', 'payment.succeeded')
-            ->where('payload', 'LIKE', '%' . $orderNumber . '%')
+            ->like('payload', $orderNumber)
             ->countAllResults();
         $this->assertSame(0, $succeededEvents, 'No payment.succeeded event for an ineligible order.');
     }

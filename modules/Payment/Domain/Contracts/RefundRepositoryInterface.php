@@ -52,6 +52,18 @@ interface RefundRepositoryInterface
      * is NOT 'rejected' (requested/approved/processed rows reserve the
      * money; a rejection releases its reservation).
      */
+    /**
+     * F-04 (financial P0 wave): the OPEN refund reservations of a payment
+     * transaction (status requested|approved — the in-flight manual
+     * operations whose provider refund id is not yet recorded). The
+     * webhook lane converges a provider-confirmed movement onto its
+     * matching open manual operation instead of creating a competing
+     * second reservation for the same money.
+     *
+     * @return list<Refund> oldest first
+     */
+    public function findOpenForTransaction(int $paymentTransactionId): array;
+
     public function refundedTotalMinorFor(int $paymentTransactionId): int;
 
     /**

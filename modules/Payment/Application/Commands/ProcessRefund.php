@@ -24,6 +24,7 @@ use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\OrderNotPayable;
 use Modules\Payment\Domain\Exceptions\RefundNotPossible;
+use Throwable;
 use Common\Tx\AtomicTransaction;
 
 /**
@@ -37,24 +38,36 @@ use Common\Tx\AtomicTransaction;
  *   2. require the order's VERIFIED payment transaction (the refund
  *      moves money the provider actually captured — the original row
  *      is never rewritten or deleted);
- *   3. bound the amount: 1..paid total AND cumulative — the sum of
- *      every non-rejected refund of this transaction plus the new
- *      amount may not exceed the paid total (over-refunds throw
- *      RefundNotPossible — audit PAY-002, wave 3);
- *   4. insert the refunds row (status 'requested', 'RF-'+OpaqueId) in
- *      its own three-valued-commit transaction with the
- *      'finance.refund_requested' audit row;
- *   5. call the provider OUTSIDE any DB transaction
- *      (gateway->refund on the original provider_txn_id);
- *   6. settle the refund row in a SECOND DB transaction:
+ *   3. F-04 (financial P0 wave) — the SERIALIZED reservation boundary:
+ *      ONE AtomicTransaction locks the payment-transaction row FOR
+ *      UPDATE (the shared refund-cap anchor EVERY refund entry point
+ *      uses — manual command, refund webhook, reconciliation),
+ *      re-reads the cumulative refunded+reserved total INSIDE the
+ *      boundary, enforces the cap (the new refund must fit the
+ *      unrefunded remainder of the paid total), and inserts the
+ *      refund row (status 'requested' = the RESERVATION) with the
+ *      'finance.refund_requested' audit row — two concurrent refund
+ *      operations can never both pass the remaining-balance check;
+ *   4. call the provider OUTSIDE any DB transaction
+ *      (gateway->refund on the original provider_txn_id); a transport
+ *      failure leaves the reservation OPEN (the conservative posture:
+ *      an ambiguous outcome — e.g. a timeout — never releases capacity;
+ *      over-reservation is safe, under-reservation is not; a DEFINITIVE
+ *      provider rejection releases through the 'rejected' terminal
+ *      transition in step 6, and reconciliation/manual rejection can
+ *      release exactly once);
+ *   5. settle the refund row in a SECOND DB transaction:
  *        'processed' -> requested -> processed + processed_at +
  *          provider_refund_id + markRefundPartial/markRefundFull by
  *          amount vs paid total + finance.refund_processed outbox
- *          event + 'finance.refund_processed' audit row;
+ *          event + 'finance.refund_processed' audit row (a row already
+ *          processed by a converging webhook settles as a no-op — one
+ *          refund operation, one movement, never two rows);
  *        'approved'  -> requested -> approved +
  *          finance.refund_approved event + audit row (the money
  *          movement closes later through a refund_processed webhook);
- *        anything else -> requested -> rejected (terminal, audited).
+ *        anything else -> requested -> rejected (terminal, audited —
+ *          the reservation releases exactly once).
  *
  * Permission note (frozen-seam contract): the FINANCE_REFUNDS_PROCESS
  * permission check belongs to the CALLING surface — the future Admin
@@ -109,35 +122,29 @@ final class ProcessRefund
 
         $paidTotalMinor = (int) ($order['total_minor'] ?? 0);
 
-        // (2) Verified transaction precondition (PAY-007).
+        // (2) Verified transaction precondition (PAY-007). The row read
+        // here is ADVISORY (id + shape); the SERIALIZED re-read inside
+        // the reservation boundary below is the authority.
         $transaction = $this->transactions->findVerifiedForOrder($orderId);
 
         if ($transaction === null) {
             throw RefundNotPossible::forMissingTransaction($orderId);
         }
 
-        // (3) Amount bounds + CUMULATIVE-refund bound (audit PAY-002,
-        //     wave 3): every non-rejected refund of this transaction
-        //     reserves the money; the new refund must fit in the REMAINING
-        //     unrefunded slice of the paid total — two parallel partial
-        //     refunds can never jointly exceed what was paid.
-        $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
-
         if ($amountMinor <= 0 || $amountMinor > $paidTotalMinor) {
             throw RefundNotPossible::forAmount($amountMinor, $paidTotalMinor);
         }
 
-        if ($amountMinor + $refundedMinor > $paidTotalMinor) {
-            throw RefundNotPossible::forCumulativeOverRefund($amountMinor, $refundedMinor, $paidTotalMinor);
-        }
-
         $reason = $reason === '' ? null : substr($reason, 0, 191);
 
-        // (4) Refund row as a SEPARATE movement (own boundary); the
-        // provider is the parent transaction's — the refund moves money
-        // through the SAME provider the settlement used (PAY-002 wave 3:
-        // the composite UNIQUE (provider, provider_refund_id) backs
-        // provider-side refund idempotency).
+        // (3) F-04 — the SERIALIZED reservation boundary: lock the
+        // payment-transaction row (the shared refund-cap anchor), re-read
+        // the cumulative refunded+reserved total INSIDE, enforce the cap,
+        // and insert the refund row (requested = the reservation) — all
+        // inside ONE three-valued-commit transaction. Two concurrent
+        // refund operations for the same payment serialize here: the
+        // loser sees the winner's reservation in the re-read and is
+        // refused — the cap can never be exceeded under concurrency.
         $refund = Refund::request(
             refundRef: 'RF-' . OpaqueId::generate(),
             paymentTransactionId: (int) $transaction->id,
@@ -151,7 +158,26 @@ final class ProcessRefund
 
         $refundId = AtomicTransaction::run(
             'refunds#' . $refund->refundRef,
-            function () use ($refund, $actorUserId, $orderId, $amountMinor, $transaction): int {
+            function () use ($refund, $actorUserId, $orderId, $amountMinor, $transaction, $paidTotalMinor): int {
+                // The cap anchor: the payment transaction row, locked.
+                $locked = $this->transactions->lockForUpdate((int) $transaction->id);
+
+                if ($locked === null || $locked->statusValue() !== 'verified') {
+                    throw RefundNotPossible::forMissingTransaction($orderId);
+                }
+
+                // The cumulative bound against the CANONICAL state:
+                // every non-rejected refund row (requested | approved |
+                // processed) is a reservation against the paid total —
+                // a concurrent operation's uncommitted/committed row
+                // is visible here because its writer held this same
+                // anchor lock while inserting.
+                $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+
+                if ($amountMinor + $refundedMinor > $paidTotalMinor) {
+                    throw RefundNotPossible::forCumulativeOverRefund($amountMinor, $refundedMinor, $paidTotalMinor);
+                }
+
                 $insertedId = $this->refunds->insert($refund);
 
                 $this->audit->record(
@@ -193,6 +219,9 @@ final class ProcessRefund
     /**
      * Settlement: refund status transition + order-side mutation +
      * outbox event + audit row, all inside ONE database transaction.
+     * A row already closed by a CONVERGING refund webhook (the same
+     * provider movement confirmed while our provider call was in flight)
+     * settles as a no-op — one refund operation, one movement, never two.
      */
     private function settle(
         int $refundId,
@@ -210,18 +239,41 @@ final class ProcessRefund
             default     => RefundStatus::REJECTED,
         };
 
-        TransitionGuard::assert(
-            $refund->statusValue(),
-            $to->value,
-            RefundStatus::MAP,
-            'refunds#' . (string) $refundId,
-        );
-
-        $processedAt = $to === RefundStatus::PROCESSED ? $this->clock->nowString() : null;
-
         return AtomicTransaction::run(
             'refunds#' . (string) $refundId,
-            function () use ($refundId, $refund, $orderId, $amountMinor, $paidTotalMinor, $currency, $providerRefundId, $to, $processedAt): RefundView {
+            function () use ($refundId, $refund, $orderId, $amountMinor, $paidTotalMinor, $currency, $providerRefundId, $to): RefundView {
+                // F-04 convergence re-read: a refund webhook for the SAME
+                // provider movement may have closed this row while our
+                // provider call was in flight — the canonical row decides,
+                // never the in-memory copy.
+                $current = $this->refunds->find($refundId) ?? $refund;
+
+                if ($current->statusValue() === $to->value) {
+                    log_message(
+                        'info',
+                        '[payment] refund {ref} already settled as "{status}" by a converging webhook; the manual settle is a no-op.',
+                        ['ref' => $refund->refundRef, 'status' => $to->value],
+                    );
+
+                    return new RefundView(
+                        refundId: $refundId,
+                        refundRef: $refund->refundRef,
+                        orderId: $orderId,
+                        amountMinor: $amountMinor,
+                        currency: $currency,
+                        status: $to->value,
+                        processedAt: $current->processedAt,
+                    );
+                }
+
+                TransitionGuard::assert(
+                    $current->statusValue(),
+                    $to->value,
+                    RefundStatus::MAP,
+                    'refunds#' . (string) $refundId,
+                );
+
+                $processedAt = $to === RefundStatus::PROCESSED ? $this->clock->nowString() : null;
                 $this->refunds->updateStatus($refundId, $to, $providerRefundId, $processedAt);
 
                 if ($to === RefundStatus::PROCESSED) {

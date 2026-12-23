@@ -475,6 +475,116 @@ final class ProcessWebhookTest extends TestCase
     // refund_processed (PAY-007)
     // ----------------------------------------------------------------
 
+    /**
+     * The verified payment transaction of the order (refund lane basis).
+     */
+    private function verifiedTransactionFor(int $attemptId): int
+    {
+        return $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'fake',
+            providerTxnId: 'ftxn-paid-1',
+            providerEventId: 'evt-paid-1',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+    }
+
+    /**
+     * F-04 (financial P0 wave): an in-flight manual refund reservation
+     * (requested, provider refund id not yet recorded).
+     */
+    private function seedOpenManualRefund(int $transactionId, int $amountMinor): int
+    {
+        return $this->refunds->insert(\Modules\Payment\Domain\Entities\Refund::request(
+            refundRef: 'RF-' . str_pad((string) random_int(1, 999999999), 22, '0', STR_PAD_LEFT),
+            paymentTransactionId: $transactionId,
+            orderId: self::ORDER_ID,
+            amountMinor: $amountMinor,
+            currency: 'USD',
+            provider: 'fake',
+            reason: 'manual refund in flight',
+            actorId: 9,
+        ));
+    }
+
+    public function testRefundWebhookConvergesOntoTheInFlightManualRefundOperation(): void
+    {
+        $attemptId = $this->openAttempt();
+        $txnId = $this->verifiedTransactionFor($attemptId);
+
+        // The manual refund (1000) is in flight — requested, no provider
+        // refund id yet — when the provider's refund_processed webhook
+        // confirms the SAME money movement.
+        $manualRefundId = $this->seedOpenManualRefund($txnId, 1000);
+
+        $webhook = $this->webhook([
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-conv-1',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed);
+
+        // ONE row — the webhook CONVERGED onto the manual operation, never
+        // a competing second reservation for the same money.
+        $this->assertCount(1, $this->refunds->rows);
+
+        $refund = reset($this->refunds->rows);
+
+        $this->assertSame($manualRefundId, (int) $refund->id, 'The webhook closed the MANUAL operation.');
+        $this->assertSame(RefundStatus::PROCESSED, $refund->status);
+        $this->assertSame('ftxn-refund-conv-1', $refund->providerRefundId);
+    }
+
+    public function testRefundWebhookWithAMismatchedOpenReservationBooksItsOwnMovement(): void
+    {
+        $attemptId = $this->openAttempt();
+        $txnId = $this->verifiedTransactionFor($attemptId);
+
+        // A DIFFERENT amount is in flight — not the same money movement.
+        $this->seedOpenManualRefund($txnId, 999);
+
+        $webhook = $this->webhook([
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-own-1',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed);
+        $this->assertCount(2, $this->refunds->rows, 'A genuinely distinct movement books its own row.');
+    }
+
+    public function testRefundWebhookCapCountsInFlightReservations(): void
+    {
+        $attemptId = $this->openAttempt();
+        $txnId = $this->verifiedTransactionFor($attemptId);
+
+        // An in-flight manual refund already reserved 4000 of the 4500;
+        // a webhook reporting another 1000 would over-commit — recorded
+        // only, no state change (the serialized cap re-read inside the
+        // payment-transaction lock sees the reservation).
+        $this->seedOpenManualRefund($txnId, 4000);
+
+        $webhook = $this->webhook([
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-cap-1',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertCount(1, $this->refunds->rows, 'The over-cap webhook booked nothing.');
+        $this->assertSame('requested', reset($this->refunds->rows)->statusValue());
+    }
+
     public function testRefundProcessedWebhookBooksASeparateRefundMovement(): void
     {
         $attemptId = $this->openAttempt();

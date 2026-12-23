@@ -86,6 +86,16 @@ final class InMemoryPaymentTransactionRepository implements PaymentTransactionRe
         return $latest;
     }
 
+    /**
+     * F-04 lane support: no physical row lock exists in-memory — the
+     * re-read inside the caller's transaction is the whole protocol
+     * here (the Database repository takes the real InnoDB FOR UPDATE).
+     */
+    public function lockForUpdate(int $transactionId): ?PaymentTransaction
+    {
+        return $this->find($transactionId);
+    }
+
     public function findVerifiedForAttempt(int $attemptId): ?PaymentTransaction
     {
         $latest = null;

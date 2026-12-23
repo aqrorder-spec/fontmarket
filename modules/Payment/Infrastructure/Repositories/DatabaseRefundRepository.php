@@ -90,6 +90,36 @@ final class DatabaseRefundRepository implements RefundRepositoryInterface
      * lookup — runs inside the caller's open transaction so the MySQL
      * locking reads around it serialize the bound.
      */
+    /**
+     * F-04 (financial P0 wave): the OPEN refund reservations of a
+     * payment transaction (requested|approved) — the in-flight manual
+     * operations whose provider refund id is not yet recorded. The
+     * webhook lane converges a provider-confirmed movement onto its
+     * matching open manual operation instead of creating a competing
+     * second reservation for the same money.
+     *
+     * @return list<\Modules\Payment\Domain\Entities\Refund> oldest first
+     */
+    public function findOpenForTransaction(int $paymentTransactionId): array
+    {
+        $rows = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('payment_transaction_id', $paymentTransactionId)
+            ->whereIn('status', [
+                \Modules\Payment\Domain\Enums\RefundStatus::REQUESTED->value,
+                \Modules\Payment\Domain\Enums\RefundStatus::APPROVED->value,
+            ])
+            ->orderBy('id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): \Modules\Payment\Domain\Entities\Refund =>
+                \Modules\Payment\Domain\Entities\Refund::fromRow($row),
+            $rows,
+        );
+    }
+
     public function refundedTotalMinorFor(int $paymentTransactionId): int
     {
         $row = $this->builder()

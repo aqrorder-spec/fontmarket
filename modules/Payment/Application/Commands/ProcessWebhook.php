@@ -559,15 +559,35 @@ final class ProcessWebhook
             return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
         }
 
-        // PAY-006/PAY-002 (wave 3): the refund lane runs inside ONE
-        // three-valued-commit boundary — webhook-row lock (serializes a
-        // parallel delivery of the SAME event), movement-replay pre-check
-        // (the composite UNIQUE (provider, provider_refund_id) backs it
-        // physically), and the cumulative refund bound, all against the
+        // PAY-006/PAY-002 (wave 3) + F-04 (financial P0 wave): the refund
+        // lane runs inside ONE three-valued-commit boundary —
+        // PAYMENT-TRANSACTION ROW LOCK FIRST (the shared refund-cap
+        // anchor every refund entry point serializes on — documented lock
+        // order: payment transaction row, then webhook row), webhook-row
+        // lock (serializes a parallel delivery of the SAME event),
+        // movement-replay pre-check (the composite UNIQUE (provider,
+        // provider_refund_id) backs it physically), manual-operation
+        // convergence (an in-flight manual refund for the same money
+        // closes its row instead of creating a competing second
+        // reservation), and the cumulative refund bound — all against the
         // canonical state.
         return AtomicTransaction::run(
             'payment_webhook_events#' . $webhookEventId,
             function () use ($webhookEventId, $event, $orderId, $paidTotalMinor, $transaction): WebhookOutcome {
+                // (0) F-04: the refund-cap anchor. The payment transaction
+                // row locks FIRST — a concurrent manual refund (or another
+                // webhook refund) holds this same lock while inserting its
+                // reservation, so the cumulative re-read below can never
+                // miss it.
+                $lockedTransaction = $this->transactions->lockForUpdate((int) $transaction->id);
+
+                if ($lockedTransaction === null) {
+                    throw new \RuntimeException(sprintf(
+                        'payment_transactions#%d vanished between lookup and the refund lane.',
+                        (int) $transaction->id,
+                    ));
+                }
+
                 // (a) Webhook-row serialization (PAY-006): a parallel
                 // delivery of this event that already dispositioned it
                 // lands here as a duplicate — ZERO effects re-run.
@@ -622,26 +642,57 @@ final class ProcessWebhook
                     return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
                 }
 
-                // The refund is a SEPARATE movement (PAY-007): own row, own
-                // reference; the verified transaction is never rewritten.
-                // The provider is the transaction's (PAY-002 wave 3
-                // namespacing).
-                $refund = Refund::request(
-                    refundRef: 'RF-' . OpaqueId::generate(),
-                    paymentTransactionId: (int) $transaction->id,
-                    orderId: $orderId,
-                    amountMinor: $event->amountMinor,
-                    currency: $event->currency,
-                    provider: $transaction->provider,
-                    reason: self::REFUND_REASON,
-                    actorId: null,
-                );
+                // F-04 (financial P0 wave) — CONVERGENCE: an in-flight
+                // manual refund (status requested/approved, provider
+                // refund id not yet recorded) for the SAME amount is the
+                // SAME money movement this webhook confirms — close ITS
+                // row (one refund operation, one reservation, never two
+                // competing rows for one provider movement).
+                $converged = null;
 
-                $refundId = $this->refunds->insert($refund);
+                foreach ($this->refunds->findOpenForTransaction((int) $transaction->id) as $open) {
+                    if ((int) $open->amountMinor === $event->amountMinor) {
+                        $converged = $open;
+                        break;
+                    }
+                }
 
-                // requested -> processed (provider-confirmed money movement).
+                if ($converged !== null) {
+                    log_message(
+                        'info',
+                        '[payment] refund_processed webhook for order #{id} converges onto the open manual refund {ref} (same amount {amount}).',
+                        ['id' => $orderId, 'ref' => $converged->refundRef, 'amount' => $event->amountMinor],
+                    );
+
+                    $refundId  = (int) $converged->id;
+                    $refundRef = $converged->refundRef;
+                } else {
+                    // The refund is a SEPARATE movement (PAY-007): own row, own
+                    // reference; the verified transaction is never rewritten.
+                    // The provider is the transaction's (PAY-002 wave 3
+                    // namespacing).
+                    $refund = Refund::request(
+                        refundRef: 'RF-' . OpaqueId::generate(),
+                        paymentTransactionId: (int) $transaction->id,
+                        orderId: $orderId,
+                        amountMinor: $event->amountMinor,
+                        currency: $event->currency,
+                        provider: $transaction->provider,
+                        reason: self::REFUND_REASON,
+                        actorId: null,
+                    );
+
+                    $refundId  = $this->refunds->insert($refund);
+                    $refundRef = $refund->refundRef;
+                }
+
+                // -> processed (provider-confirmed money movement). The
+                // guard runs against the row's ACTUAL current state (a
+                // converged manual row may be requested OR approved).
+                $fromStatus = $converged !== null ? $converged->statusValue() : RefundStatus::REQUESTED->value;
+
                 TransitionGuard::assert(
-                    RefundStatus::REQUESTED->value,
+                    $fromStatus,
                     RefundStatus::PROCESSED->value,
                     RefundStatus::MAP,
                     'refunds#' . (string) $refundId,
@@ -673,7 +724,7 @@ final class ProcessWebhook
                 $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
 
                 $this->outbox->append(new RefundProcessed(
-                    $refund->refundRef,
+                    $refundRef,
                     $orderId,
                     $event->amountMinor,
                     $event->currency,
@@ -685,7 +736,7 @@ final class ProcessWebhook
                     'refund',
                     $refundId,
                     [
-                        'refund_ref'    => $refund->refundRef,
+                        'refund_ref'    => $refundRef,
                         'order_id'      => $orderId,
                         'amount_minor'  => $event->amountMinor,
                         'currency'      => $event->currency,
