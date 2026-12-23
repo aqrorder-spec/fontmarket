@@ -127,4 +127,26 @@ final class InMemoryCouponRepository implements CouponRepositoryInterface
 
         return $count;
     }
+    // ------------------------------------------------------------------
+    // MKT-001 (wave 3) claim seams — the unit lane serializes nothing
+    // (storage is the in-memory array; the claim re-check semantics are
+    // what the lanes exercise).
+    // ------------------------------------------------------------------
+
+    public function lockForUpdate(int $couponId): ?Coupon
+    {
+        return $this->find($couponId);
+    }
+
+    public function countGlobalRedemptionsForUpdate(int $couponId): int
+    {
+        return $this->countGlobalRedemptions($couponId);
+    }
+
+    public function countUserRedemptionsForUpdate(int $couponId, int $userId): int
+    {
+        return $this->countUserRedemptions($couponId, $userId);
+    }
+
+
 }

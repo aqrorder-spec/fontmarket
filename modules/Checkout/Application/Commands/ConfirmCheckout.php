@@ -37,6 +37,7 @@ use Modules\Payment\Domain\Exceptions\UnsupportedCurrency;
 use Modules\Promotion\Application\Contracts\CartPromotionInterface;
 use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
+use Modules\Promotion\Domain\Exceptions\CouponExhausted;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 
 /**
@@ -336,7 +337,16 @@ final class ConfirmCheckout
                 }
 
                 if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
-                    $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
+                    try {
+                        $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
+                    } catch (CouponExhausted $exhausted) {
+                        // MKT-001 (wave 3): the claim re-verified the limits
+                        // INSIDE this boundary and a concurrent confirm took
+                        // the last slot — the whole boundary rolls back and
+                        // the buyer gets the SAME loud confirm-time refusal
+                        // vocabulary (never a silent price change).
+                        throw CouponNoLongerValid::fromClaimExhaustion($exhausted);
+                    }
                 }
 
                 $this->outbox->append(new CheckoutConfirmed(

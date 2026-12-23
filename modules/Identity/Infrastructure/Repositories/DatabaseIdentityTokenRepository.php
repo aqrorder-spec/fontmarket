@@ -48,17 +48,21 @@ final class DatabaseIdentityTokenRepository implements IdentityTokenRepositoryIn
         return $row === null ? null : IdentityToken::fromRow($row);
     }
 
-    public function markConsumed(int $id, string $consumedAt): void
+    public function markConsumed(int $id, string $consumedAt): bool
     {
         if ($id <= 0) {
-            return;
+            return false;
         }
 
-        $ok = $this->model->update($id, ['consumed_at' => $consumedAt]);
+        // AUTH-001 (wave 3): atomic single-use consumption — the UPDATE
+        // carries `WHERE consumed_at IS NULL`, so exactly ONE of two
+        // parallel requests with the same token lands the consumption.
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('consumed_at', null)
+            ->update(['consumed_at' => $consumedAt]);
 
-        if (! $ok) {
-            throw new \RuntimeException('identity_tokens consumption update failed.');
-        }
+        return $this->model->db()->affectedRows() > 0;
     }
 
     public function deletePending(int $userId, string $purpose): void

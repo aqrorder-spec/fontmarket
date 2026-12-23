@@ -80,6 +80,7 @@ final class Services
             'couponRedemptionRecorder',
             static fn (): CouponRedemptionRecorderInterface => new RecordCouponRedemption(
                 self::couponRedemptionRepository(),
+                self::couponRepository(),
             ),
         );
 

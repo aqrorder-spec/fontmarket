@@ -51,6 +51,35 @@ interface CouponRepositoryInterface
     /** Live global redemption count for usage_limit_global. */
     public function countGlobalRedemptions(int $couponId): int;
 
+    /**
+     * Coupon-row serialization point (audit MKT-001, wave 3): re-read the
+     * coupon row LOCKED FOR UPDATE inside the CALLER'S open database
+     * transaction (the checkout confirm boundary). On MySQL/InnoDB the
+     * claim re-checks below serialize against every concurrent claim on
+     * the same coupon; the SQLite lane degrades to a plain re-read
+     * (storage-level serialization already holds there).
+     *
+     * MUST be called inside an open transaction; returns null when the
+     * row vanished.
+     */
+    public function lockForUpdate(int $couponId): ?Coupon;
+
+    /**
+     * Cumulative usage count under the claim lock (audit MKT-001, wave 3):
+     * a LOCKING read (SELECT ... FOR UPDATE on MySQLi) so the count sees
+     * the LATEST committed redemptions — a plain consistent read under
+     * MySQL REPEATABLE READ would keep the transaction's stale snapshot
+     * and miss a parallel claim's committed row. The SQLite lane
+     * degrades to the plain count.
+     */
+    public function countGlobalRedemptionsForUpdate(int $couponId): int;
+
+    /**
+     * Per-user usage count under the claim lock (audit MKT-001, wave 3) —
+     * the locking-read twin of countUserRedemptions.
+     */
+    public function countUserRedemptionsForUpdate(int $couponId, int $userId): int;
+
     /** Live per-buyer redemption count for usage_limit_per_user. */
     public function countUserRedemptions(int $couponId, int $userId): int;
 }

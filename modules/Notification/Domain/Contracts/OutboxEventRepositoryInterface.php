@@ -30,8 +30,18 @@ interface OutboxEventRepositoryInterface
      */
     public function findDue(int $limit, DateTimeImmutable $now): array;
 
-    /** Claim a row for this drain pass (lease = crash-recovery deadline). */
-    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void;
+    /**
+     * Claim a row for this drain pass (lease = crash-recovery deadline) —
+     * an ATOMIC claim (audit OUT-001, wave 3): the UPDATE is conditional on
+     * the row still being claimable (status 'pending', or 'processing'
+     * with an ELAPSED lease) and reports its affected-row count. Two
+     * drains scanning the same due row: exactly one claim lands; the
+     * loser gets false and SKIPS the row this pass (never republishes
+     * under a foreign claim).
+     *
+     * @return bool true when this drain claimed the row
+     */
+    public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool;
 
     /** Publish succeeded — terminal. */
     public function markProcessed(int $id): void;

@@ -35,9 +35,12 @@ interface IdentityTokenRepositoryInterface
 
     /**
      * Marks a row consumed ('now' passed in by the caller — clock stays
-     * injectable). No-op for an unknown id.
+     * injectable) — an ATOMIC single-use consumption (audit AUTH-001,
+     * wave 3): the UPDATE is conditional on `consumed_at IS NULL`; zero
+     * affected rows -> false, a parallel request already consumed this
+     * token (the caller treats false as "token no longer usable").
      */
-    public function markConsumed(int $id, string $consumedAt): void;
+    public function markConsumed(int $id, string $consumedAt): bool;
 
     /**
      * Deletes every UNCONSUMED row for the (user, purpose) — the

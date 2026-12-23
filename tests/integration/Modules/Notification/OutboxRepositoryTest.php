@@ -126,7 +126,7 @@ final class OutboxRepositoryTest extends TestCase
     {
         $id = $this->events->insert($this->newOutboxRow('OE-lifecycle-1'));
 
-        $this->events->markProcessing($id, new DateTimeImmutable('2026-12-18 12:05:00'));
+        $this->assertTrue($this->events->claim($id, new DateTimeImmutable('2026-12-18 12:00:00'), new DateTimeImmutable('2026-12-18 12:05:00')));
 
         $claimed = $this->events->findById($id);
 

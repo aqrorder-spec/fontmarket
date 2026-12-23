@@ -46,8 +46,13 @@ final class VerifyEmail
 
         $now = $this->clock->now()->format('Y-m-d H:i:s');
 
-        // Single use: consume this row and sweep every other pending row.
-        $this->tokens->markConsumed($token->id, $now);
+        // Single use, ATOMICALLY (audit AUTH-001, wave 3): exactly ONE of
+        // two parallel verification requests lands the consumption.
+        if (! $this->tokens->markConsumed($token->id, $now)) {
+            return false;
+        }
+
+        // Winner's sweep: every other pending row is superseded.
         $this->tokens->deletePending($token->userId, IdentityTokenPolicy::PURPOSE_EMAIL_VERIFY);
 
         $profile = $this->profiles->findByUserId($token->userId);

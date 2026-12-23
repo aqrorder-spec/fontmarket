@@ -61,20 +61,30 @@ final class InMemoryDownloadGrantRepository implements DownloadGrantRepositoryIn
         return $grant->withIdentity($id, (string) $row['created_at'], (string) $row['updated_at']);
     }
 
-    public function markRedeemed(int $id, \DateTimeImmutable $at): void
+    public function markRedeemed(int $id, \DateTimeImmutable $at): bool
     {
-        if (isset($this->rows[$id])) {
-            $this->rows[$id]['status'] = GrantStatus::REDEEMED->value;
-            $this->rows[$id]['updated_at'] = $at->format('Y-m-d H:i:s');
+        // DEL-001 (wave 3): atomic redemption — only an ISSUED grant moves.
+        if (! isset($this->rows[$id]) || $this->rows[$id]['status'] !== GrantStatus::ISSUED->value) {
+            return false;
         }
+
+        $this->rows[$id]['status']     = GrantStatus::REDEEMED->value;
+        $this->rows[$id]['updated_at'] = $at->format('Y-m-d H:i:s');
+
+        return true;
     }
 
-    public function markExpired(int $id, \DateTimeImmutable $at): void
+    public function markExpired(int $id, \DateTimeImmutable $at): bool
     {
-        if (isset($this->rows[$id])) {
-            $this->rows[$id]['status'] = GrantStatus::EXPIRED->value;
-            $this->rows[$id]['updated_at'] = $at->format('Y-m-d H:i:s');
+        // DEL-001 (wave 3): the lazy expiry never overwrites a redemption.
+        if (! isset($this->rows[$id]) || $this->rows[$id]['status'] !== GrantStatus::ISSUED->value) {
+            return false;
         }
+
+        $this->rows[$id]['status']     = GrantStatus::EXPIRED->value;
+        $this->rows[$id]['updated_at'] = $at->format('Y-m-d H:i:s');
+
+        return true;
     }
 
     public function countIssuedSince(int $entitlementId, \DateTimeImmutable $since): int

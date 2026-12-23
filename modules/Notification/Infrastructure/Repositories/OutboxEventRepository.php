@@ -69,12 +69,33 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
         );
     }
 
-    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void
+    public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
     {
-        $this->mutate($id, [
-            'status'          => OutboxStatus::Processing->value,
-            'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
-        ]);
+        // OUT-001 (wave 3): the ATOMIC claim — conditional on the row
+        // still being due (pending, or processing with an elapsed lease),
+        // exactly mirroring findDue's window; zero affected rows means
+        // another drain claimed it first (or the row completed).
+        $nowString = $now->format('Y-m-d H:i:s');
+
+        $this->db->table('outbox_events')
+            ->where('id', $id)
+            ->groupStart()
+                ->where('status', OutboxStatus::Pending->value)
+                ->orGroupStart()
+                    ->where('status', OutboxStatus::Processing->value)
+                    ->groupStart()
+                        ->where('next_attempt_at', null)
+                        ->orWhere('next_attempt_at <=', $nowString)
+                    ->groupEnd()
+                ->groupEnd()
+            ->groupEnd()
+            ->update([
+                'status'          => OutboxStatus::Processing->value,
+                'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
+                'updated_at'      => $this->clock->now()->format('Y-m-d H:i:s'),
+            ]);
+
+        return $this->db->affectedRows() > 0;
     }
 
     public function markProcessed(int $id): void

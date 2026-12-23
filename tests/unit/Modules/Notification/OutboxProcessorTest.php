@@ -148,7 +148,7 @@ final class OutboxProcessorTest extends TestCase
 
         // Simulate a crashed drain: the row was claimed with a lease that has
         // since elapsed.
-        $this->events->markProcessing($id, new DateTimeImmutable('2026-12-18 11:00:00'));
+        $this->events->claim($id, new DateTimeImmutable('2026-12-18 10:59:00'), new DateTimeImmutable('2026-12-18 11:00:00'));
 
         $this->assertSame(1, $this->processor()->process(10));
         $this->assertSame(1, $seen);
@@ -183,6 +183,55 @@ final class OutboxProcessorTest extends TestCase
             payload: $payload,
             status: OutboxStatus::Pending,
             attempts: $attempts,
+        ));
+    }
+
+    // ----------------------------------------------------------------
+    // OUT-001 (wave 3): the atomic claim — a lost claim skips the row
+    // ----------------------------------------------------------------
+
+    public function testARowClaimedByAnotherDrainIsSkippedNotRepublished(): void
+    {
+        $seen = 0;
+
+        $this->dispatcher->subscribe('order.created', static function () use (&$seen): void {
+            $seen++;
+        });
+
+        $id = $this->appendRow('order.created', ['order_id' => 1]);
+
+        // Another drain claimed the row between our findDue scan and our
+        // claim attempt (its lease still holds): our claim returns false
+        // and the row is SKIPPED this pass — never republished under a
+        // foreign claim.
+        $this->assertTrue($this->events->claim(
+            $id,
+            new DateTimeImmutable('2026-12-18 12:00:00'),
+            new DateTimeImmutable('2026-12-18 12:05:00'),
+        ));
+
+        // Our pass: the row still shows due to OUR scan snapshot, but the
+        // claim refuses it (the other drain's lease holds).
+        $this->assertSame(0, $this->processor()->process(10));
+        $this->assertSame(0, $seen, 'The subscriber never fires under a foreign claim.');
+
+        // The row is still processing under the OTHER drain's lease.
+        $this->assertSame(OutboxStatus::Processing, $this->events->findById($id)?->status);
+        $this->assertSame('2026-12-18 12:05:00', $this->events->findById($id)?->nextAttemptAt);
+    }
+
+    public function testACompletedRowIsNeverReclaimed(): void
+    {
+        $id = $this->appendRow('order.created', ['order_id' => 1]);
+
+        $this->events->markProcessed($id);
+
+        // A processed row is terminal: the claim refuses it even though a
+        // stale scan snapshot still holds it.
+        $this->assertFalse($this->events->claim(
+            $id,
+            new DateTimeImmutable('2026-12-18 12:00:00'),
+            new DateTimeImmutable('2026-12-18 12:05:00'),
         ));
     }
 }

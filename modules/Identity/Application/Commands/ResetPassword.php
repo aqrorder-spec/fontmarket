@@ -67,8 +67,15 @@ final class ResetPassword
 
         $now = $this->clock->now()->format('Y-m-d H:i:s');
 
-        // Single use: consume this row and sweep every other pending row.
-        $this->tokens->markConsumed($token->id, $now);
+        // Single use, ATOMICALLY (audit AUTH-001, wave 3): the conditional
+        // consumption lands for exactly ONE of two parallel requests with
+        // the same token — the loser reports the token as unusable (the
+        // password change already happened through the winner).
+        if (! $this->tokens->markConsumed($token->id, $now)) {
+            return false;
+        }
+
+        // Winner's sweep: every other pending row is superseded.
         $this->tokens->deletePending($userId, IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
 
         $this->audit->record('identity.password_reset_completed', 'user', $userId, []);

@@ -127,4 +127,66 @@ final class DatabaseCouponRepository implements CouponRepositoryInterface
             ->get()
             ->getRowArray()['n'] ?? 0;
     }
+
+    public function lockForUpdate(int $couponId): ?Coupon
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($couponId);
+        }
+
+        $compiled = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('id', $couponId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : Coupon::fromRow($row);
+    }
+
+    /**
+     * Locking counts (audit MKT-001, wave 3): SELECT ... FOR UPDATE over
+     * the redemption ledger — reads the LATEST committed state (bypassing
+     * the REPEATABLE READ snapshot) and takes the range locks that
+     * serialize a parallel claim's insert into the same coupon range.
+     */
+    public function countGlobalRedemptionsForUpdate(int $couponId): int
+    {
+        return (int) $this->lockingCount(
+            $this->redemptions->builder()
+                ->select('COUNT(*) AS n')
+                ->where('coupon_id', $couponId),
+        );
+    }
+
+    public function countUserRedemptionsForUpdate(int $couponId, int $userId): int
+    {
+        return (int) $this->lockingCount(
+            $this->redemptions->builder()
+                ->select('COUNT(*) AS n')
+                ->where('coupon_id', $couponId)
+                ->where('buyer_id', $userId),
+        );
+    }
+
+    /**
+     * @return int|numeric-string the count under the lock (plain re-read off MySQLi)
+     */
+    private function lockingCount(\CodeIgniter\Database\BaseBuilder $builder): int
+    {
+        $db = $this->redemptions->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            $row = $builder->get()->getRowArray();
+
+            return (int) ($row['n'] ?? 0);
+        }
+
+        $row = $db->query($builder->getCompiledSelect() . ' FOR UPDATE')->getRowArray();
+
+        return (int) ($row['n'] ?? 0);
+    }
 }

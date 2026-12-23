@@ -192,8 +192,10 @@ final class ConfirmCheckoutCouponTest extends TestCase
         return $initiate->handle(self::BUYER);
     }
 
-    private function confirm(FakeCartPromotion $promotion): ConfirmCheckout
-    {
+    private function confirm(
+        FakeCartPromotion $promotion,
+        ?\Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface $recorder = null,
+    ): ConfirmCheckout {
         return new ConfirmCheckout(
             $this->sessions,
             new StubProductPricingQuery([
@@ -223,7 +225,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
             $this->authorizer(),
             $this->outbox,
             $promotion,
-            $this->recorder,
+            $recorder ?? $this->recorder,
         );
     }
 
@@ -258,5 +260,45 @@ final class ConfirmCheckoutCouponTest extends TestCase
         return Authorizer::forActor(
             $this->actorContext(self::BUYER, ['buyer'], [Permissions::CHECKOUT_EXECUTE]),
         );
+    }
+
+    // ----------------------------------------------------------------
+    // MKT-001 (wave 3): the claim-time exhaustion — the buyer gets the
+    // SAME loud confirm-time refusal when a concurrent confirm takes the
+    // last coupon slot inside the boundary.
+    // ----------------------------------------------------------------
+
+    public function testAClaimExhaustedCouponSurfacesTheLoudRefusal(): void
+    {
+        $view = $this->initiate();
+        $this->attachCoupon($view->sessionRef);
+
+        $promotion = new FakeCartPromotion([
+            new CouponEvaluation(5, 'SAVE10', 450, [], 'percentage', 10),
+        ]);
+
+        // The recorder double that plays the CLAIM's refusal (MKT-001, wave
+        // 3): the seam contract throws CouponExhausted from inside the
+        // confirm boundary — the real recorder does this when the locking
+        // counts find the last slot taken (CouponClaimTest).
+        $exhaustedRecorder = new class () implements \Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface {
+            public array $calls = [];
+
+            public function record(\Modules\Promotion\Application\DTO\CouponEvaluation $evaluation, int $orderId, int $buyerId): void
+            {
+                $this->calls[] = ['order' => $orderId, 'buyer' => $buyerId];
+
+                throw \Modules\Promotion\Domain\Exceptions\CouponExhausted::globalExhausted();
+            }
+        };
+
+        try {
+            $this->confirm($promotion, $exhaustedRecorder)->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('The claim-time exhaustion must surface the loud buyer-safe refusal.');
+        } catch (\Modules\Checkout\Domain\Exceptions\CouponNoLongerValid $refused) {
+            self::assertStringContainsString('global_exhausted', $refused->getMessage());
+            self::assertStringContainsString('remove it and confirm again', $refused->getMessage());
+        }
     }
 }

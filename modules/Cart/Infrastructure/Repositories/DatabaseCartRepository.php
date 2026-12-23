@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Modules\Cart\Infrastructure\Repositories;
 
+use CodeIgniter\Database\BaseBuilder;
 use Common\Time\Clock;
 use DateTimeImmutable;
 use Modules\Cart\Domain\Contracts\CartRepositoryInterface;
@@ -79,13 +80,14 @@ final class DatabaseCartRepository implements CartRepositoryInterface
 
     public function deleteOlderThan(DateTimeImmutable $before, int $limit): int
     {
-        $limit = max(1, $limit);
+        $limit    = max(1, $limit);
+        $cutoff   = $before->format('Y-m-d H:i:s');
 
         // Bounded id selection under the STRICT cutoff — fresh carts
         // (updated_at >= cutoff) are never candidates.
         $rows = $this->model->builder()
             ->select('id')
-            ->where('updated_at <', $before->format('Y-m-d H:i:s'))
+            ->where('updated_at <', $cutoff)
             ->orderBy('updated_at', 'ASC')
             ->orderBy('id', 'ASC')
             ->limit($limit)
@@ -101,20 +103,33 @@ final class DatabaseCartRepository implements CartRepositoryInterface
             return 0;
         }
 
-        // Two write statements (items, then carts — FK RESTRICT order):
-        // one transaction, rollback on failure (spec: transStart/
-        // transComplete for multi-write).
+        // Two write statements (items, then carts — FK RESTRICT order)
+        // inside one transaction, rollback on failure — AND the cutoff
+        // is RE-CHECKED at delete time (audit CART-001, wave 3): a cart
+        // touched between the scan and the delete (its updated_at moved
+        // past the cutoff) is REFRESHED, not stale — the delete-time
+        // re-selection drops it from the deletion scope, so a live cart
+        // is never deleted out from under its buyer. The DELETE
+        // statements carry the same predicate as defense-in-depth.
         $db = db_connect();
         $db->transStart();
 
         try {
-            $db->table('cart_items')
-                ->whereIn('cart_id', $cartIds)
-                ->delete();
+            $staleIds = $this->staleCartIds($cartIds, $before);
 
-            $db->table('carts')
-                ->whereIn('id', $cartIds)
-                ->delete();
+            if ($staleIds !== []) {
+                $db->table('cart_items')
+                    ->whereIn('cart_id', static fn (BaseBuilder $builder) => $builder
+                        ->select('id')
+                        ->from('carts')
+                        ->whereIn('id', $staleIds))
+                    ->delete();
+
+                $db->table('carts')
+                    ->whereIn('id', $staleIds)
+                    ->where('updated_at <', $cutoff)
+                    ->delete();
+            }
 
             $db->transComplete();
         } catch (\Throwable $failure) {
@@ -123,6 +138,35 @@ final class DatabaseCartRepository implements CartRepositoryInterface
             throw $failure;
         }
 
-        return count($cartIds);
+        return count($staleIds);
+    }
+
+    /**
+     * The cutoff re-check seam (audit CART-001, wave 3): which of the
+     * candidate cart ids are STILL stale under the cutoff. Used by
+     * deleteOlderThan to report the true count and directly provable in
+     * the drift lane (a refreshed cart drops out of the scope).
+     *
+     * @param list<int> $candidateIds
+     *
+     * @return list<int> the ids still older than the cutoff
+     */
+    public function staleCartIds(array $candidateIds, DateTimeImmutable $before): array
+    {
+        if ($candidateIds === []) {
+            return [];
+        }
+
+        $rows = $this->model->builder()
+            ->select('id')
+            ->whereIn('id', $candidateIds)
+            ->where('updated_at <', $before->format('Y-m-d H:i:s'))
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): int => (int) $row['id'],
+            $rows,
+        );
     }
 }

@@ -57,11 +57,18 @@ final class OutboxProcessor
         foreach ($this->events->findDue($limit, $this->clock->now()) as $event) {
             $id = (int) $event->id;
 
-            // Claim with a lease: crash recovery re-selects the row later.
-            $leaseUntil = $this->clock->now()->modify(
+            // ATOMIC claim with a lease (audit OUT-001, wave 3): exactly
+            // one drain wins a scanned row — a lost claim skips the row
+            // this pass (never republishes under a foreign claim); crash
+            // recovery re-selects the row once the lease elapses.
+            $now        = $this->clock->now();
+            $leaseUntil = $now->modify(
                 sprintf('+%d seconds', NotificationRules::PROCESSING_LEASE_SECONDS),
             );
-            $this->events->markProcessing($id, $leaseUntil);
+
+            if (! $this->events->claim($id, $now, $leaseUntil)) {
+                continue;
+            }
 
             try {
                 $replayed = ReplayedDomainEvent::fromOutboxEvent($event);

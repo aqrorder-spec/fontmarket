@@ -32,11 +32,25 @@ interface DownloadGrantRepositoryInterface
      */
     public function insert(DownloadGrant $grant): DownloadGrant;
 
-    /** issued -> redeemed transition persistence (guarded by the caller). */
-    public function markRedeemed(int $id, \DateTimeImmutable $at): void;
+    /**
+     * issued -> redeemed transition persistence — an ATOMIC redemption
+     * (audit DEL-001, wave 3): the UPDATE is conditional on `status =
+     * 'issued'`; zero affected rows -> false, a parallel redemption (or
+     * the lazy expiry) already moved the grant and the caller surfaces
+     * the typed transition failure. Guarded upstream by the caller.
+     *
+     * @return bool true when this call moved the grant
+     */
+    public function markRedeemed(int $id, \DateTimeImmutable $at): bool;
 
-    /** issued -> expired transition persistence (guarded by the caller). */
-    public function markExpired(int $id, \DateTimeImmutable $at): void;
+    /**
+     * issued -> expired transition persistence — the same conditional
+     * discipline (a redemption that landed first is never overwritten by
+     * the lazy expiry sweep).
+     *
+     * @return bool true when this call moved the grant
+     */
+    public function markExpired(int $id, \DateTimeImmutable $at): bool;
 
     /**
      * Attempt-policy read: grants issued for the entitlement since the

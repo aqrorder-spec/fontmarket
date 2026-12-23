@@ -38,13 +38,17 @@ final class InMemoryIdentityTokenRepository implements IdentityTokenRepositoryIn
         return null;
     }
 
-    public function markConsumed(int $id, string $consumedAt): void
+    public function markConsumed(int $id, string $consumedAt): bool
     {
-        if ($id <= 0 || ! isset($this->rows[$id])) {
-            return;
+        // AUTH-001 (wave 3): atomic single-use consumption — a row already
+        // consumed (by a parallel request) refuses the second consumption.
+        if ($id <= 0 || ! isset($this->rows[$id]) || $this->rows[$id]->consumedAt !== null) {
+            return false;
         }
 
         $this->rows[$id]->consumedAt = $consumedAt;
+
+        return true;
     }
 
     public function deletePending(int $userId, string $purpose): void

@@ -348,4 +348,38 @@ final class DatabaseCartRepositoryTest extends TestCase
 
         return (int) db()->table('carts')->select('id')->where('user_id', $userId)->limit(1)->get()->getRowArray()['id'];
     }
+
+    public function testACartRefreshedBetweenScanAndDeleteIsNotDeleted(): void
+    {
+        // CART-001 (wave 3): the delete-time cutoff re-check — a cart
+        // scanned as stale but TOUCHED before the delete (its buyer added
+        // an item / the sweep raced a live session) drops out of the
+        // deletion scope: a live cart is never deleted out from under
+        // its buyer.
+        $staleCartId = $this->seedCart(30, 'USD', '2026-11-01 00:00:00');
+        [$productId, $optionId] = $this->stagedProduct('refreshed-drift');
+
+        db()->table('cart_items')->insert([
+            'cart_id'            => $staleCartId,
+            'product_id'         => $productId,
+            'license_option_id' => $optionId,
+            'quantity'           => 1,
+            'created_at'         => '2026-11-01 00:00:00',
+            'updated_at'         => '2026-11-01 00:00:00',
+        ]);
+
+        // The drift: the buyer's activity refreshes the cart's updated_at
+        // between the repository's scan and its delete-time re-check. The
+        // re-selection seam answers the honest stale set — the refreshed
+        // cart is gone from it.
+        db()->table('carts')->where('id', $staleCartId)->update(['updated_at' => self::CUTOFF]);
+
+        self::assertSame([], $this->carts->staleCartIds([$staleCartId], new DateTimeImmutable(self::CUTOFF)));
+
+        $deleted = $this->carts->deleteOlderThan(new DateTimeImmutable(self::CUTOFF), 100);
+
+        self::assertSame(0, $deleted, 'The refreshed cart is not stale anymore.');
+        self::assertSame(1, db()->table('carts')->where('id', $staleCartId)->countAllResults(), 'The live cart stands.');
+        self::assertSame(1, db()->table('cart_items')->where('cart_id', $staleCartId)->countAllResults(), 'Its items stand too.');
+    }
 }

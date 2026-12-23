@@ -77,20 +77,33 @@ final class DatabaseDownloadGrantRepository implements DownloadGrantRepositoryIn
         return $grant->withIdentity($id, $row['created_at'], $row['updated_at']);
     }
 
-    public function markRedeemed(int $id, \DateTimeImmutable $at): void
+    public function markRedeemed(int $id, \DateTimeImmutable $at): bool
     {
-        $this->model->update($id, [
-            'status'     => GrantStatus::REDEEMED->value,
-            'updated_at' => $at->format('Y-m-d H:i:s'),
-        ]);
+        // DEL-001 (wave 3): atomic redemption — `WHERE status = 'issued'`.
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('status', GrantStatus::ISSUED->value)
+            ->update([
+                'status'     => GrantStatus::REDEEMED->value,
+                'updated_at' => $at->format('Y-m-d H:i:s'),
+            ]);
+
+        return $this->model->db()->affectedRows() > 0;
     }
 
-    public function markExpired(int $id, \DateTimeImmutable $at): void
+    public function markExpired(int $id, \DateTimeImmutable $at): bool
     {
-        $this->model->update($id, [
-            'status'     => GrantStatus::EXPIRED->value,
-            'updated_at' => $at->format('Y-m-d H:i:s'),
-        ]);
+        // DEL-001 (wave 3): the lazy expiry never overwrites a redemption
+        // that landed first.
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('status', GrantStatus::ISSUED->value)
+            ->update([
+                'status'     => GrantStatus::EXPIRED->value,
+                'updated_at' => $at->format('Y-m-d H:i:s'),
+            ]);
+
+        return $this->model->db()->affectedRows() > 0;
     }
 
     public function countIssuedSince(int $entitlementId, \DateTimeImmutable $since): int

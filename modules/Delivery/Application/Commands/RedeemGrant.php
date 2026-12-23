@@ -81,7 +81,7 @@ final class RedeemGrant
                 sprintf('grant %s', $grantRef),
             );
 
-            $this->grants->markExpired((int) $grant->id, $now);
+            $this->grants->markExpired((int) $grant->id, $now); // DEL-001: false = a redemption landed first — fall through to the guard
 
             $this->events->append(DownloadEvent::record(
                 $grant->id,
@@ -104,7 +104,23 @@ final class RedeemGrant
             sprintf('grant %s', $grantRef),
         );
 
-        $this->grants->markRedeemed((int) $grant->id, $now);
+        // DEL-001 (wave 3): the ATOMIC redemption — the conditional write
+        // lands for exactly ONE of two parallel redeem requests; the
+        // loser re-reads the canonical state and the guard below surfaces
+        // the typed failure (the download already happened through the
+        // winner; a redemption never overwrites the row a second time).
+        if (! $this->grants->markRedeemed((int) $grant->id, $now)) {
+            $raced = $this->grants->findByRef($grantRef);
+
+            TransitionGuard::assert(
+                $raced?->status->value ?? GrantStatus::REDEEMED->value,
+                GrantStatus::REDEEMED->value,
+                GrantStatus::MAP,
+                sprintf('grant %s', $grantRef),
+            );
+
+            throw new \RuntimeException(sprintf('grant %s redemption was claimed by a parallel request.', $grantRef));
+        }
 
         $this->events->append(DownloadEvent::record(
             $grant->id,

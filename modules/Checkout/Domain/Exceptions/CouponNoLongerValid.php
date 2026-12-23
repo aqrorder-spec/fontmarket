@@ -26,4 +26,17 @@ final class CouponNoLongerValid extends DomainException
             $refused->reason,
         ));
     }
+
+    /**
+     * MKT-001 (wave 3): the claim-time exhaustion — the limits held at
+     * evaluation but a concurrent confirm took the last slot inside the
+     * confirm boundary; the buyer gets the same loud refusal.
+     */
+    public static function fromClaimExhaustion(\Modules\Promotion\Domain\Exceptions\CouponExhausted $exhausted): self
+    {
+        return new self(sprintf(
+            'Coupon no longer valid (%s) — remove it and confirm again.',
+            $exhausted->reason,
+        ));
+    }
 }

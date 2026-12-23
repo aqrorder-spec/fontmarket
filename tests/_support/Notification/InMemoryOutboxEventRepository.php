@@ -65,12 +65,31 @@ final class InMemoryOutboxEventRepository implements OutboxEventRepositoryInterf
         return $due;
     }
 
-    public function markProcessing(int $id, DateTimeImmutable $leaseUntil): void
+    public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
     {
-        $this->mutate($id, [
-            'status'          => OutboxStatus::Processing->value,
-            'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
-        ]);
+        // OUT-001 (wave 3): mirrors the SQL conditional claim.
+        if (! isset($this->rows[$id])) {
+            return false;
+        }
+
+        $row       = $this->rows[$id];
+        $nowString = $now->format('Y-m-d H:i:s');
+
+        $claimable = $row['status'] === OutboxStatus::Pending->value
+            || (
+                $row['status'] === OutboxStatus::Processing->value
+                && (($row['next_attempt_at'] ?? null) === null || (string) $row['next_attempt_at'] <= $nowString)
+            );
+
+        if (! $claimable) {
+            return false;
+        }
+
+        $this->rows[$id]['status']          = OutboxStatus::Processing->value;
+        $this->rows[$id]['next_attempt_at'] = $leaseUntil->format('Y-m-d H:i:s');
+        $this->rows[$id]['updated_at']      = $nowString;
+
+        return true;
     }
 
     public function markProcessed(int $id): void
