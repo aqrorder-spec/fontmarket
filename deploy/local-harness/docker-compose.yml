@@ -1,0 +1,84 @@
+# Local-integration harness (wave 4) — MinIO + ClamAV + Mailpit.
+#
+# Throwaway LOCAL drill infrastructure only (docs/runbooks/LOCAL-INTEGRATION-HARNESS.md):
+#   - MinIO: S3-compatible object storage on 127.0.0.1:9100 (console :9101)
+#   - ClamAV: clamd daemon on TCP 127.0.0.1:3310 (INSTREAM protocol — ADR-0023)
+#   - Mailpit: SMTP catch-all on 127.0.0.1:1025 (web UI :8025)
+#
+# NEVER a production posture: the credentials below are the vendors' local
+# development defaults, env-overridable, and exist only so the drills can
+# talk to the services. Production uses the owner-selected providers with
+# real credentials from the deployment secret store (ADR-0022/0023;
+# PRD §13.1 — no secrets in source control).
+#
+# Usage:
+#   docker compose -f deploy/local-harness/docker-compose.yml up -d
+#   docker compose -f deploy/local-harness/docker-compose.yml logs -f
+#   docker compose -f deploy/local-harness/docker-compose.yml down -v
+
+name: fontmarket-local-harness
+
+services:
+  minio:
+    image: minio/minio:latest
+    container_name: fontmarket-minio
+    command: server /data --address :9000 --console-address ":9001"
+    environment:
+      # LOCAL-ONLY development defaults (overridable via the shell); the
+      # app's real credentials never live in source control.
+      MINIO_ROOT_USER: ${FONTMARKET_HARNESS_MINIO_USER:-fontmarket-harness}
+      MINIO_ROOT_PASSWORD: ${FONTMARKET_HARNESS_MINIO_PASSWORD:-fontmarket-harness-secret}
+    ports:
+      - "127.0.0.1:9100:9000"   # S3 API (app endpoint)
+      - "127.0.0.1:9101:9001"   # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # One-shot bucket creator (the app expects asset.s3.bucket to exist).
+  createbuckets:
+    image: minio/mc:latest
+    container_name: fontmarket-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      FONTMARKET_HARNESS_MINIO_USER: ${FONTMARKET_HARNESS_MINIO_USER:-fontmarket-harness}
+      FONTMARKET_HARNESS_MINIO_PASSWORD: ${FONTMARKET_HARNESS_MINIO_PASSWORD:-fontmarket-harness-secret}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set harness http://minio:9000 \"$${FONTMARKET_HARNESS_MINIO_USER}\" \"$${FONTMARKET_HARNESS_MINIO_PASSWORD}\" &&
+      mc mb --ignore-existing harness/fontmarket-harness &&
+      mc anonymous set none harness/fontmarket-harness &&
+      echo 'harness bucket ready'
+      "
+
+  clamav:
+    image: clamav/clamav:latest
+    container_name: fontmarket-clamav
+    ports:
+      - "127.0.0.1:3310:3310"  # clamd TCP (INSTREAM — the adapter's default TCP port)
+    volumes:
+      - clamd-data:/var/lib/clamav
+    # freshclam + clamd both run in the official image; first start takes a
+    # minute while the signature DB downloads. The drill itself is the
+    # readiness check (a FAIL with "unreachable" means still booting).
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: fontmarket-mailpit
+    ports:
+      - "127.0.0.1:1025:1025"  # SMTP (no auth, catch-all)
+      - "127.0.0.1:8025:8025"  # web UI
+    environment:
+      # Everything is caught; nothing is relayed (MP_SMTP_ACCEPT_ANY + no relay).
+      MP_SMTP_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+
+volumes:
+  minio-data:
+  clamd-data:
