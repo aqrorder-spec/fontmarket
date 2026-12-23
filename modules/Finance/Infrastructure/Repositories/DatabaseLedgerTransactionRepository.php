@@ -47,13 +47,25 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
                 'payout_ref'                 => $transaction->payoutRef,
                 'kind'                       => $transaction->kind,
                 'currency'                   => $transaction->currency,
+                'source_key'                 => $transaction->sourceKey(),
                 'commission_config_snapshot' => $transaction->commissionConfigSnapshot === null
                     ? null
                     : json_encode($transaction->commissionConfigSnapshot, JSON_THROW_ON_ERROR),
                 'created_at'                 => $transaction->createdAt?->format('Y-m-d H:i:s') ?? $now,
             ]);
         } catch (\Throwable $e) {
-            throw new \RuntimeException('DEBUG txn-insert: ' . $e->getMessage(), 0, $e);
+            $db->transRollback();
+
+            // The nullable UNIQUE (source_key) rejects a racing duplicate
+            // business fact (settlement/refund-adjustment/payout re-append):
+            // surface it as the domain idempotency collision instead of a
+            // raw driver error.
+            throw new \RuntimeException(
+                'Ledger append rejected (duplicate business source for kind "' . $transaction->kind
+                . '" or insert failure): ' . $e->getMessage(),
+                0,
+                $e,
+            );
         }
 
         $transactionId = (int) $this->model->db->insertID();
@@ -76,7 +88,9 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
             try {
                 $this->entryModel->builder()->insertBatch($rows);
             } catch (\Throwable $e) {
-                throw new \RuntimeException('DEBUG entry-batch: ' . $e->getMessage(), 0, $e);
+                $db->transRollback();
+
+                throw new \RuntimeException('Ledger entry batch rejected: ' . $e->getMessage(), 0, $e);
             }
         }
 

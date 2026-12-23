@@ -27,6 +27,7 @@ final class LedgerTransactionModel extends Model
         'payout_ref',
         'kind',
         'currency',
+        'source_key',
         'commission_config_snapshot',
         'created_at',
     ];

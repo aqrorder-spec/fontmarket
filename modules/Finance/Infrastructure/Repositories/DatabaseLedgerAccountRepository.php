@@ -94,11 +94,15 @@ final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryIn
 
         $builder = $this->model->builder();
         $builder->insert([
-            'owner_type' => $ownerType,
-            'creator_id' => $creatorId,
-            'currency'   => $currency,
-            'created_at' => $now,
-            'updated_at' => $now,
+            'owner_type'  => $ownerType,
+            'creator_id'  => $creatorId,
+            'currency'    => $currency,
+            // ADR-0028 (FIN-SCHEMA-001): the non-null physical anchor of the
+            // (owner, creator, currency) identity — UNIQUE(account_key) backs
+            // the platform singleton per currency under races.
+            'account_key' => LedgerAccount::deriveAccountKey($ownerType, $creatorId, $currency),
+            'created_at'  => $now,
+            'updated_at'  => $now,
         ]);
 
         return new LedgerAccount(

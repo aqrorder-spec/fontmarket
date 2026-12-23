@@ -9,8 +9,16 @@ use DateTimeImmutable;
 /**
  * Ledger account: one row per (owner_type, creator_id, currency). Creator
  * accounts are lazily created by RecordOrderSettlement; the platform
- * account is a singleton per currency seeded lazily on first settlement
- * (domain-side enforced — the UNIQUE index ignores NULL creator_id rows).
+ * account is a singleton per currency seeded lazily on first settlement.
+ *
+ * ADR-0028 (audit FIN-SCHEMA-001): the physical singleton/uniqueness
+ * guarantee is `account_key` — the derived non-null key
+ * 'platform:{currency}' / 'creator:{id}:{currency}' with a UNIQUE
+ * index (MySQL UNIQUE ignores NULL creator_id rows, so the old
+ * (owner_type, creator_id, currency) index could not back the platform
+ * singleton). The repository writes the key on every insert; the
+ * domain-side guard remains the fast path, the index is the race
+ * backstop.
  *
  * @covers FIN-002
  */
@@ -27,6 +35,28 @@ final class LedgerAccount
         public readonly ?DateTimeImmutable $createdAt,
         public readonly ?DateTimeImmutable $updatedAt,
     ) {
+    }
+
+    /**
+     * Derived persistence anchor (ADR-0028): 'platform:{currency}' for
+     * the platform singleton rows, 'creator:{id}:{currency}' otherwise.
+     * The migration backfill and the repository insert share this exact
+     * format (integration tests pin the equivalence).
+     */
+    public function accountKey(): string
+    {
+        return self::deriveAccountKey($this->ownerType, $this->creatorId, $this->currency);
+    }
+
+    /**
+     * Shared derivation (also used by the repository writer and tests):
+     * the non-null physical anchor behind the UNIQUE index.
+     */
+    public static function deriveAccountKey(string $ownerType, ?int $creatorId, string $currency): string
+    {
+        return $creatorId === null
+            ? sprintf('platform:%s', $currency)
+            : sprintf('creator:%d:%s', $creatorId, $currency);
     }
 
     public function isCreator(): bool

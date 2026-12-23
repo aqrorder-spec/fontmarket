@@ -24,6 +24,7 @@ final class LedgerAccountModel extends Model
         'owner_type',
         'creator_id',
         'currency',
+        'account_key',
         'created_at',
         'updated_at',
     ];
