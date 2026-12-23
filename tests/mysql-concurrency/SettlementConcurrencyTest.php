@@ -220,14 +220,18 @@ final class SettlementConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertTrue($outA['processed']);
 
         // B wakes, inserts, hits the UNIQUE provider_event_id duplicate
-        // key — the re-read resolves the canonical row and the delivery
-        // finishes on the resume path: exactly ONE webhook row, ONE
-        // settlement, ONE paid transition.
+        // key — the re-read resolves the canonical row. Wave-3 PAY-006:
+        // the canonical row is ALREADY DISPOSITIONED (delivery A settled
+        // and stamped processed_at before B's re-read), so B closes as a
+        // CLEAN DUPLICATE — the re-check fires BEFORE any dispatch:
+        // exactly ONE webhook row, ONE settlement, ONE paid transition,
+        // zero re-run effects.
         $outB = $this->awaitChild($b, 'duplicate delivery');
 
         $this->assertTrue($outB['ok'] === true, 'S4 duplicate delivery failed: ' . json_encode($outB));
         $this->assertSame(1, (int) $outB['intakeDuplicateKeys'], 'The duplicate insert provably hit the UNIQUE anchor.');
-        $this->assertTrue($outB['processed']);
+        $this->assertFalse($outB['processed'], 'The already-dispositioned row never re-runs the dispatch.');
+        $this->assertTrue($outB['duplicate'], 'The racing re-delivery closes as a clean duplicate (PAY-006 wave 3).');
 
         $this->assertSame(1, $this->countRows('payment_webhook_events', ['provider_event_id' => 'WH-S4-1']));
         $this->assertSame(1, $this->countRows('payment_transactions', ['attempt_id' => $attemptId]));
