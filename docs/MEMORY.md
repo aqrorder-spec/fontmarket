@@ -626,3 +626,90 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   (SpyCouponRedemptionRecorder vs a fresh interface double; InMemory* kept non-final where
   subclassing was plausible).
 
+
+## Session 21 (2026-12-24, production-readiness remediation wave 4 — capture + settings + harness)
+
+- **The sandbox recycles between sessions: /home/z/php/bulk/php (static PHP
+  8.4.13) had to be RE-DOWNLOADED from dl.static-php.dev/static-php-cli/bulk
+  (php-8.4.13-cli-linux-x86_64.tar.gz) and composer re-installed
+  (composer.phar → /home/z/php/bin/composer, memory_limit raised via
+  php.ini). The repo + vendor are NOT in the sandbox — clone + composer
+  install restore the local lane. Baseline re-proven before ANY edit:
+  1356/5431 + 241/746 + fixtures PASS, exactly the recorded wave-3 gate.
+- **PAY-005 root cause (REA): the Orders-v2 flow REQUIRES the merchant
+  backend to POST /v2/checkout/orders/{id}/capture after buyer approval
+  — the codebase created sessions with intent=CAPTURE and nothing ever
+  captured: no capture, no PAYMENT.CAPTURE.COMPLETED webhook source,
+  reconciliation reading APPROVED (=pending) forever. The fix's shape:
+  one additive seam method (capture) + one application command
+  (CapturePendingPayment) routed through the SHARED settlement with the
+  synthetic anchor 'capture-<ref>' — a later real webhook still
+  short-circuits on its OWN anchor, so the webhook lane's idempotency
+  story is untouched.
+- **Declined captures close NO-EFFECT in the capture-on-return command
+  deliberately:** the PAYMENT.CAPTURE.DENIED webhook lane OWNS the
+  failed-lane state transitions (attempt-row lock + canonical re-read +
+  terminal FAILED + order payment_failed). Two serialized failure
+  writers for the same transition would be a divergence bug, not
+  redundancy — one writer per state transition, always.
+- **The loopback-http transport allowance is per-URL, not per-instance:**
+  CurlPayPalHttpTransport computes the cURL protocol mask per request
+  (CURLPROTO_HTTPS | CURLPROTO_HTTP only when the URL host is loopback);
+  a REMOTE plain-http URL is refused by the mask before any connection —
+  lane-proven (curl error "Protocol http disabled" mapped to the typed
+  PayPalTransportFailure). No constructor flag, no test-only class: the
+  security property is enforced by construction for every caller.
+- **phpunit's stat cache lies about file existence:** the fake-server
+  ready-marker poll MUST clearstatcache() every iteration — is_file()
+  answers the cached negative forever otherwise (the clamd lane already
+  knew this; the PayPal HTTP lane re-learned it).
+- **dirname depth arithmetic is the #1 standalone-file trap:** __DIR__ of
+  tests/unit/Modules/Payment needs THREE ups to reach tests/ — two gave
+  an empty realpath, which proc_open turned into "Could not open input
+  file:" with stderr discarded to /dev/null. Capture child stderr to a
+  real file during diagnosis; the clamd pattern (realpath + file
+  descriptors to /dev/null + .err self-log) is the proven shape.
+- **fread can over-read the HTTP header terminator:** a single fread may
+  deliver headers AND the start of the body; the excess bytes MUST be
+  carried into the body read (split on the FIRST "\r\n\r\n" and keep the
+  tail) — otherwise the body read blocks forever on already-consumed
+  bytes. The fake PayPal HTTP server hit this as a 5-second curl timeout
+  with 0 bytes received.
+- **Gateway adapters are now MEMOIZED per provider per process**
+  (DatabaseProvider::$gatewayMemo): per-COMMAND construction made the
+  fake's in-memory sandbox sessions effectively per-command — the
+  initiatePayment seam created a session the capture/sandbox/reconcile
+  seams could never find. The documented "in-memory (per-process)"
+  posture is now actually true.
+- **The settings are enforced through a consumer-owned policy seam** (SET-001):
+  Delivery owns DeliveryPolicyInterface; SettingsBackedDeliveryPolicy
+  resolves the Settings module's typed service per READ (execution-time,
+  cache-aside invalidated on write — a settings change takes effect
+  without a restart) with the DeliveryRules constants as the documented
+  fallback (settings outage degrades, never hard-fails the download
+  path). The financial TBDs stay unwired on purpose (DEC-010/DEC-008,
+  ADR-0027 posture) — TBD protection beats feature completeness.
+- **The maintenance filter is URI-pattern-wired in Config\Filters
+  (not per module route group):** CI4's $filters patterns need BOTH the
+  bare path and the 'path/*' form ('search' and 'search/*') — a bare
+  group route ('' inner) is not covered by 'search/*' alone. Settings-read
+  failure degrades to mode-OFF (logged): maintenance is an operator's
+  deliberate act, a broken store must not take the site down.
+- **PHPUnit 10.5's assertStringNotContainsStringIgnoringCase is FINAL** —
+  a helper with that name fatals at class load; use the built-in. Test
+  doubles for FINAL support fakes must implement the interface directly
+  (the FakeStorageAdapter is final — the corrupting double had to be
+  standalone; session-20's third strike, confirmed again).
+- **The fake HTTP server pattern (ready marker + journal + mode-scripted
+  argv + Connection: close) extends cleanly from clamd's INSTREAM to
+  HTTP/1.1** — the PayPal lane now drives the REAL cURL transport
+  (header assembly, status parse, timeout, failure mapping) over a real
+  socket; labeled MOCK, never live (EXTERNAL-INTEGRATION-PLAN tiers).
+- **Wave-4 evidence runs: 51397689987 @ adf92dc (batch A), 51400497915 +
+  51400497800 @ a18e158 (batch B), and 51402681023 @ 7d1ed6c (batch C —
+  green on MySQL 8.4: Tests 1401/5586 + Security 241/746 +
+  MysqlConcurrency 5/525 + migration gate chain + vite build; no
+  migrations in the batch, so the schema stays the matrix-verified
+  a18e158 schema — no separate matrix run applies) — ALL THREE batches
+  CI-green, wave 4 CLOSED** — every batch pushed only after its local
+  gate greened, per the client's batch-completion push rule.
