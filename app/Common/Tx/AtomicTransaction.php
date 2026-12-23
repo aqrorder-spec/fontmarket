@@ -71,20 +71,30 @@ final class AtomicTransaction
     {
         $db = $connection ?? db_connect();
 
+        // Only the boundary that OPENS the physical transaction may reset
+        // the strict-mode poison (P1-RF-01 CI-feedback). CI4's
+        // handleTransStatus() flips transStatus on ANY failed statement
+        // and NOTHING else resets it — in production the poisoned process
+        // dies at the request boundary, but a same-process bounded retry
+        // (an outbox-redelivery loop) would inherit the stale false flag
+        // and fail spuriously forever, so a REAL fresh BEGIN must start
+        // from a clean status. A NESTED no-op BEGIN (the depth-counter
+        // arm: raw-transBegin commands like SettlePaymentSucceeded calling
+        // MutateOrderStatus->AtomicTransaction inside) must NOT reset —
+        // it would wipe the OUTER transaction's already-flagged silent
+        // failure mid-flight and let a poisoned boundary commit (the S3
+        // masking regression, run 51453330849).
+        $depthBefore = $db->transDepth;
+
         if ($db->transBegin() === false) {
             // The boundary could not be opened: zero writes happened;
             // a typed failure, never a silent fallback to autocommit.
             throw TransactionFailure::notOpened($context);
         }
 
-        // A fresh boundary never inherits the strict-mode poison (P1-RF-01
-        // CI-feedback, run 51450559670): CI4's handleTransStatus() flips
-        // transStatus on ANY failed statement and NOTHING else resets it —
-        // in production the poisoned process dies at the request boundary,
-        // but a same-process bounded retry (an outbox-redelivery loop)
-        // would inherit the stale false flag and fail spuriously forever.
-        // A brand-new BEGIN starts from a clean status.
-        $db->resetTransStatus();
+        if ($depthBefore === 0) {
+            $db->resetTransStatus();
+        }
 
         // Phase marker: 'effects' until a commit is attempted; decides
         // the catch arm (rollback + original exception vs ambiguous

@@ -171,6 +171,83 @@ final class AtomicTransactionTest extends TestCase
         );
     }
 
+    // ----------------------------------------------------------------
+    // P1-RF-01 CI-feedback (runs 51450559670 + 51453330849): the
+    // strict-mode poison and the depth-aware reset discipline
+    // ----------------------------------------------------------------
+
+    public function testAFreshBoundaryDoesNotInheritTheStrictModePoison(): void
+    {
+        $db = db_connect();
+
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-3')->delete();
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-4')->delete();
+
+        // Poison the connection the strict-mode way: a silently failed
+        // statement inside an open transaction, then a rollback — nothing
+        // resets the flag, so a same-process retry (an outbox-redelivery
+        // loop) would fail spuriously forever without the boundary reset.
+        $db->transException(false);
+        $db->transBegin();
+        $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-3', 'poison.first'));
+        $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-3', 'poison.duplicate'));
+        $this->assertFalse($db->transStatus(), 'the duplicate unique insert poisons the transaction silently.');
+        $db->transRollback();
+        $this->assertFalse($db->transStatus(), 'strict mode: the poison survives the rollback.');
+        $db->transException(true);
+
+        // The REAL fresh boundary starts from a clean status and commits.
+        $result = AtomicTransaction::run(
+            'outbox_events#probe',
+            fn (): string => $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-4', 'probe.committed')) ? 'inserted' : 'failed',
+        );
+
+        $this->assertSame('inserted', $result);
+        $this->assertNotNull($db->table('outbox_events')->where('event_id', 'TXN-TEST-4')->get()->getRow());
+
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-4')->delete();
+    }
+
+    public function testANestedBoundaryDoesNotResetTheOuterTransactionPoison(): void
+    {
+        $db = db_connect();
+
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-5')->delete();
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-6')->delete();
+
+        // The SettlePaymentSucceeded shape: a RAW outer transaction whose
+        // duplicate insert already failed SILENTLY (poisoned transStatus),
+        // then a nested AtomicTransaction (MutateOrderStatus::markPaid)
+        // running inside it — the nested BEGIN must NOT wipe the outer
+        // poison, or the poisoned outer boundary would commit (the S3
+        // masking regression, run 51453330849 attempt 2).
+        $db->transException(false);
+        $db->transBegin();
+        $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-5', 'poison.first'));
+        $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-5', 'poison.duplicate'));
+        $this->assertFalse($db->transStatus());
+        $db->transException(true);
+
+        try {
+            AtomicTransaction::run(
+                'orders#nested',
+                fn (): string => $db->table('outbox_events')->insert($this->probeRow('TXN-TEST-6', 'nested.effect')) ? 'inserted' : 'failed',
+                $db,
+            );
+            $this->fail('the nested boundary must surface the outer poison as silentFailure.');
+        } catch (TransactionFailure $failure) {
+            $this->assertStringContainsString('failed silently', $failure->getMessage());
+        }
+
+        $this->assertFalse(
+            $db->transStatus(),
+            'the nested BEGIN must NOT reset the outer transaction poison (the S3 masking regression).',
+        );
+
+        $db->transRollback();
+        $db->table('outbox_events')->where('event_id', 'TXN-TEST-6')->delete();
+    }
+
     /**
      * @return array<string, mixed>
      */
