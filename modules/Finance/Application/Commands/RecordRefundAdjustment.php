@@ -253,7 +253,16 @@ final class RecordRefundAdjustment
 
         // (10) The entries: per-creator refund deltas (mirrored) + the
         // platform subsidy delta — one ledger transaction, same boundary.
-        $platform = $this->accounts->findOrCreatePlatformAccount($currency);
+        //
+        // P1-RF-01 CI-feedback (run 51450559670): the accounts resolve
+        // through the IDENTITY LOCKING reads (latest committed state, not
+        // the pre-anchor REPEATABLE READ snapshot) with the findOrCreate
+        // cold-create fallback INSIDE the boundary — a consistent read
+        // here re-reads the pre-lock snapshot and races the concurrent
+        // winner's account creation (the F-06 snapshot-poisoning class;
+        // the lock ORDER stays anchor row -> account rows, so no cycle).
+        $platform = $this->accounts->lockPlatformAccountForUpdate($currency)
+            ?? $this->accounts->findOrCreatePlatformAccount($currency);
         $createdAt = $this->clock->now();
         $entries   = [];
 
@@ -262,7 +271,8 @@ final class RecordRefundAdjustment
                 continue;
             }
 
-            $creator = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
+            $creator = $this->accounts->lockCreatorAccountForUpdate($creatorId, $currency)
+                ?? $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
 
             $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);
             $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);

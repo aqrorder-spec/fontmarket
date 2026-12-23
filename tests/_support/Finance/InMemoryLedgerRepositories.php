@@ -115,6 +115,22 @@ final class InMemoryLedgerRepositories implements
         return null;
     }
 
+    /**
+     * P1-RF-01 lane support: the platform identity lookup (same shape as
+     * findOrCreatePlatformAccount's read arm, NULL when absent — the
+     * caller's cold-create fallback).
+     */
+    public function lockPlatformAccountForUpdate(string $currency): ?LedgerAccount
+    {
+        foreach ($this->accounts as $account) {
+            if ($account->isPlatform() && $account->currency === $currency) {
+                return $account;
+            }
+        }
+
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // LedgerTransactionRepositoryInterface (append-only)
     // ------------------------------------------------------------------

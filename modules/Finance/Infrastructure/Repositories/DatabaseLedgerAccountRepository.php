@@ -140,6 +140,29 @@ final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryIn
         return is_array($row) ? LedgerAccount::fromRow($row) : null;
     }
 
+    /**
+     * P1-RF-01 (ADR-0032): the platform singleton's identity locking read —
+     * the account_key ('platform:{currency}') unique-index equality with
+     * FOR UPDATE on MySQLi (latest committed state, does not establish the
+     * REPEATABLE READ snapshot), plain read otherwise. Null = the
+     * cold-create branch (the caller falls back to findOrCreate).
+     */
+    public function lockPlatformAccountForUpdate(string $currency): ?LedgerAccount
+    {
+        $db = $this->model->db();
+
+        $compiled = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('account_key', LedgerAccount::deriveAccountKey(LedgerAccount::OWNER_PLATFORM, null, $currency))
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $suffix = $db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
+        $row    = $db->query($compiled . $suffix)->getRowArray();
+
+        return $row === null ? null : LedgerAccount::fromRow($row);
+    }
+
     public function find(int $id): ?LedgerAccount
     {
         $row = $this->model->builder()

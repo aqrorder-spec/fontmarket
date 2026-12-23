@@ -77,6 +77,15 @@ final class AtomicTransaction
             throw TransactionFailure::notOpened($context);
         }
 
+        // A fresh boundary never inherits the strict-mode poison (P1-RF-01
+        // CI-feedback, run 51450559670): CI4's handleTransStatus() flips
+        // transStatus on ANY failed statement and NOTHING else resets it —
+        // in production the poisoned process dies at the request boundary,
+        // but a same-process bounded retry (an outbox-redelivery loop)
+        // would inherit the stale false flag and fail spuriously forever.
+        // A brand-new BEGIN starts from a clean status.
+        $db->resetTransStatus();
+
         // Phase marker: 'effects' until a commit is attempted; decides
         // the catch arm (rollback + original exception vs ambiguous
         // commit with NO rollback claim).

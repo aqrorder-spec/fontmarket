@@ -65,6 +65,23 @@ interface LedgerAccountRepositoryInterface
     public function lockCreatorAccountForUpdate(int $creatorId, string $currency): ?LedgerAccount;
 
     /**
+     * P1-RF-01 (ADR-0032): the PLATFORM singleton's identity locking read —
+     * the account_key ('platform:{currency}') unique-index equality executed
+     * with FOR UPDATE on MySQLi (latest committed state, no snapshot), plain
+     * read otherwise. Mirrors lockCreatorAccountForUpdate: consumers whose
+     * boundary established the REPEATABLE READ snapshot BEFORE the allocation
+     * anchor lock (the refund-adjustment flow: idempotency read first) must
+     * resolve the platform account through THIS seam, or their consistent
+     * account read re-reads the pre-lock snapshot and races the concurrent
+     * winner's account creation.
+     *
+     * Returns null when no platform account exists yet (the cold-create
+     * branch: the caller falls back to findOrCreatePlatformAccount; the
+     * account_key UNIQUE is the physical backstop).
+     */
+    public function lockPlatformAccountForUpdate(string $currency): ?LedgerAccount;
+
+    /**
      * Accounts of one creator (currency buckets for the payable summary).
      *
      * @return list<LedgerAccount>
