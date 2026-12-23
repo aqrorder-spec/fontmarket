@@ -201,6 +201,17 @@ final class HoldingWebhookEventRepository implements PaymentWebhookEventReposito
 
         $this->inner->markProcessed($webhookEventId, $processedAt);
     }
+
+    public function lockForUpdate(int $webhookEventId): ?PaymentWebhookEvent
+    {
+        // Wave-3 interface seam (PAY-006): the webhook-row lock. The
+        // settlement lane stamps processed_at through the settle()
+        // callback (markProcessed holds), so this wrapper delegates the
+        // lock straight through — the child's webhook lane never wraps a
+        // webhook-effect lock-hold (the failed/refund lanes do not run
+        // in this suite).
+        return $this->inner->lockForUpdate($webhookEventId);
+    }
 }
 
 // ----------------------------------------------------------------------
