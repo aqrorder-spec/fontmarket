@@ -191,6 +191,70 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     }
 
     // ----------------------------------------------------------------
+    // PAY-005 (wave 4): server-side capture of an approved order
+    // ----------------------------------------------------------------
+
+    /**
+     * POST /v2/checkout/orders/{id}/capture — the merchant backend moves
+     * the money AFTER the buyer approved the session (PAY-005; wave 4:
+     * this closes the gap where a real PayPal checkout could never
+     * complete because nothing ever captured).
+     *
+     * Contract: the response's purchase_units[0].payments.captures[0]
+     * carries the capture id + the actually-taken amount; COMPLETED maps
+     * 'succeeded', DECLINED maps 'failed' (the webhook PAYMENT.CAPTURE.*
+     * lanes own the failure-state transitions — the capture-on-return
+     * caller only settles successes). The idempotency key rides the
+     * PayPal-Request-Id header so a retried landing replays the SAME
+     * provider capture, and a 422 (order not approved yet) is a typed
+     * GatewayUnavailable — the caller lands safely without the buyer
+     * being charged or misled.
+     */
+    public function capture(string $providerReference, string $idempotencyKey): PaymentGatewayStatus
+    {
+        $reference = trim($providerReference);
+
+        if ($reference === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'capture requested with an empty provider reference');
+        }
+
+        $json = $this->api(
+            'POST',
+            self::ORDERS_PATH . '/' . rawurlencode($reference) . '/capture',
+            '',
+            ['PayPal-Request-Id' => $idempotencyKey],
+        );
+
+        $capture = null;
+
+        foreach (($json['purchase_units'] ?? []) as $unit) {
+            if (! is_array($unit)) {
+                continue;
+            }
+
+            foreach (($unit['payments']['captures'] ?? []) as $candidate) {
+                if (is_array($candidate) && isset($candidate['id'], $candidate['amount']) && is_array($candidate['amount'])) {
+                    $capture = $candidate;
+                    break 2;
+                }
+            }
+        }
+
+        if ($capture === null) {
+            throw GatewayUnavailable::forFailure('paypal', 'capture response carries no capture resource (HTTP 201 but no capture)');
+        }
+
+        $amount = $capture['amount'];
+
+        return new PaymentGatewayStatus(
+            providerTxnId: $this->stringAt($capture, 'id'),
+            status: $this->mapOrderStatus($this->stringAt($json, 'status')),
+            amountMinor: $this->minorFromAmount($amount),
+            currency: $this->stringAt($amount, 'currency_code'),
+        );
+    }
+
+    // ----------------------------------------------------------------
     // PAY-006: status inquiry by provider reference (reconciliation)
     // ----------------------------------------------------------------
 

@@ -53,6 +53,23 @@ interface PaymentGatewayInterface
     public function createPayment(PaymentGatewayRequest $request): PaymentGatewayResult;
 
     /**
+     * Capture an APPROVED provider payment session server-side (PAY-005,
+     * wave 4; Orders-v2 flow: the merchant backend moves the money by
+     * POSTing the capture after the buyer approves — the redirect alone
+     * never completes the payment).
+     *
+     * The idempotency key MUST be stable across retries of the SAME
+     * attempt (provider-side request deduplication); an adapter that
+     * cannot capture (a provider that auto-captures on approval) throws
+     * GatewayUnavailable instead of faking a result — same "final
+     * methods follow provider capabilities" rule as refunds.
+     *
+     * @throws \Modules\Payment\Domain\Exceptions\GatewayUnavailable adapter/transport failure,
+     *         or the provider refuses the capture (e.g. order not approved yet)
+     */
+    public function capture(string $providerReference, string $idempotencyKey): PaymentGatewayStatus;
+
+    /**
      * Verify a provider webhook: signature first (PAY-003), then parse
      * and REDACT the payload (PAY-005 — the returned VerifiedPaymentEvent
      * carries a whitelist-rebuilt payload, never the raw echo).

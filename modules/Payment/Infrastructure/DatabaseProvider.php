@@ -6,6 +6,7 @@ namespace Modules\Payment\Infrastructure;
 
 use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Application\Commands\CapturePendingPayment;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
 use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
@@ -59,16 +60,41 @@ final class DatabaseProvider
     // Gateway adapter selection (PAY-002; DEC-006 TBD)
     // ----------------------------------------------------------------
 
+    /**
+     * Gateway adapter selection (PAY-002; DEC-006 TBD).
+     *
+     * MEMOIZED PER PROVIDER PER PROCESS (wave 4): the fake adapter's
+     * sandbox sessions are in-memory (per-process by documented design),
+     * and per-COMMAND construction made the map effectively per-command —
+     * the confirm seam created a session the capture/sandbox seams could
+     * never find. One instance per provider id per process restores the
+     * documented posture (initiation, capture-on-return, reconciliation
+     * and the sandbox page now share the same adapter state within a
+     * request lifecycle). Provider SWITCHES (config change + fresh
+     * resolve) select a different memoized instance; the credentials of
+     * a PayPal adapter never change within a process (env is read once —
+     * unchanged behavior for the credential-gate lanes).
+     *
+     * @var array<string, PaymentGatewayInterface>
+     */
+    private static array $gatewayMemo = [];
+
     public static function paymentGateway(): PaymentGatewayInterface
     {
         $provider = PaymentRules::provider();
 
-        return match ($provider) {
+        if (isset(self::$gatewayMemo[$provider])) {
+            return self::$gatewayMemo[$provider];
+        }
+
+        $gateway = match ($provider) {
             FakePaymentGateway::PROVIDER_ID => new FakePaymentGateway(),
             \Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway::PROVIDER_ID
                 => \Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway::fromEnvironment(),
             default => throw GatewayUnavailable::forProvider($provider),
         };
+
+        return self::$gatewayMemo[$provider] = $gateway;
     }
 
     // ----------------------------------------------------------------
@@ -207,6 +233,21 @@ final class DatabaseProvider
             self::paymentTransactionRepository(),
             service('auditWriter'),
             service('clock'),
+        );
+    }
+
+    /**
+     * Capture-on-return command (PAY-005 wave 4): the Checkout module's
+     * provider return landing resolves the order's pending attempt and
+     * captures server-side through the gateway seam.
+     */
+    public static function capturePendingPayment(): CapturePendingPayment
+    {
+        return new CapturePendingPayment(
+            self::paymentGateway(),
+            self::settlePaymentSucceeded(),
+            self::paymentAttemptRepository(),
+            self::paymentTransactionRepository(),
         );
     }
 

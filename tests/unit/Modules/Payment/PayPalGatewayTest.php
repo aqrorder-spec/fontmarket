@@ -538,4 +538,106 @@ final class PayPalGatewayTest extends TestCase
 
         $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $webhook['headers'], $webhook['rawBody']));
     }
+
+    // ----------------------------------------------------------------
+    // PAY-005 (wave 4): server-side capture (Orders v2)
+    // ----------------------------------------------------------------
+
+    /** PAY-005: capture posts the approved order with a stable idempotency key. */
+    public function testCapturePostsTheCaptureEndpointWithTheStableRequestKeyAndMapsCompleted(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'PAYID-CAP-9',
+            'status' => 'COMPLETED',
+            'purchase_units' => [
+                [
+                    'reference_id' => '5',
+                    'custom_id'    => 'FM-PayPalTest0000001',
+                    'payments'    => [
+                        'captures' => [
+                            [
+                                'id'     => 'CAPTURE-XYZ789',
+                                'status' => 'COMPLETED',
+                                'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $status = $this->gateway->capture('PAYID-CAP-9', 'checkout-idem-key-1');
+
+        $this->assertSame('succeeded', $status->status);
+        $this->assertSame('CAPTURE-XYZ789', $status->providerTxnId);
+        $this->assertSame(4500, $status->amountMinor);
+        $this->assertSame('USD', $status->currency);
+
+        // Request #0 = the oauth token; request #1 = the capture POST.
+        $capture = $this->transport->requests()[1];
+
+        $this->assertSame('POST', $capture['method']);
+        $this->assertSame(self::BASE . '/v2/checkout/orders/PAYID-CAP-9/capture', $capture['url']);
+        $this->assertSame('checkout-idem-key-1', $capture['headers']['PayPal-Request-Id'] ?? '');
+        $this->assertSame('', $capture['body']);
+    }
+
+    /** A declined capture (e.g. INSTRUMENT_DECLINED) maps to 'failed'. */
+    public function testCaptureMapsDeclinedToFailed(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'PAYID-CAP-10',
+            'status' => 'DECLINED',
+            'purchase_units' => [
+                [
+                    'payments' => [
+                        'captures' => [
+                            [
+                                'id'     => 'CAPTURE-DECLINED',
+                                'status' => 'DECLINED',
+                                'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $status = $this->gateway->capture('PAYID-CAP-10', 'checkout-idem-key-2');
+
+        $this->assertSame('failed', $status->status);
+        $this->assertSame('CAPTURE-DECLINED', $status->providerTxnId);
+        $this->assertSame(4500, $status->amountMinor);
+    }
+
+    /** HTTP 422 (e.g. ORDER_NOT_APPROVED — buyer returned without approving) fails closed. */
+    public function testCaptureOnAnUnapprovedOrderFailsClosed(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(422, [
+            'name'    => 'UNPROCESSABLE_ENTITY',
+            'message' => 'The requested action could not be performed',
+            'details' => [['issue' => 'ORDER_NOT_APPROVED']],
+        ]);
+
+        $this->expectException(GatewayUnavailable::class);
+
+        $this->gateway->capture('PAYID-CAP-11', 'checkout-idem-key-3');
+    }
+
+    /** A capture response without a capture resource fails closed (never guessed). */
+    public function testCaptureResponseWithoutCaptureFailsClosed(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'PAYID-CAP-12',
+            'status' => 'COMPLETED',
+        ]);
+
+        $this->expectException(GatewayUnavailable::class);
+
+        $this->gateway->capture('PAYID-CAP-12', 'checkout-idem-key-4');
+    }
 }

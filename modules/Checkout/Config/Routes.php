@@ -62,6 +62,9 @@ $routes->group('checkout', ['filter' => 'session', 'namespace' => 'Modules\Check
 
     // GET /checkout/{ref}/return — provider return landing (the payment
     // returnUrl; browser redirects are NOT proof of payment — the page
-    // reads the payment-side status through the seam, PRD §6.6).
-    $routes->get('(:segment)/return', 'CheckoutController::show/$1', ['as' => 'checkout-return']);
+    // reads the payment-side status through the seam, PRD §6.6). PAY-005
+    // wave 4: the landing additionally triggers the server-side capture
+    // for the order's pending attempt (opportunistic; the webhook lane
+    // stays authoritative — see CheckoutController::return).
+    $routes->get('(:segment)/return', 'CheckoutController::return/$1', ['as' => 'checkout-return']);
 });

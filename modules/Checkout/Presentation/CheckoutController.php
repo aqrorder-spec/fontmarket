@@ -14,6 +14,7 @@ use Common\State\InvalidTransitionException;
 use Modules\Checkout\Application\DTO\CheckoutSessionView;
 use Modules\Checkout\Config\CheckoutRules;
 use Modules\Checkout\Config\Services as CheckoutServices;
+use Modules\Checkout\Infrastructure\PaymentProvider;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
 use Modules\Checkout\Domain\Exceptions\CheckoutCurrencyMismatch;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
@@ -34,6 +35,7 @@ use Throwable;
  *   POST /checkout/sessions/{ref}/abandon   buyer-initiated abandon
  *   GET  /checkout/{ref}                     session landing page
  *   GET  /checkout/{ref}/return              provider return landing
+ *                                              (capture-on-return, PAY-005 wave 4)
  *
  * Presentation responsibilities only (PRD §27.1/§27.6): validate input,
  * call exactly ONE application service per action, then redirect or
@@ -333,6 +335,81 @@ final class CheckoutController extends Controller
         // Unknown or FOREIGN session refs are indistinguishable: 404.
         if ($view === null) {
             throw PageNotFoundException::forPageNotFound();
+        }
+
+        return view('account/checkout/session', $this->viewModelFor($view));
+    }
+
+    // ----------------------------------------------------------------
+    // GET /checkout/{ref}/return — provider return landing (CHK-004 +
+    // PAY-005 wave 4: capture-on-return)
+    // ----------------------------------------------------------------
+
+    /**
+     * The buyer landed back from the provider's approve page. Orders-v2
+     * providers move the money ONLY when the merchant backend POSTs the
+     * capture (PAY-005), so the landing triggers the server-side capture
+     * for the placed order's pending attempt through the Payment seam —
+     * OPPORTUNISTICALLY: any refusal (a buyer who returned without
+     * approving, a provider outage) is logged and the page still renders
+     * the payment status. The browser landing was never proof of payment
+     * (PRD §6.6) and still is not: the webhook lane stays authoritative,
+     * and the hourly reconciliation sweep is the safety net.
+     *
+     * @throws PageNotFoundException unknown/foreign session ref (404)
+     */
+    public function return(string $sessionRef): string|RedirectResponse
+    {
+        $userId = $this->currentUserId();
+
+        if ($userId === null) {
+            return redirect()->route('auth-login');
+        }
+
+        if (! $this->isValidRef($sessionRef)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        try {
+            $view = CheckoutServices::checkoutSessionQuery()->findForBuyer($userId, $sessionRef);
+        } catch (Throwable $failure) {
+            log_message('error', '[checkout] return-landing lookup failed for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $failure->getMessage(),
+            ]);
+
+            return view('account/checkout/session', $this->viewModel(null, null,
+                'Your checkout session is temporarily unavailable. Please try again shortly.'));
+        }
+
+        if ($view === null) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        if ($view->orderId !== null) {
+            try {
+                PaymentProvider::capturePendingPayment()->captureForOrder((int) $view->orderId);
+            } catch (Throwable $failure) {
+                // Refusals here are EXPECTED operational states (buyer
+                // returned before approving -> provider 422; provider
+                // outage): logged, never surfaced, landing stays safe.
+                log_message('error', '[checkout] capture-on-return refused for {ref}: {msg}', [
+                    'ref' => $sessionRef,
+                    'msg' => $failure->getMessage(),
+                ]);
+            }
+
+            // Re-read AFTER the capture attempt so the rendered payment
+            // block reflects the post-capture state (captured attempt,
+            // verified transaction) instead of the pre-landing snapshot.
+            try {
+                $view = CheckoutServices::checkoutSessionQuery()->findForBuyer($userId, $sessionRef) ?? $view;
+            } catch (Throwable $failure) {
+                log_message('error', '[checkout] return-landing re-read failed for {ref}: {msg}', [
+                    'ref' => $sessionRef,
+                    'msg' => $failure->getMessage(),
+                ]);
+            }
         }
 
         return view('account/checkout/session', $this->viewModelFor($view));

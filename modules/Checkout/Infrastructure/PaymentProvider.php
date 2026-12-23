@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Modules\Checkout\Infrastructure;
 
+use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
 use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
@@ -44,6 +45,21 @@ final class PaymentProvider
         $initiation = \Modules\Payment\Config\Services::initiatePayment();
 
         return $initiation;
+    }
+
+    /**
+     * Capture-on-return seam (PAY-005 wave 4): the provider return
+     * landing resolves the order's pending attempt and captures
+     * server-side through the Payment module's command.
+     */
+    public static function capturePendingPayment(): CapturePendingPaymentInterface
+    {
+        self::assertPaymentServicesRegistered();
+
+        /** @var CapturePendingPaymentInterface $capture */
+        $capture = \Modules\Payment\Config\Services::capturePendingPayment();
+
+        return $capture;
     }
 
     public static function paymentStatusQuery(): PaymentStatusQueryInterface

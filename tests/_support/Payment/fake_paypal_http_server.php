@@ -1,0 +1,236 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Fake PayPal HTTP server for PayPalHttpTransportLaneTest (PAY-005 wave
+ * 4) — a standalone PHP process speaking minimal HTTP/1.1 so the REAL
+ * cURL transport (CurlPayPalHttpTransport — the production transport
+ * seam) is exercised over a real socket on 127.0.0.1, the same
+ * pattern the fake clamd server established for the scanner lane.
+ *
+ * Endpoints (sequential connections, Connection: close per request):
+ *   POST /v1/oauth2/token                -> 200 {access_token, expires_in}
+ *   POST /v2/checkout/orders/{id}/capture -> mode-dependent:
+ *     completed  -> 201 COMPLETED + captures[] (the happy capture)
+ *     declined   -> 201 DECLINED + captures[]
+ *     unapproved -> 422 UNPROCESSABLE_ENTITY / ORDER_NOT_APPROVED
+ *     garbage    -> 200 with a NON-JSON body
+ *     drop       -> connection closed with NO response
+ *   token-fail mode: the OAuth endpoint answers 500 instead.
+ *
+ * Every request is journaled (JSON line: method, path, Authorization +
+ * PayPal-Request-Id + Content-Type headers, body) to <port>.journal for
+ * byte-level assertions; <port>.ready marks the listener; <port>.err
+ * carries self-diagnostics.
+ *
+ * This is test infrastructure (a protocol-level MOCK, loopback-only —
+ * the transport itself refuses plain http:// to any non-loopback host)
+ * — never shipped, never registered in module bindings.
+ */
+
+declare(strict_types=1);
+
+$port = (int) ($argv[1] ?? 0);
+$mode = (string) ($argv[2] ?? 'completed');
+
+if ($port <= 0) {
+    fwrite(STDERR, "usage: fake_paypal_http_server.php <port> <completed|declined|unapproved|garbage|drop|token-fail>\n");
+    exit(1);
+}
+
+$dir    = __DIR__;
+$marker = static function (string $name, string $content) use ($dir, $port): void {
+    file_put_contents($dir . '/' . $port . '.' . $name, $content . "\n", FILE_APPEND);
+};
+
+$server = @stream_socket_server('tcp://127.0.0.1:' . $port, $errno, $errstr);
+
+if ($server === false) {
+    $marker('err', sprintf('listen failed: (%d) %s', $errno, $errstr));
+    fwrite(STDERR, "fake paypal http: listen failed: $errstr\n");
+    exit(1);
+}
+
+$marker('ready', 'up');
+
+// Serve until killed; one request per connection, sequential.
+while (true) {
+    $connection = @stream_socket_accept($server, 3600);
+
+    if ($connection === false) {
+        continue;
+    }
+
+    stream_set_timeout($connection, 10);
+
+    $request = null;
+
+    try {
+        $request = read_request($connection);
+    } catch (\Throwable $failure) {
+        $marker('err', 'read failed: ' . $failure->getMessage());
+    }
+
+    if ($request === null) {
+        fclose($connection);
+        continue;
+    }
+
+    $marker('journal', (string) json_encode([
+        'method'  => $request['method'],
+        'path'    => $request['path'],
+        'headers' => [
+            'Authorization'    => $request['headers']['authorization'] ?? '',
+            'PayPal-Request-Id' => $request['headers']['paypal-request-id'] ?? '',
+            'Content-Type'    => $request['headers']['content-type'] ?? '',
+        ],
+        'body'     => $request['body'],
+    ], JSON_UNESCAPED_SLASHES));
+
+    if ($mode === 'drop') {
+        // Close WITHOUT any response — the transport must fail closed.
+        fclose($connection);
+        continue;
+    }
+
+    $response = response_for($request, $mode);
+
+    [$status, $body] = $response;
+
+    $head = sprintf(
+        "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+        $status,
+        $status === 201 ? 'Created' : ($status === 200 ? 'OK' : 'Error'),
+        strlen($body),
+    );
+
+    fwrite($connection, $head . $body);
+    fclose($connection);
+}
+
+/**
+ * @return array{method: string, path: string, headers: array<string, string>, body: string}|null
+ */
+function read_request($connection): ?array
+{
+    $raw = '';
+
+    while (! str_contains($raw, "\r\n\r\n")) {
+        $chunk = fread($connection, 8192);
+
+        if ($chunk === false || $chunk === '') {
+            return null;
+        }
+
+        $raw .= $chunk;
+
+        if (strlen($raw) > 65536) {
+            return null; // header flood guard
+        }
+    }
+
+    // fread may deliver MORE than the header terminator in one chunk —
+    // the excess bytes are the START of the body and MUST be carried
+    // into the body read (otherwise the body read blocks forever on
+    // bytes that were already consumed — the classic pipelining bug).
+    $terminatorAt = (int) strpos($raw, "\r\n\r\n");
+    $headerText   = substr($raw, 0, $terminatorAt);
+    $body         = substr($raw, $terminatorAt + 4);
+
+    $lines = explode("\r\n", $headerText);
+    $requestLine = (string) array_shift($lines);
+
+    $parts = explode(' ', trim($requestLine));
+
+    if (count($parts) < 2) {
+        return null;
+    }
+
+    [$method, $path] = $parts;
+
+    $headers = [];
+
+    foreach ($lines as $line) {
+        $position = strpos($line, ':');
+
+        if ($position === false) {
+            continue;
+        }
+
+        $headers[strtolower(trim(substr($line, 0, $position)))] = trim(substr($line, $position + 1));
+    }
+
+    $length = (int) ($headers['content-length'] ?? 0);
+
+    while (strlen($body) < $length) {
+        $chunk = fread($connection, $length - strlen($body));
+
+        if ($chunk === false || $chunk === '') {
+            break;
+        }
+
+        $body .= $chunk;
+    }
+
+    return [
+        'method'  => (string) $method,
+        'path'     => (string) $path,
+        'headers' => $headers,
+        'body'    => $body,
+    ];
+}
+
+/**
+ * @return array{int, string}
+ */
+function response_for(array $request, string $mode): array
+{
+    $path = (string) $request['path'];
+
+    // The OAuth endpoint serves every mode except token-fail.
+    if ($path === '/v1/oauth2/token') {
+        if ($mode === 'token-fail') {
+            return [500, '{"error":"server_error"}'];
+        }
+
+        return [200, '{"access_token":"http-lane-token","expires_in":3600}'];
+    }
+
+    if ($mode === 'garbage') {
+        return [200, 'not-json{{{'];
+    }
+
+    if ($mode === 'unapproved' && str_starts_with($path, '/v2/checkout/orders/')) {
+        return [422, (string) json_encode([
+            'name'    => 'UNPROCESSABLE_ENTITY',
+            'message' => 'The requested action could not be performed',
+            'details' => [['issue' => 'ORDER_NOT_APPROVED']],
+        ])];
+    }
+
+    if (str_starts_with($path, '/v2/checkout/orders/') && str_ends_with($path, '/capture')) {
+        $declined = $mode === 'declined';
+
+        return [201, (string) json_encode([
+            'id'     => 'PAYID-HTTP-1',
+            'status' => $declined ? 'DECLINED' : 'COMPLETED',
+            'purchase_units' => [
+                [
+                    'reference_id' => '1',
+                    'custom_id'    => 'FM-HttpLaneTest0000001',
+                    'payments'    => [
+                        'captures' => [
+                            [
+                                'id'     => 'CAPTURE-HTTP-LANE',
+                                'status' => $declined ? 'DECLINED' : 'COMPLETED',
+                                'amount' => ['currency_code' => 'USD', 'value' => '45.00'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ])];
+    }
+
+    return [404, '{"name":"NOT_FOUND"}'];
+}

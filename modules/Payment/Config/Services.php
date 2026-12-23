@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Config;
 
+use Modules\Payment\Application\Commands\CapturePendingPayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
@@ -31,6 +33,8 @@ use Modules\Payment\Infrastructure\DatabaseProvider;
  *
  * THE cross-module service names other modules resolve:
  *   - Checkout:      service('initiatePayment')      — InitiatePaymentInterface seam
+ *   - Checkout:      service('capturePendingPayment') — CapturePendingPaymentInterface seam
+ *                    (the provider return landing; PAY-005 wave 4)
  *   - Checkout/Order account views:
  *                    service('paymentStatusQuery')   — PaymentStatusQueryInterface seam
  *   - Admin (wave 6):service('paymentAdminQuery')   — any-scope monitor reads
@@ -111,6 +115,12 @@ final class Services
         );
 
         self::factory(
+            'capturePendingPayment',
+            static fn (): CapturePendingPaymentInterface
+                => DatabaseProvider::capturePendingPayment(),
+        );
+
+        self::factory(
             'paymentStatusQuery',
             static fn (): PaymentStatusQueryInterface
                 => DatabaseProvider::paymentStatusQuery(),
@@ -188,6 +198,15 @@ final class Services
     public static function reconcilePayments(bool $fresh = false): ReconcilePayments
     {
         return self::resolve('reconcilePayments', ReconcilePayments::class, $fresh);
+    }
+
+    /**
+     * Cross-module capture-on-return command seam (Checkout return
+     * landing; PAY-005 wave 4).
+     */
+    public static function capturePendingPayment(bool $fresh = false): CapturePendingPaymentInterface
+    {
+        return self::resolve('capturePendingPayment', CapturePendingPaymentInterface::class, $fresh);
     }
 
     /**

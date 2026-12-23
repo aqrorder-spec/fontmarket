@@ -28,8 +28,17 @@ final class ScriptedStatusGateway implements PaymentGatewayInterface
     /** @var array<string, PaymentGatewayStatus> provider reference => scripted answer */
     public array $statusScript = [];
 
+    /** @var array<string, PaymentGatewayStatus> provider reference => scripted capture answer */
+    public array $captureScript = [];
+
     /** @var list<string> every provider reference statusFor() was asked for, in order */
     public array $inquiredReferences = [];
+
+    /** @var list<array{reference: string, idempotencyKey: string}> every capture() call, in order */
+    public array $captureCalls = [];
+
+    /** @var \Throwable|null when set, capture() throws this instead of answering */
+    public ?\Throwable $captureFailure = null;
 
     public function __construct(private readonly string $providerId = 'paypal')
     {
@@ -45,6 +54,25 @@ final class ScriptedStatusGateway implements PaymentGatewayInterface
         $this->inquiredReferences[] = $providerReference;
 
         return $this->statusScript[$providerReference] ?? null;
+    }
+
+    /**
+     * PAY-005 (wave 4) lane hook: scripted capture answers + call journal
+     * (reference + the idempotency key the command handed over — the
+     * stable-key discipline is what the lanes assert).
+     */
+    public function capture(string $providerReference, string $idempotencyKey): PaymentGatewayStatus
+    {
+        $this->captureCalls[] = ['reference' => $providerReference, 'idempotencyKey' => $idempotencyKey];
+
+        if ($this->captureFailure !== null) {
+            throw $this->captureFailure;
+        }
+
+        return $this->captureScript[$providerReference]
+            ?? throw new \LogicException(
+                'ScriptedStatusGateway: no scripted capture answer for reference ' . $providerReference . '.',
+            );
     }
 
     public function createPayment(PaymentGatewayRequest $request): PaymentGatewayResult

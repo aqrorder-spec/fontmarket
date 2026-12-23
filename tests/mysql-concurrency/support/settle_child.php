@@ -119,6 +119,14 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
         return $this->status;
     }
 
+    public function capture(string $providerReference, string $idempotencyKey): PaymentGatewayStatus
+    {
+        // PAY-005 (wave 4): the interface gained capture(); the concurrency
+        // child only settles scripted webhook/status deliveries — a capture
+        // call reaching this gateway is a lane bug, never a verdict.
+        throw new LogicException('settle_child.php never captures.');
+    }
+
     public function verifyWebhook(IncomingWebhook $webhook): VerifiedPaymentEvent
     {
         if ($this->event === null) {

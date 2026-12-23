@@ -14,6 +14,7 @@ use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\WebhookSignatureInvalid;
 
 /**
@@ -135,6 +136,30 @@ final class FakePaymentGateway implements PaymentGatewayInterface
 
         if ($request === null) {
             return null;
+        }
+
+        return new PaymentGatewayStatus(
+            providerTxnId: 'ftxn-' . $providerReference,
+            status: 'succeeded',
+            amountMinor: $request->amountMinor,
+            currency: $request->currency,
+        );
+    }
+
+    /**
+     * PAY-005 (wave 4): the fake's capture — the deterministic peer of
+     * statusFor: a known session reference captures at the session's own
+     * server-known amount (the fake has no approval step to refuse; the
+     * sandbox webhook flow remains the other confirmation path, and both
+     * idempotently co-exist through the settlement anchor). An unknown
+     * reference is a flow error, not a verdict — fail closed.
+     */
+    public function capture(string $providerReference, string $idempotencyKey): PaymentGatewayStatus
+    {
+        $request = $this->sessions[$providerReference] ?? null;
+
+        if ($request === null) {
+            throw GatewayUnavailable::forProvider('fake (unknown capture reference ' . $providerReference . ' — capture must follow createPayment)');
         }
 
         return new PaymentGatewayStatus(
