@@ -21,6 +21,7 @@ use Modules\Finance\Infrastructure\Repositories\DatabaseCommissionRuleRepository
 use Modules\Finance\Infrastructure\Repositories\DatabaseCreatorStatementRepository;
 use Modules\Finance\Infrastructure\Repositories\DatabaseLedgerAccountRepository;
 use Modules\Finance\Infrastructure\Repositories\DatabaseLedgerEntryRepository;
+use Modules\Finance\Infrastructure\Repositories\DatabaseRefundAllocationRepository;
 use Modules\Finance\Infrastructure\Repositories\DatabaseLedgerTransactionRepository;
 use Modules\Finance\Infrastructure\Repositories\DatabasePayoutReconciliationItemRepository;
 use Modules\Finance\Infrastructure\Repositories\DatabasePayoutRequestRepository;
@@ -100,6 +101,15 @@ final class DatabaseProvider
         );
     }
 
+    public static function refundAllocationRepository(): DatabaseRefundAllocationRepository
+    {
+        return new DatabaseRefundAllocationRepository(
+            new \Modules\Finance\Infrastructure\Models\RefundAllocationModel(),
+            new \Modules\Finance\Infrastructure\Models\RefundAllocationCreatorModel(),
+            service('clock'),
+        );
+    }
+
     public static function creatorStatementRepository(): DatabaseCreatorStatementRepository
     {
         return new DatabaseCreatorStatementRepository(
@@ -154,6 +164,7 @@ final class DatabaseProvider
             (new OrderSnapshotProvider())->orderSnapshotQuery(),
             self::ledgerAccountRepository(),
             self::ledgerTransactionRepository(),
+            self::refundAllocationRepository(),
             service('auditWriter'),
             service('clock'),
         );

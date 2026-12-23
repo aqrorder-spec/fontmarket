@@ -439,6 +439,58 @@ try {
                 ], 1);
             }
         })(),
+        'finance-refund' => (static function () use ($args): void {
+            // P1-RF-01 (financial P1 follow-up): the REAL Finance refund
+            // adjustment command on this child's own MySQL connection —
+            // the cumulative allocation anchor is the serialization point
+            // the parent races two of these against one couponed order.
+            //
+            // The driver is the same subscription contract
+            // Modules\Finance\Config\Services wires for the
+            // finance.refund_processed outbox event; the ONE bounded retry
+            // below mirrors outbox redelivery on the cold-anchor unique
+            // collision (a concurrent winner created the anchor inside
+            // its own boundary — this child re-reads and books only its
+            // cumulative delta).
+            $refundRef   = (string) ($args['refundRef'] ?? ('RF-CHILD-' . uniqid('', true)));
+            $orderId     = (int) ($args['orderId'] ?? 0);
+            $amountMinor = (int) ($args['amountMinor'] ?? 0);
+            $currency    = (string) ($args['currency'] ?? 'USD');
+
+            $command = \Modules\Finance\Infrastructure\DatabaseProvider::recordRefundAdjustment();
+
+            $attempt = static function () use ($command, $refundRef, $orderId, $amountMinor, $currency): int {
+                return $command->handle($refundRef, $orderId, $amountMinor, $currency);
+            };
+
+            try {
+                try {
+                    $creators = $attempt();
+                } catch (\RuntimeException $collision) {
+                    // One redelivery retry: a transient boundary failure
+                    // (the cold-anchor collision the command's own bounded
+                    // retry somehow could not absorb) is re-delivered once —
+                    // the same replay semantics an outbox relay provides.
+                    $creators = $attempt();
+                }
+
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'finance-refund',
+                    'ref'      => $refundRef,
+                    'creators' => $creators,
+                ], 0);
+            } catch (Throwable $failure) {
+                emit([
+                    'ok'     => false,
+                    'mode'   => 'finance-refund',
+                    'ref'    => $refundRef,
+                    'status' => 'error',
+                    'error'  => $failure->getMessage(),
+                    'class'  => $failure::class,
+                ], 1);
+            }
+        })(),
         'expire' => (static function () use ($args): void {
             // F-02 (financial P0 wave): the order-expiry sweep's two
             // halves in ONE child — markExpired (order row, own

@@ -814,3 +814,40 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   MySQL): migration_files sorted insert + module_migration_file_count +
   migration_blob_sha1 (sha1('blob LEN\0' + contents)) + migration_source
   text; --check-only + fixtures validate the edit without any database.
+
+## Financial P1 follow-up — Batch A (P1-RF-01) session state (2026-12-24)
+
+- **Context: financial P0 wave CLOSED @ b1d2232 (all runs green); the owner uploaded
+  FINANCIAL-P1-REFUND-FOLLOWUP.md — two P1 items executed one at a time: Batch A
+  (P1-RF-01 cumulative coupon refund allocation) FIRST, Batch B (P1-RF-02 refund
+  operation identity) only after A's final Actions runs are green. Then Asset–S3 audit.**
+- **A's REAL defect (REA at b1d2232): per-event flooring** — per-creator floors sum to at
+  most the buyer amount and `floor(R·D/T)` per event makes many small refunds converge
+  BELOW one full refund's totals. Repro: G=1000 D=100 T=900 payables 333/667 R=10 →
+  booked creator reversal 10 vs required 11 (subsidy 1): one minor unit unreconciled.
+- **Design shipped (ADR-0032):** finance_refund_allocations anchor (UNIQUE order_id,
+  snapshotted T/D for drift detection, cumulative state + version) +
+  finance_refund_allocation_creators (applied per creator); lockForOrder = identity
+  locking read (allocation row AND per-creator rows FOR UPDATE together — the F-06
+  snapshot-poisoning discipline holds HERE too); ONE AtomicTransaction per event
+  (idempotency + deltas + ledger append + state advance + audit together);
+  RefundAllocationMath = cumulative target + delta booking, ascending creator_id with
+  exact remainder to the final creator; fail-closed holds for fee>0/tax>0 coupon,
+  non-platform funding, over-cap, drift, negative delta.
+- **The implementation caught a LATENT blocker the audit's tests never hit:
+  LedgerTransaction::deriveSourceKey preferred order_id over refund_ref, so the
+  source_key UNIQUE physically FORBADE a second partial refund of the same order
+  ('refund_adjustment:{orderId}' collision). Corrected: refund_adjustment anchors by
+  refund_ref first (settlements/payouts unchanged). Any future multi-event-per-order
+  ledger kind needs the same kind-first thinking.**
+- **Teardown discipline AGAIN (F-06 lesson): every new table must join BOTH teardown
+  lists (tests/_support/Table.php truncateMaster + MysqlConcurrencyTestCase
+  cleanConcurrencyTables) — the first integration run failed on cross-test state leak
+  (order ids reused + anchors surviving) before the lists learned the tables.**
+- **Sandbox note: the static PHP 8.4.13 at /home/z/php/bulk/php must be the BULK build
+  (with intl; the plain cli build lacks ext-intl and CI4 boots die on 'Class Locale not
+  found'). Re-download bulk/php-8.4.13-cli-linux-x86_64.tar.gz from
+  dl.static-php.dev/static-php-cli/bulk/ when the sandbox recycles.**
+- Local gate: Tests 1477/6767 + Security 249/790 + contract fixtures + --check-only
+  (36/60/574, v4, blob 4efe56d6ec23150b2bb725db7a3711fee964c2d3). MySQL lane (RA1/RA2/RA3
+  + child mode finance-refund) runs in CI — watch BOTH halves of the batch rule.

@@ -72,7 +72,8 @@ final class Table
                 // order/license chain children
                 'order_status_histories', 'entitlements', 'license_snapshots', 'order_items',
                 // finance children
-                'ledger_entries', 'payout_reconciliation_items',
+                'ledger_entries', 'finance_refund_allocation_creators', 'finance_refund_allocations',
+                'payout_reconciliation_items',
                 // payment children
                 'refunds', 'payment_webhook_events', 'payment_transactions', 'payment_attempts',
                 'payment_late_recoveries',

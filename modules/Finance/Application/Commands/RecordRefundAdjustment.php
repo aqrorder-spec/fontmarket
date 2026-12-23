@@ -7,54 +7,76 @@ namespace Modules\Finance\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Finance\Config\FinanceRules;
 use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
 use Modules\Finance\Domain\Contracts\LedgerTransactionRepositoryInterface;
+use Modules\Finance\Domain\Contracts\RefundAllocationRepositoryInterface;
 use Modules\Finance\Domain\Entities\LedgerEntry;
 use Modules\Finance\Domain\Entities\LedgerTransaction;
+use Modules\Finance\Domain\Entities\RefundAllocation;
 use Modules\Finance\Domain\Enums\LedgerEntryCategory;
 use Modules\Finance\Domain\Enums\LedgerTransactionKind;
+use Modules\Finance\Domain\Services\RefundAllocationMath;
 use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
+use Modules\Order\Application\DTO\OrderWithItems;
+use RuntimeException;
 
 /**
  * Record the ledger refund adjustment (FIN-002; subscribed to
  * 'finance.refund_processed', payload: refund_ref / order_id / amount_minor /
  * currency — emitted by the Payment module after a refund is processed).
  *
- * Per-creator split: the event carries the AGGREGATE refund amount; the
- * order snapshot's per-creator gross shares split it pro-rata, with the
- * rounding remainder assigned to the LAST creator (deterministic; the exact
- * per-creator refund policy is PRD-silent — NEEDS_REVIEW when the Payment
- * module starts emitting per-item refund payloads).
+ * P1-RF-01 (financial P1 follow-up, 2026-12-24; docs/plans/
+ * 2026-12-24-financial-p1-refund-allocation.md; ADR-0031): CUMULATIVE
+ * allocation replaces per-event independent flooring. Each event advances
+ * the cumulative buyer refund R_c (the order-level ANCHOR row
+ * finance_refund_allocations, serialized by lockForOrder's identity
+ * locking read), and books ONLY the delta between the new cumulative
+ * allocation and the previously APPLIED cumulative allocation — so any
+ * partition of the same total refund converges to identical final totals:
  *
- * Booked as a SEPARATE ledger transaction (kind refund_adjustment,
- * refund_ref) with entries (category refund):
- *   creator account:  debit refund R_i   (payable shrinks)
- *   platform account: credit refund R_i  (mirrored)
+ *   subsidy_target(R_c)  = D when R_c == T, else floor(R_c * D / T)
+ *   creator_target(R_c)  = R_c + subsidy_target(R_c)
+ *   per-creator delta_i  = allocate(creator_target(R_c_after), basis)_i
+ *                          - applied_i (STORED, never recomputed)
+ *   invariant: cumulative_buyer_refund == cumulative_creator_reversal
+ *              - cumulative_promotion_expense_reversal (EXACT, at every
+ *              cumulative point; fee=0/tax=0 platform-funded scope)
  *
- * F-03 (financial P0 wave) — the reversal basis for COUPONED orders:
- * the refund amount R is buyer money out of the CAPTURED total T; the
- * creator's payable was booked on the UNDISCOUNTED basis (ADR-0019:
- * platform-funded), so each refund reverses the creator's payable
- * PRO-RATA TO THE CAPTURED TOTAL — a FULL refund (R == T) reverses the
- * creator's ENTIRE payable (and the platform's promotion_expense
- * subsidy leg exactly); a partial refund reverses the proportional
- * slice. The platform's subsidy reversal books as platform account
- * CREDIT promotion_expense (proportional; exact on full refund). The
- * per-creator split is deterministic (intdiv + remainder to the LAST
- * creator; the subsidy leg floors — exact when R == T).
+ * Booking shape (unchanged legs, delta amounts): one refund_adjustment
+ * ledger transaction per refund_ref with entries:
+ *   creator account:  debit refund delta_i    (payable shrinks)
+ *   platform account: credit refund delta_i  (mirrored)
+ *   platform account: credit promotion_expense subsidy_delta
  *
- * Idempotent per (refund_ref, 'refund_adjustment') (invariant 6). Audited:
- * 'finance.refund_adjustment_recorded'.
+ * Serialization: ONE AtomicTransaction boundary per event; the allocation
+ * identity lock is the FIRST stateful read — idempotency, allocation
+ * deltas, ledger append, allocation state advance and audit row all
+ * commit together or not at all. Cold anchor creation races resolve on
+ * the UNIQUE (order_id) identity (one bounded redelivery retry).
  *
- * @covers FIN-002
+ * Fail-closed scope (DEC-010): couponed snapshots with fee>0 or tax>0
+ * are HELD (audited, no booking) until a separately approved formula
+ * exists; non-couponed orders keep the gross-share basis and the
+ * dormant-fee NEEDS_REVIEW posture (NOT reopened per the P1 instruction).
+ *
+ * Idempotent per (refund_ref, 'refund_adjustment') (invariant 6; the
+ * physical backstop is the ledger source_key UNIQUE). Audited:
+ * 'finance.refund_adjustment_recorded'; held outcomes audit
+ * 'finance.refund_adjustment_held_*'.
+ *
+ * @covers FIN-002 P1-RF-01
  */
 final class RecordRefundAdjustment
 {
+    private const HOLD_PREFIX = 'finance.refund_adjustment_held_';
+
     public function __construct(
         private readonly OrderSnapshotQueryInterface $orderSnapshotQuery,
         private readonly LedgerAccountRepositoryInterface $accounts,
         private readonly LedgerTransactionRepositoryInterface $transactions,
+        private readonly RefundAllocationRepositoryInterface $allocations,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
     ) {
@@ -62,7 +84,8 @@ final class RecordRefundAdjustment
 
     /**
      * @return int number of creators adjusted (0 = skipped: bad payload,
-     *             unknown order, or already-recorded adjustment)
+     *             unknown order, already-recorded adjustment, or a HELD
+     *             fail-closed outcome)
      */
     public function handle(string $refundRef, int $orderId, int $amountMinor, string $currency): int
     {
@@ -72,11 +95,18 @@ final class RecordRefundAdjustment
             return 0;
         }
 
-        // Idempotency (invariant 6): one adjustment per (refund_ref, kind).
-        if ($this->transactions->findByRefAndKind($refundRef, LedgerTransactionKind::REFUND_ADJUSTMENT) !== null) {
-            return 0;
-        }
+        return AtomicTransaction::run(
+            'refund-adjustment#' . $refundRef,
+            function () use ($refundRef, $orderId, $amountMinor, $currency): int {
+                return $this->adjust($refundRef, $orderId, $amountMinor, $currency);
+            },
+        );
+    }
 
+    private function adjust(string $refundRef, int $orderId, int $amountMinor, string $currency): int
+    {
+        // (1) The immutable order snapshot (plain read — snapshot data is
+        // frozen; nothing below depends on its recency).
         $snapshot = $this->orderSnapshotQuery->orderWithItems($orderId);
 
         if ($snapshot === null) {
@@ -85,63 +115,175 @@ final class RecordRefundAdjustment
             return 0;
         }
 
-        $shares = $this->splitPerCreator($snapshot, $amountMinor);
+        // (2) Idempotency (invariant 6): one adjustment per (refund_ref,
+        // kind) — INSIDE the boundary; the source_key UNIQUE is the
+        // physical backstop when a racing duplicate slips past this read.
+        if ($this->transactions->findByRefAndKind($refundRef, LedgerTransactionKind::REFUND_ADJUSTMENT) !== null) {
+            return 0;
+        }
 
-        if ($shares === []) {
+        // (3) The per-creator basis over the frozen items (pure
+        // aggregation; couponed orders allocate on the payable basis,
+        // non-couponed on the gross basis — the existing economics).
+        $basis = $this->aggregateBasis($snapshot);
+
+        if ($basis->gross === []) {
             log_message('error', '[finance] refund adjustment skipped: order #{id} has no creator items.', ['id' => $orderId]);
 
             return 0;
         }
 
+        $capturedTotal = (int) ($snapshot->order['total_minor'] ?? 0);
+        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
+        $taxMinor      = (int) ($snapshot->order['tax_minor'] ?? 0);
+
+        // (4) THE ANCHOR: the identity locking read (UNIQUE order_id + FOR
+        // UPDATE on MySQLi, allocation row AND per-creator applied rows —
+        // the F-06 snapshot-poisoning discipline) — the serialization
+        // point for every concurrent refund event of this order.
+        $allocation = $this->lockOrCreateAnchor($orderId, $currency, $capturedTotal, $discountMinor);
+
+        // (5) Fail-closed gates (DEC-010 scope): a couponed snapshot with
+        // fees or taxes has NO approved formula — HOLD, never guess. A
+        // non-platform funding source mirrors the settlement posture.
+        if ($discountMinor > 0) {
+            if ($basis->feeTotal > 0 || $taxMinor > 0) {
+                return $this->hold($orderId, $refundRef, 'unsupported_fee', [
+                    'order_id'     => $orderId,
+                    'refund_ref'   => $refundRef,
+                    'fee_minor'    => $basis->feeTotal,
+                    'tax_minor'    => $taxMinor,
+                    'discount_minor' => $discountMinor,
+                ], 'couponed refund accounting is only approved for fee=0/tax=0 (DEC-010); fee/tax snapshot HELD');
+            }
+
+            $fundingSource = $this->fundingSource($snapshot);
+
+            if ($fundingSource !== null && $fundingSource !== FinanceRules::COUPON_FUNDING_PLATFORM) {
+                return $this->hold($orderId, $refundRef, 'unsupported_funding', [
+                    'order_id'      => $orderId,
+                    'refund_ref'    => $refundRef,
+                    'funding_source' => $fundingSource,
+                ], 'coupon funding source "{funding}" is not the accepted platform policy');
+            }
+        }
+
+        // (6) Anchor drift: the anchor snapshotted T/D at creation; the
+        // order snapshot is immutable — any disagreement is corrupted
+        // state: HELD, never re-baselined.
+        if ($allocation->capturedTotalMinor !== $capturedTotal || $allocation->discountMinor !== $discountMinor) {
+            return $this->hold($orderId, $refundRef, 'anchor_drift', [
+                'order_id'        => $orderId,
+                'refund_ref'      => $refundRef,
+                'anchor_total'    => $allocation->capturedTotalMinor,
+                'snapshot_total'  => $capturedTotal,
+                'anchor_discount' => $allocation->discountMinor,
+                'snapshot_discount' => $discountMinor,
+            ], 'the allocation anchor disagrees with the immutable order snapshot');
+        }
+
+        // (7) Cumulative bounds: 0 <= R_c <= T — an event pushing the
+        // cumulative refund past the captured total is corrupted state:
+        // HELD (never clamped). A snapshot with NO captured total (the
+        // degenerate legacy shape) keeps the historical no-cap posture for
+        // NON-couponed orders (the buyer cap is Payment's enforcement);
+        // couponed orders always carry a real total — the subsidy formula's
+        // domain REQUIRES 0 <= R_c <= T.
+        $cumulativeBefore = $allocation->cumulativeBuyerRefundMinor;
+        $cumulativeAfter  = $cumulativeBefore + $amountMinor;
+
+        if ($capturedTotal > 0 && $cumulativeAfter > $capturedTotal) {
+            return $this->hold($orderId, $refundRef, 'over_cap', [
+                'order_id'          => $orderId,
+                'refund_ref'        => $refundRef,
+                'cumulative_before' => $cumulativeBefore,
+                'cumulative_after'  => $cumulativeAfter,
+                'captured_total'    => $capturedTotal,
+            ], 'the cumulative refund would exceed the captured total');
+        }
+
+        // (8) The cumulative targets and the deterministic allocation.
+        $subsidyBefore = $allocation->cumulativeSubsidyReversalMinor;
+        $subsidyAfter  = RefundAllocationMath::subsidyTarget($cumulativeAfter, $discountMinor, $capturedTotal);
+        $subsidyDelta  = $subsidyAfter - $subsidyBefore;
+
+        $allocBasis = $discountMinor > 0 ? $basis->payable : $basis->gross;
+        $target     = RefundAllocationMath::creatorReversalTarget($cumulativeAfter, $discountMinor, $capturedTotal);
+        $allocated  = RefundAllocationMath::allocate($target, $allocBasis);
+
+        $deltas = [];
+
+        foreach ($allocated as $creatorId => $allocatedMinor) {
+            $deltas[$creatorId] = $allocatedMinor - ($allocation->perCreatorApplied[$creatorId] ?? 0);
+        }
+
+        // (9) Monotonicity: the subsidy delta and every per-creator delta
+        // must be non-negative, and the total creator reversal delta must
+        // be positive (a healthy fresh event always books a positive total
+        // delta — creator_target is strictly increasing in R_c); anything
+        // else is corrupted state: HELD.
+        $creatorReversalDelta = array_sum($deltas);
+
+        if ($subsidyDelta < 0) {
+            return $this->hold($orderId, $refundRef, 'negative_delta', [
+                'order_id'      => $orderId,
+                'refund_ref'    => $refundRef,
+                'subsidy_delta' => $subsidyDelta,
+            ], 'the subsidy reversal delta is negative (corrupted cumulative state)');
+        }
+
+        foreach ($deltas as $creatorId => $delta) {
+            if ($delta < 0) {
+                return $this->hold($orderId, $refundRef, 'negative_delta', [
+                    'order_id'      => $orderId,
+                    'refund_ref'    => $refundRef,
+                    'creator_id'    => $creatorId,
+                    'delta_minor'   => $delta,
+                ], 'a derived allocation delta is negative (corrupted cumulative state)');
+            }
+        }
+
+        if ($creatorReversalDelta <= 0) {
+            return $this->hold($orderId, $refundRef, 'zero_delta', [
+                'order_id'     => $orderId,
+                'refund_ref'   => $refundRef,
+                'creator_delta' => $creatorReversalDelta,
+            ], 'the creator reversal delta is not positive (corrupted cumulative state)');
+        }
+
+        // (10) The entries: per-creator refund deltas (mirrored) + the
+        // platform subsidy delta — one ledger transaction, same boundary.
         $platform = $this->accounts->findOrCreatePlatformAccount($currency);
         $createdAt = $this->clock->now();
+        $entries   = [];
 
-        $entries = [];
-
-        foreach ($shares as $creatorId => $shareMinor) {
-            if ($shareMinor <= 0) {
+        foreach ($deltas as $creatorId => $deltaMinor) {
+            if ($deltaMinor <= 0) {
                 continue;
             }
 
             $creator = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
 
-            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $shareMinor, $currency, $createdAt);
-            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $shareMinor, $currency, $createdAt);
+            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);
+            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);
         }
 
-        // F-03: reverse the platform-funded subsidy PROPORTIONALLY to the
-        // refund — a full refund (R == T) reverses the ENTIRE
-        // promotion_expense leg (the discount returned to the platform with
-        // the buyer money); a partial refund reverses the proportional slice
-        // (floor rounding — exact on the full refund).
-        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
-        $capturedTotal = (int) ($snapshot->order['total_minor'] ?? 0);
-
-        if ($discountMinor > 0 && $capturedTotal > 0) {
-            $couponSnapshot = $snapshot->order['coupon_snapshot'] ?? null;
-            $couponSnapshot = is_array($couponSnapshot) ? $couponSnapshot : null;
-            $fundingSource  = (string) ($couponSnapshot['funding_source'] ?? FinanceRules::COUPON_FUNDING_PLATFORM);
-
-            if ($fundingSource === FinanceRules::COUPON_FUNDING_PLATFORM) {
-                $subsidyReversal = $amountMinor >= $capturedTotal
-                    ? $discountMinor
-                    : intdiv($amountMinor * $discountMinor, $capturedTotal);
-
-                if ($subsidyReversal > 0) {
-                    $entries[] = LedgerEntry::new(
-                        $platform->id,
-                        LedgerEntry::DIRECTION_CREDIT,
-                        LedgerEntryCategory::PROMOTION_EXPENSE,
-                        $subsidyReversal,
-                        $currency,
-                        $createdAt,
-                    );
-                }
-            }
+        if ($subsidyDelta > 0) {
+            $entries[] = LedgerEntry::new(
+                $platform->id,
+                LedgerEntry::DIRECTION_CREDIT,
+                LedgerEntryCategory::PROMOTION_EXPENSE,
+                $subsidyDelta,
+                $currency,
+                $createdAt,
+            );
         }
 
         if ($entries === []) {
-            return 0;
+            return $this->hold($orderId, $refundRef, 'zero_delta', [
+                'order_id'   => $orderId,
+                'refund_ref' => $refundRef,
+            ], 'the adjustment produced no entries (corrupted cumulative state)');
         }
 
         $transaction = LedgerTransaction::new(
@@ -157,43 +299,86 @@ final class RecordRefundAdjustment
 
         $transactionId = $this->transactions->appendTransaction($transaction, $entries);
 
+        // (11) The cumulative state advance — the SAME boundary: an
+        // allocation state advance can never survive a failed ledger
+        // append, and vice versa.
+        $applied = $allocation->withApplied($cumulativeAfter, $subsidyAfter, $allocated);
+        $this->allocations->saveApplied($applied);
+
         $this->audit->record(
             'finance.refund_adjustment_recorded',
             'ledger_transaction',
             $transactionId,
             [
-                'refund_ref'  => $refundRef,
-                'order_id'    => $orderId,
-                'amount_minor' => $amountMinor,
-                'currency'    => $currency,
-                'creators'    => count($shares),
+                'refund_ref'                   => $refundRef,
+                'order_id'                     => $orderId,
+                'amount_minor'                 => $amountMinor,
+                'currency'                     => $currency,
+                'creators'                     => count($allocBasis),
+                'cumulative_buyer_refund_before' => $cumulativeBefore,
+                'cumulative_buyer_refund_after'  => $cumulativeAfter,
+                'subsidy_reversal_delta'        => $subsidyDelta,
+                'creator_reversal_delta'        => $creatorReversalDelta,
+                'allocation_version'            => $applied->allocationVersion,
             ],
         );
 
-        return count($shares);
+        return count($allocBasis);
     }
 
     /**
-     * F-03 reversal basis:
-     *   - NON-COUPONED orders (discount 0): the ORIGINAL gross-share split
-     *     (R * G_i / G_total; remainder to the last creator) — unchanged
-     *     behavior, the dormant-fee asymmetry keeps its existing
-     *     NEEDS_REVIEW posture.
-     *   - COUPONED orders (discount D > 0, platform-funded per ADR-0019):
-     *     the refund R is buyer money out of the CAPTURED total T; each
-     *     creator's payable (undiscounted basis G_i - F_i) reverses
-     *     PRO-RATA TO T — a FULL refund (R == T) reverses each creator's
-     *     ENTIRE payable exactly, and the platform's subsidy reverses
-     *     exactly (see the promotion_expense leg above).
-     *
-     * @param \Modules\Order\Application\DTO\OrderWithItems $snapshot
-     *
-     * @return array<int, int> creatorId => refund share in minor units
+     * The allocation anchor: the identity locking read, with the bounded
+     * cold-create (the UNIQUE order_id identity backstops the insert
+     * race; ONE redelivery-style retry covers the concurrent winner).
      */
-    private function splitPerCreator(\Modules\Order\Application\DTO\OrderWithItems $snapshot, int $amountMinor): array
+    private function lockOrCreateAnchor(int $orderId, string $currency, int $capturedTotal, int $discountMinor): RefundAllocation
     {
-        $gross    = [];
-        $payable  = [];
+        $allocation = $this->allocations->lockForOrder($orderId);
+
+        if ($allocation !== null) {
+            return $allocation;
+        }
+
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            try {
+                $this->allocations->insert(RefundAllocation::new(
+                    $orderId,
+                    $currency,
+                    $capturedTotal,
+                    $discountMinor,
+                    $this->clock->now(),
+                ));
+            } catch (RuntimeException $collision) {
+                // The concurrent winner created the anchor — fall through
+                // to the locking re-read and continue on theirs.
+                log_message(
+                    'info',
+                    '[finance] refund allocation anchor cold-create collided on order #{id} (attempt {n}); re-reading the winner\'s anchor.',
+                    ['id' => $orderId, 'n' => $attempt],
+                );
+            }
+
+            $allocation = $this->allocations->lockForOrder($orderId);
+
+            if ($allocation !== null) {
+                return $allocation;
+            }
+        }
+
+        throw new RuntimeException(sprintf(
+            'Refund allocation anchor unavailable for order #%d after the cold-create attempts.',
+            $orderId,
+        ));
+    }
+
+    /**
+     * The per-creator basis over the frozen snapshot items.
+     */
+    private function aggregateBasis(OrderWithItems $snapshot): object
+    {
+        $gross   = [];
+        $payable = [];
+        $feeTotal = 0;
 
         foreach ($snapshot->items as $item) {
             $creatorId = (int) ($item['creator_id'] ?? 0);
@@ -205,62 +390,59 @@ final class RecordRefundAdjustment
             $itemGross = (int) ($item['total_minor'] ?? 0);
             $itemFee   = (int) ($item['fee_minor'] ?? 0);
 
-            $gross[$creatorId]   = ($gross[$creatorId] ?? 0) + $itemGross;
-            $payable[$creatorId] = ($payable[$creatorId] ?? 0) + max(0, $itemGross - $itemFee);
+            $gross[$creatorId]    = ($gross[$creatorId] ?? 0) + $itemGross;
+            $payable[$creatorId]  = ($payable[$creatorId] ?? 0) + max(0, $itemGross - $itemFee);
+            $feeTotal            += $itemFee;
         }
 
-        $totalGross = array_sum($gross);
+        ksort($gross, SORT_NUMERIC);
+        ksort($payable, SORT_NUMERIC);
 
-        if ($totalGross <= 0) {
-            return [];
-        }
-
-        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
-        $capturedTotal = (int) ($snapshot->order['total_minor'] ?? 0);
-
-        // NON-COUPONED: the original gross-share basis, unchanged.
-        if ($discountMinor <= 0 || $capturedTotal <= 0) {
-            return $this->shares($gross, $totalGross, $amountMinor);
-        }
-
-        // COUPONED (F-03): the payable basis normalized by the captured
-        // total — a full refund reverses each creator's entire payable.
-        return $this->shares($payable, $capturedTotal, $amountMinor);
+        return new class ($gross, $payable, $feeTotal) {
+            public function __construct(
+                public readonly array $gross,
+                public readonly array $payable,
+                public readonly int $feeTotal,
+            ) {
+            }
+        };
     }
 
     /**
-     * Deterministic pro-rata split of the aggregate refund amount over a
-     * per-creator basis; remainder to the LAST creator (the sum of shares
-     * always equals the aggregate refund amount).
-     *
-     * @param array<int, int> $basis      creatorId => basis value
-     * @param int             $denominator the normalizing total
-     * @param int             $amountMinor the aggregate refund amount
-     *
-     * @return array<int, int>
+     * The coupon funding source of the snapshot: null when absent or
+     * non-couponed (legacy pre-F-03 snapshots settle under the ADR-0019
+     * accepted platform policy — logged at settlement time; explicit
+     * non-platform values are HELD by the caller).
      */
-    private function shares(array $basis, int $denominator, int $amountMinor): array
+    private function fundingSource(OrderWithItems $snapshot): ?string
     {
-        if ($denominator <= 0) {
-            return [];
-        }
+        $couponSnapshot = $snapshot->order['coupon_snapshot'] ?? null;
+        $couponSnapshot = is_array($couponSnapshot) ? $couponSnapshot : null;
 
-        $shares = [];
-        $lastCreator = null;
+        $funding = $couponSnapshot['funding_source'] ?? null;
 
-        foreach ($basis as $creatorId => $basisMinor) {
-            $lastCreator = $creatorId;
-            $shares[$creatorId] = intdiv($amountMinor * $basisMinor, $denominator);
-        }
+        return is_string($funding) && $funding !== '' ? $funding : null;
+    }
 
-        // Rounding remainder to the last creator (deterministic split; the
-        // sum of shares always equals the aggregate refund amount).
-        $remainder = $amountMinor - array_sum($shares);
+    /**
+     * A fail-closed HELD outcome: one actionable audit row + error log,
+     * no ledger movement, no allocation state advance (the operator's
+     * queue — the event stays unbooked until the underlying state is
+     * investigated and the event deliberately replayed).
+     *
+     * @param array<string, mixed> $context
+     */
+    private function hold(int $orderId, string $refundRef, string $reason, array $context, string $message): int
+    {
+        log_message('error', '[finance] refund adjustment HELD for {ref}: ' . $message, $context + ['refund_ref' => $refundRef]);
 
-        if ($remainder > 0 && $lastCreator !== null) {
-            $shares[$lastCreator] += $remainder;
-        }
+        $this->audit->record(
+            self::HOLD_PREFIX . $reason,
+            'order',
+            $orderId,
+            $context,
+        );
 
-        return $shares;
+        return 0;
     }
 }

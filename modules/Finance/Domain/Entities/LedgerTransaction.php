@@ -42,10 +42,13 @@ final class LedgerTransaction
     }
 
     /**
-     * Derived persistence anchor (ADR-0028): '{kind}:{source}' with the
-     * first non-null business source (order_id / refund_ref / payout_ref);
-     * NULL for manual 'adjustment' rows (multiple allowed by design — the
-     * audit trail lives in audit_logs).
+     * Derived persistence anchor (ADR-0028): '{kind}:{source}'. The
+     * business-fact source per kind: refund adjustments are identified by
+     * their refund_ref (P1-RF-01: one append row per refund OPERATION —
+     * many partial refunds of one order must not collide), settlements by
+     * their order_id, payouts by their payout_ref; NULL for manual
+     * 'adjustment' rows (multiple allowed by design — the audit trail
+     * lives in audit_logs).
      */
     public function sourceKey(): ?string
     {
@@ -55,10 +58,18 @@ final class LedgerTransaction
     /**
      * Shared derivation (also used by the repository writer and tests):
      * the physical anchor behind the nullable UNIQUE index.
+     *
+     * P1-RF-01 correction: refund adjustments carry BOTH order_id and
+     * refund_ref — the business fact is the refund OPERATION, so refund_ref
+     * takes precedence for that kind (the pre-P1 order-id-first derivation
+     * physically forbade a second partial refund of the same order).
      */
     public static function deriveSourceKey(string $kind, ?int $orderId, ?string $refundRef, ?string $payoutRef): ?string
     {
-        $source = $orderId !== null ? (string) $orderId : $refundRef ?? $payoutRef;
+        $source = match ($kind) {
+            LedgerTransactionKind::REFUND_ADJUSTMENT => $refundRef ?? ($orderId !== null ? (string) $orderId : $payoutRef),
+            default => $orderId !== null ? (string) $orderId : $refundRef ?? $payoutRef,
+        };
 
         return $source === null ? null : sprintf('%s:%s', $kind, $source);
     }
