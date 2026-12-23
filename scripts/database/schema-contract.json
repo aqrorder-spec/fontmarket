@@ -2590,6 +2590,6 @@
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php": "42fa288a3e50b0e33bc9c8ed4b5ab80efb084d70",
     "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
     "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php": "3cebaf8556c885f6efe2294f08a87b2bdcf6d692",
-    "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "4efe56d6ec23150b2bb725db7a3711fee964c2d3"
+    "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "a281cdd6c2707c26b5d32a4a19bd5608ee7fe2b2"
   }
 }

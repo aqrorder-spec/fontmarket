@@ -122,8 +122,12 @@ final class AddFinanceRefundAllocations extends Migration
                 'unsigned'   => true,
             ],
             'creator_id' => [
-                'type'       => 'BIGINT',
-                'constraint' => 20,
+                // INT(11) UNSIGNED aligned with users.id (Shield) — the FK
+                // requires the exact type; ledger_accounts.creator_id is
+                // the same shape (a BIGINT here fails on MySQL 8.4 while
+                // SQLite stays blind to widths — the F-06 lesson class).
+                'type'       => 'INT',
+                'constraint' => 11,
                 'unsigned'   => true,
             ],
             'applied_reversal_minor' => [
