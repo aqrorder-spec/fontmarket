@@ -52,10 +52,13 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
 
     public function testTwoConcurrentOverCapRefundsSettleOnlyOne(): void
     {
-        [$orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R1-000000000001');
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R1-000000000001');
 
-        $a = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 3000, 'providerRefundId' => 'RFK-R1-A']);
-        $b = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 3000, 'providerRefundId' => 'RFK-R1-B']);
+        // F-06: a REAL users row as the acting user — refunds.actor_id is
+        // FK-bound (user 9 never existed; InnoDB fails the insert INSIDE
+        // the boundary where CI4 stays silent — run 51428563098 feedback).
+        $a = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 3000, 'providerRefundId' => 'RFK-R1-A', 'actorId' => $buyerId]);
+        $b = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 3000, 'providerRefundId' => 'RFK-R1-B', 'actorId' => $buyerId]);
 
         $outA = $this->awaitChild($a, 'R1 refund A');
         $outB = $this->awaitChild($b, 'R1 refund B');
@@ -92,10 +95,10 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
 
     public function testTwoConcurrentRefundsThatExactlyFillTheCapBothSettle(): void
     {
-        [$orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R2-000000000001');
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R2-000000000001');
 
-        $a = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 2500, 'providerRefundId' => 'RFK-R2-A']);
-        $b = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 2000, 'providerRefundId' => 'RFK-R2-B']);
+        $a = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 2500, 'providerRefundId' => 'RFK-R2-A', 'actorId' => $buyerId]);
+        $b = $this->spawnChild('refund', ['orderId' => $orderId, 'amountMinor' => 2000, 'providerRefundId' => 'RFK-R2-B', 'actorId' => $buyerId]);
 
         $outA = $this->awaitChild($a, 'R2 refund A');
         $outB = $this->awaitChild($b, 'R2 refund B');
@@ -120,15 +123,16 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
 
     public function testARefundWebhookForTheInFlightManualRefundConverges(): void
     {
-        [$orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R3-000000000001');
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R3-000000000001');
 
         // The manual refund (2500) is in flight — hold its settlement
         // mid-transaction so the webhook child races while the
         // reservation is durably committed and the row is still open.
         $manual = $this->spawnChild('refund', [
-            'orderId' => $orderId,
-            'amountMinor' => 2500,
+            'orderId'         => $orderId,
+            'amountMinor'      => 2500,
             'providerRefundId' => 'RFK-R3-M',
+            'actorId'          => $buyerId,
             // The manual child's settle is slow enough that the webhook
             // child (spawned right after) reads the committed
             // reservation + the still-open row.
@@ -170,7 +174,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
     // ----------------------------------------------------------------
 
     /**
-     * @return array{int, string, int, int}
+     * @return array{int, int, string, int, int} buyerId, orderId, orderNumber, attemptId, txnId
      */
     private function stagePaidOrderWithVerifiedTransaction(string $orderNumber): array
     {
@@ -179,7 +183,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         $attemptId = $this->insertAttempt($orderId, 'PAYID-RX');
         $txnId    = $this->insertVerifiedTransaction($attemptId, $orderId, 'ftxn-RX');
 
-        return [$orderId, $orderNumber, $attemptId, $txnId];
+        return [$buyerId, $orderId, $orderNumber, $attemptId, $txnId];
     }
 
     private function insertUser(): int

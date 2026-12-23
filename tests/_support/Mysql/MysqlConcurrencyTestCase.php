@@ -228,6 +228,12 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
      * schema belongs to the job's earlier migrate --all). DELETE FROM in
      * child-first order: MySQL TRUNCATE refuses tables referenced by
      * foreign keys (errno 1701) even when empty.
+     *
+     * F-06 (financial P0 wave CI feedback, run 51428563098): the finance
+     * lane writes the ledger chain + payout reservations — entries ->
+     * transactions -> payout_requests -> accounts, ALL before users
+     * (ledger_accounts/payout_requests FK users; a missed table leaves
+     * rows behind and every LATER test's teardown dies on the same FK).
      */
     private function cleanConcurrencyTables(): void
     {
@@ -235,6 +241,10 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'audit_logs',
             'outbox_events',
             'order_status_histories',
+            'ledger_entries',
+            'ledger_transactions',
+            'payout_requests',
+            'ledger_accounts',
             'refunds',
             'payment_late_recoveries',
             'payment_transactions',

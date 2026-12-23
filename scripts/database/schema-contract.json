@@ -1,6 +1,6 @@
 {
   "contract_version": 3,
-  "migration_source": "all 33 files under modules/*/Database/Migrations (57 module-owned tables; 543 columns)",
+  "migration_source": "all 35 files under modules/*/Database/Migrations (58 module-owned tables; 557 columns)",
   "expected_tables": [
     "analytics_events",
     "asset_scan_results",
@@ -2447,7 +2447,7 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "a9d1743c70967cd065efd258f9cf8f01706ac9d9",
-  "module_migration_file_count": 34,
+  "module_migration_file_count": 35,
   "module_owned_table_count": 58,
   "module_column_count": 557,
   "migration_files": [
@@ -2470,6 +2470,7 @@
     "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php",
     "modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php",
     "modules/Finance/Database/Migrations/2026-12-23-090000_AddFinanceIdempotencyAnchors.php",
+    "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php",
     "modules/Identity/Database/Migrations/2026-12-18-000100_CreateUserProfiles.php",
     "modules/Identity/Database/Migrations/2026-12-20-160000_CreateIdentityTokens.php",
     "modules/Identity/Database/Migrations/2026-12-20-161000_AddEmailVerifiedAtToUserProfiles.php",
@@ -2520,6 +2521,7 @@
     "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php": "5ffaf51938e4dac08d659d76a6e9562c2b0bce54",
     "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php": "7f9b0286d6690a6edb59129a1b734d5a8a77b3e1",
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php": "42fa288a3e50b0e33bc9c8ed4b5ab80efb084d70",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a"
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
+    "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php": "3cebaf8556c885f6efe2294f08a87b2bdcf6d692"
   }
 }

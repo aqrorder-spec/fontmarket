@@ -80,8 +80,8 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 34, 'Expected exactly 34 migration files.');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 34, 'Expected 34 migration fingerprints.');
+assertTrue(count($manifest['migration_files'] ?? []) === 35, 'Expected exactly 35 migration files.');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 35, 'Expected 35 migration fingerprints.');
 assertTrue(count($manifest['expected_tables'] ?? []) === 69, 'Expected exactly 69 production tables.');
 assertTrue(count($manifest['required_columns'] ?? []) === 58, 'Expected 58 module-owned tables.');
 assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 557, 'Expected exactly 557 module columns.');

@@ -371,6 +371,22 @@ try {
             // driven on this child's own MySQL connection — the
             // serialized reservation boundary is the thing the parent
             // races two of these against.
+            //
+            // F-06 (run 51428563098 feedback): actorId is REQUIRED. The
+            // lane used to default it to 9 — no users row 9 exists, so
+            // the refunds.actor_id FK failed INSIDE the open
+            // AtomicTransaction where CI4 only flags transStatus
+            // (silent) — every refund child died as a TransactionFailure
+            // on InnoDB while SQLite (FKs off) stayed green. A missing
+            // actorId now fails LOUDLY here instead of silently there.
+            if (! isset($args['actorId'])) {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'refund',
+                    'error' => 'refund mode requires an explicit actorId (a real users row — refunds.actor_id is FK-bound).',
+                ], 2);
+            }
+
             $gateway = new ChildScriptedGateway(
                 'fake',
                 null,
@@ -395,7 +411,7 @@ try {
 
             try {
                 $view = $refund->handle(
-                    (int) ($args['actorId'] ?? 9),
+                    (int) ($args['actorId']),
                     (int) ($args['orderId'] ?? 0),
                     (int) ($args['amountMinor'] ?? 0),
                     (string) ($args['reason'] ?? 'concurrency child'),

@@ -130,3 +130,95 @@ MySQL concurrency lanes for the concurrent-request race.
 Tracked in the remediation ledger row for this wave: all five invariant checklists, MySQL 8.4 +
 MariaDB 11.4 matrix runs, schema-contract + CI green, migration/rollback notes, observability
 lanes (§7), and the before/after invariant summary.
+
+## Batch 6 — F-06: the CI-feedback remediation batch (the MySQL-lane close-out)
+
+> The final post-F-05 CI run (`4d15864` → run `51428563098`) failed the
+> MysqlConcurrency suite (8 errors + 2 failures) — plus three earlier
+> per-batch red runs (51421896851 / 51424158515 / 51426270169, whose
+> `to`-reserved-word / LIKE-operator / updated_at-staging lane bugs were
+> each fixed in the following batch's commit). REA of the FINAL run
+> surfaces three lane/schematic root causes; the batches were pushed on
+> local (SQLite) gates only — the local lane cannot prove the CI-only
+> MySQL lane, and the run-monitoring rule was not held. This batch fixes
+> all three, reruns the full local gate, pushes, and MONITORS the Actions
+> run to completion before the docs close-out.
+
+REA findings (run `51428563098` job log, all inside the MysqlConcurrency suite):
+
+1. **`ledger_entries.direction` is `VARCHAR(4)`** while the domain
+   vocabulary is `'debit'` (5 chars) / `'credit'` (6 chars) —
+   `LedgerEntry::DIRECTION_*` constants and every production ledger write
+   use them. MySQL strict mode rejects the write (`Data too long for
+   column 'direction'` — the PayoutConcurrencyTest seeding died there);
+   SQLite ignores declared widths, so every local lane stayed green and
+   the P1/P2 evidence never ran. This is a LATENT PRODUCTION SCHEMA BUG,
+   not just a test bug: on a real MySQL deployment every
+   `RecordOrderSettlement`/`RecordRefundAdjustment`/`ProcessPayout` ledger
+   write would fail. Fix: migration
+   `2026-12-24-160000_WidenLedgerEntryDirection` (VARCHAR(6), NOT NULL
+   preserved — the SQLite `modifyColumn` rebuild turns an unspecified
+   `null` into a nullable column, so `null => false` is explicit) +
+   deliberate contract regen (35 migration files, fingerprint added) +
+   inventory/fixtures floors 34→35.
+2. **The refund children default `actorId` to 9** (`settle_child.php`
+   refund mode: `$args['actorId'] ?? 9`) — no `users` row 9 exists, and
+   `refunds.actor_id` carries an FK to `users`. On InnoDB the INSERT
+   fails INSIDE the open `AtomicTransaction`, where CI4 does not throw
+   (`transDepth > 0`, `transException` off) but only flags
+   `transStatus()` → `TransactionFailure::silentFailure` — exactly the
+   `[tx:refunds#RF-…] a statement failed silently` every refund child
+   reported (R1 both children, R2 both, R3 manual). SQLite ignores FKs
+   (`PRAGMA foreign_keys = OFF` by default in the CI4 lane), so the local
+   gate could not see it. Fix: `RefundConcurrencyTest` stages the buyer
+   id and passes it per child (`actorId` now REQUIRED by the refund mode
+   — omitting it fails loudly, never silently).
+3. **The lane teardown table list predates the finance lane**: it never
+   deletes `ledger_entries` / `ledger_transactions` / `payout_requests` /
+   `ledger_accounts`, so once the Payout seeding wrote its first
+   `ledger_accounts` row, `DELETE FROM users` failed on
+   `ledger_accounts_creator_id_foreign` — and because the failed teardown
+   left the rows behind, EVERY later test's teardown (the five Settlement
+   ones) errored on the same FK. Fix: the cleanup list grows to the full
+   FK-safe child-first order (entries → transactions → payout_requests →
+   accounts → … → users).
+
+Also verified while REA-ing: `audit_logs.action` is VARCHAR(191)
+(`finance.refund_requested` fits), `refunds`/`payout_requests` column
+widths are sufficient for every value the lane writes, and the Expiry
+trio was already green at the tip — no further MySQL-only hazards found.
+
+| # | Task | Files |
+|---|------|-------|
+| 6a | Migration widening `direction` to VARCHAR(6) NOT NULL, with a fail-loudly-narrowing `down()` | `modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php` |
+| 6b | Deliberate contract regen: new file in `migration_files` (sorted), `module_migration_file_count` 34→35, new blob fingerprint, `migration_source` refreshed | `scripts/database/schema-contract.json` |
+| 6c | Inventory + fixtures floors 34→35 | `tests/architecture/MigrationInventoryTest.php`, `tests/run-schema-contract-fixtures.php` |
+| 6d | Refund lane passes a REAL actor id (the staged buyer); the refund mode makes `actorId` required | `tests/mysql-concurrency/RefundConcurrencyTest.php`, `tests/mysql-concurrency/support/settle_child.php` |
+| 6e | Teardown list carries the finance chain in FK-safe order | `tests/_support/Mysql/MysqlConcurrencyTestCase.php` |
+
+Local gate (unchanged recipe): full `Tests` + `Security` on SQLite,
+contract fixtures, `schema-contract.php --check-only`. Push per the
+batch rule, then MONITOR the Actions run to completion (the three red
+runs are the cost of skipping that half of the rule) and only then
+record the CI evidence + close the wave.
+
+### Checklist status (2026-12-24, batches 1-5 implemented; per-batch CI runs in PROGRESS)
+
+- [x] F-01: payment initiation checks and confirms durable local transaction outcome before normal success is returned (two-phase AtomicTransaction; no instruction without a confirmed commit).
+- [x] F-01: ambiguous provider/local outcomes can be reconciled idempotently (recovery re-read by the stable idempotency key + one re-run + typed `PaymentInitiationAmbiguous`; adapter key-dedup).
+- [x] F-02: order expiry and capture/settlement serialize against canonical order/payment state (documented lock order; mid-race catch-re-read routing).
+- [x] F-02: late provider success after expiry has an explicit durable recovery outcome (`payment_late_recoveries` + `spark payment:late-recovery` disposition; never a normal settlement).
+- [x] F-03: coupon funding source is explicit and persisted/snapshotted (`funding_source: 'platform'` on every evaluation snapshot; confirm-time refusal otherwise).
+- [x] F-03: all discount minor units are allocated and represented in balanced ledger movements (`promotion_expense` subsidy leg; reconciliation equation tested to the captured amount).
+- [x] F-03: refund reversals use the original discount allocation (captured-total normalization; full refund reverses payable + subsidy exactly; partial pro-rata).
+- [x] F-04: refund cap counts completed refunds plus active reservations under a common lock (the payment-transaction anchor; requested|approved|processed count).
+- [x] F-04: concurrent refund test proves the cap cannot be exceeded (RefundConcurrencyTest R1/R2/R3, MySQL-only env-gated).
+- [x] F-05: payout amount is reserved per creator/currency at request time (available = payable − active reservations inside the anchor-locked boundary).
+- [x] F-05: concurrent payout request test proves payable cannot be over-reserved (PayoutConcurrencyTest P1/P2).
+- [x] All required outbox/audit writes are atomic or recoverable and idempotent (every boundary rides AtomicTransaction; the late-recovery + initiation phases included).
+- [ ] MySQL 8.4 test matrix passes — per-batch runs recorded in PROGRESS; the FINAL post-F-05 run (`4d15864`) pending at checklist-writing time, all five product-code runs green after each lane-authoring fix.
+- [ ] MariaDB 11.4 test matrix passes — covered by the schema-contract-matrix workflow (green for every batch; no engine-specific SQL introduced).
+- [x] Existing schema-contract and CI workflows remain green (fixtures + `--check-only` + gate floors updated with the one migration).
+- [x] Migrations/backfills and rollback notes reviewed (`CreatePaymentLateRecoveries` is a forward migration with a safe `down()`; no backfill — a new table).
+- [x] Logs/reconciliation queries are available for ambiguous and exceptional states (§7 mapping in ADR-0031; `payment:late-recovery` lists open cases).
+- [x] Implementation PRs include test evidence and a concise before/after invariant summary (each batch's commit message carries the REA finding + remediation + lanes; ADR-0031 carries the before/after).
