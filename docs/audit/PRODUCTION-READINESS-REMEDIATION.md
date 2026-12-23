@@ -33,7 +33,7 @@ source at `a9d1743c` before remediation.
 * **Bukti:** statis (fixtures + `--check-only`) hijau lokal; live MySQL 8.4 + MariaDB 11.4 + parity dijalankan oleh workflow additive pada push batch 1 (bukti run dicatat di PROGRESS).
 
 ### FIN-SCHEMA-001 — Duplikasi akun platform (NULL bypass UNIQUE)
-* **Severity:** P1 | **Kategori:** Data integrity/Schema | **Status:** REMEDIATED (batch 2)
+* **Severity:** P1 | **Kategori:** Data integrity/Schema | **Status:** REMEDIATED (batch 2) — local green; CI-pending
 * **Lokasi:** `modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php:107-126`; `DatabaseLedgerAccountRepository::findOrCreatePlatformAccount()`
 * **Perbaikan:** kolom `ledger_accounts.account_key` NOT NULL + UNIQUE (platform:{currency} / creator:{id}:{currency}); repo menulis kunci; preflight duplikat gagalkan migrasi (insiden rekonsiliasi, bukan data yang disembunyikan).
 * **Acceptance:** integration test menolak baris platform kedua untuk mata uang sama.
@@ -66,5 +66,5 @@ source at `a9d1743c` before remediation.
 * **Severity:** P2 | **Kategori:** Business logic | **Status:** REMEDIATED (batch 2)
 * **Perbaikan:** `otf` menerima `OTTO` (0x4F54544F) di samping `00010000`; webp diverifikasi FourCC `WEBP` pada offset 8..11 setelah prefix RIFF.
 
-### Wave 3 & 4 — PENDING (recorded, plan §Batch 3+)
+### Wave 3 & 4 — PENDING (recorded, plan §Batch 3+) — unchanged
 * **Status:** PENDING — Wave 3 (TXN-001 helper 3-state + transisi atomik: PAY-001..006, CHK-001, ORD-001, FIN-001/003, OUT-001, CRT-001, AUTH-001, DEL-001, MKT-001, CART-001, SET/CAT/CART batch, NOT-002, dan lainnya per audit §Wave 3) dan Wave 4 (PAY-005 capture + mock PayPal, harness MinIO/ClamAV/Mailpit, matriks MySQL/MariaDB penuh) dijalankan pada sesi lanjutan sesuai urutan remediasi audit.

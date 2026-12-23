@@ -134,6 +134,83 @@ final class BasicAssetValidatorRulesTest extends TestCase
         }
     }
 
+    // ------------------------------------------------------------------
+    // ADR-0028 (audit ASSET-VAL-001/002 @ a9d1743c)
+    // ------------------------------------------------------------------
+
+    /**
+     * ASSET-VAL-001: valid OpenType CFF outlines start with 'OTTO'
+     * (0x4F54544F) — a real .otf upload the old single-signature rule
+     * rejected. Both sfnt versions must pass as otf.
+     */
+    public function testContentGateAcceptsCffOutlinesOtf(): void
+    {
+        $cffOtf = "OTTO\x00\x0f\xfc\x90\x00\x00\x00\x00typ1";
+
+        foreach ([self::SFNT_BYTES, $cffOtf] as $bytes) {
+            $result = $this->validator->validateContent(new ValidationInput(
+                bytes: $bytes,
+                declaredSizeBytes: null,
+                declaredChecksum: null,
+                declaredContentType: null,
+                extension: 'otf',
+            ));
+
+            self::assertTrue($result->passed, 'Both sfnt versions (00010000 + OTTO) must pass as .otf.');
+            self::assertSame('font/otf', $result->contentType);
+        }
+    }
+
+    /**
+     * ASSET-VAL-002: the RIFF prefix alone accepts ANY RIFF container
+     * (WAV, AVI...) as image/webp — the WEBP FourCC at offset 8..11 is
+     * required too.
+     */
+    public function testContentGateRejectsRiffContainerWithoutWebpFourcc(): void
+    {
+        $wavBytes = "RIFF\x24\x00\x00\x00WAVEfmt ";
+
+        $result = $this->validator->validateContent(new ValidationInput(
+            bytes: $wavBytes,
+            declaredSizeBytes: null,
+            declaredChecksum: null,
+            declaredContentType: null,
+            extension: 'webp',
+        ));
+
+        self::assertFalse($result->passed, 'A RIFF/WAV payload must not pass as webp on the RIFF prefix alone.');
+        self::assertStringContainsString('magic bytes', implode(' ', $result->violations));
+    }
+
+    /** ASSET-VAL-002 (short-payload guard): RIFF + fewer than 12 bytes cannot carry the FourCC and fails. */
+    public function testContentGateRejectsTruncatedRiffPayloadAsWebp(): void
+    {
+        $result = $this->validator->validateContent(new ValidationInput(
+            bytes: 'RIFF',
+            declaredSizeBytes: null,
+            declaredChecksum: null,
+            declaredContentType: null,
+            extension: 'webp',
+        ));
+
+        self::assertFalse($result->passed, 'A 4-byte RIFF-only payload cannot satisfy the WEBP FourCC rule.');
+    }
+
+    /** ASSET-VAL-002: the documented positive form — RIFF + WEBP at offset 8 passes. */
+    public function testContentGateAcceptsWellFormedWebp(): void
+    {
+        $result = $this->validator->validateContent(new ValidationInput(
+            bytes: self::WEBP_BYTES,
+            declaredSizeBytes: null,
+            declaredChecksum: null,
+            declaredContentType: null,
+            extension: 'webp',
+        ));
+
+        self::assertTrue($result->passed);
+        self::assertSame('image/webp', $result->contentType);
+    }
+
     public function testContentGateRejectsFormatOutsideTheAllowlist(): void
     {
         $result = $this->validator->validateContent(new ValidationInput(

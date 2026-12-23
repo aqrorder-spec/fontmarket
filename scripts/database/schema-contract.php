@@ -60,6 +60,26 @@ function normalizeDefault(mixed $value): ?string
         return 'current_timestamp';
     }
 
+    // MariaDB-only metadata representations (narrowly-scoped normalizers,
+    // each with a fixture test in tests/run-schema-contract-fixtures.php):
+    //
+    // 1. MariaDB reports "no default" as the literal string 'NULL' (MySQL
+    //    reports NULL). Both engines report a REAL string default of 'NULL'
+    //    differently enough that the ambiguity is pre-existing; this
+    //    normalizer makes MariaDB match MySQL's representation without
+    //    changing any storage or query semantics.
+    //
+    // 2. MariaDB returns string defaults WITH surrounding single quotes
+    //    ('draft' => "'draft'") and doubled-quote escaping; MySQL omits the
+    //    quotes. Strip the wrapper so both engines agree.
+    if ($value === 'NULL') {
+        return null;
+    }
+
+    if (preg_match('/^\'(.*)\'$/s', $value, $matches) === 1) {
+        return str_replace("''", "'", $matches[1]);
+    }
+
     return $value;
 }
 

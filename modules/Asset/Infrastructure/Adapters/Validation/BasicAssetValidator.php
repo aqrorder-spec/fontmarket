@@ -22,18 +22,22 @@ use Modules\Asset\Domain\ValueObjects\ValidationResult;
  *   - extension in the allowed-format list;
  *   - magic-byte prefix signature matches the format (when the format has
  *     a reliable signature);
+ *   - secondary FourCC signature at its offset when the format declares
+ *     one (WebP: RIFF prefix + 'WEBP' at offset 8..11, ADR-0028
+ *     ASSET-VAL-002 — the RIFF prefix alone accepts ANY RIFF container
+ *     as image/webp);
  *   - detected content type + extension returned for the final object key.
  *
  * The rule set is constructor-injected so tests and owner deployments can
  * swap it without touching code (the PRD names the check dimensions but
  * not the concrete values — see AssetRules NEEDS_REVIEW notes).
  *
- * @covers STR-004
+ * @covers STR-004 (ADR-0028 ASSET-VAL-001/002)
  */
 final class BasicAssetValidator implements AssetValidatorInterface
 {
     /**
-     * @param array<string, array{magic: list<string>, mime: string}> $formats
+     * @param array<string, array{magic: list<string>, mime: string, fourcc?: array{offset: int, hex: string}}> $formats
      *        extension => detection facts
      * @param int $maxBytes global size ceiling
      */
@@ -101,8 +105,13 @@ final class BasicAssetValidator implements AssetValidatorInterface
 
         foreach ($format['magic'] as $hexSignature) {
             if (str_starts_with(strtolower(bin2hex($input->bytes)), strtolower($hexSignature))) {
-                // Magic bytes match the declared format's signature.
-                return ValidationResult::pass($checksum, $size, $format['mime'], $extension);
+                // Magic prefix matches; container formats with a declared
+                // secondary FourCC must ALSO match it at the declared
+                // offset (bytes too short = no match).
+                if ($this->fourccMatches($input->bytes, $format)) {
+                    // Magic bytes match the declared format's signature.
+                    return ValidationResult::pass($checksum, $size, $format['mime'], $extension);
+                }
             }
         }
 
@@ -118,6 +127,32 @@ final class BasicAssetValidator implements AssetValidatorInterface
         );
 
         return ValidationResult::fail($violations);
+    }
+
+    /**
+     * Secondary FourCC check (ADR-0028 ASSET-VAL-002): formats without a
+     * declared fourcc rule pass (none declared); formats WITH a rule only
+     * pass when the bytes carry the declared FourCC at the declared offset
+     * (a too-short payload cannot contain it and fails).
+     *
+     * @param array{magic: list<string>, mime: string, fourcc?: array{offset: int, hex: string}} $format
+     */
+    private function fourccMatches(string $bytes, array $format): bool
+    {
+        if (! isset($format['fourcc'])) {
+            return true;
+        }
+
+        $offset = (int) $format['fourcc']['offset'];
+        $length = strlen($format['fourcc']['hex']) / 2;
+
+        if (strlen($bytes) < $offset + $length) {
+            return false;
+        }
+
+        $slice = strtolower(bin2hex(substr($bytes, $offset, $length)));
+
+        return $slice === strtolower($format['fourcc']['hex']);
     }
 
     private static function isSha256Hex(string $value): bool

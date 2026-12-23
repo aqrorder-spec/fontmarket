@@ -1,6 +1,6 @@
 {
   "contract_version": 3,
-  "migration_source": "all 29 files under modules/*/Database/Migrations (57 module-owned tables; 539 columns)",
+  "migration_source": "all 32 files under modules/*/Database/Migrations (57 module-owned tables; 542 columns)",
   "expected_tables": [
     "auth_groups_users",
     "auth_identities",
@@ -427,6 +427,7 @@
       "owner_type",
       "creator_id",
       "currency",
+      "account_key",
       "created_at",
       "updated_at"
     ],
@@ -438,6 +439,7 @@
       "payout_ref",
       "kind",
       "currency",
+      "source_key",
       "commission_config_snapshot",
       "created_at"
     ],
@@ -666,6 +668,7 @@
     "payment_transactions": [
       "id",
       "attempt_id",
+      "provider",
       "provider_txn_id",
       "provider_event_id",
       "order_id",
@@ -824,18 +827,6 @@
       "table": "payment_transactions",
       "columns": [
         "attempt_id"
-      ]
-    },
-    {
-      "table": "payment_transactions",
-      "columns": [
-        "provider_txn_id"
-      ]
-    },
-    {
-      "table": "payment_webhook_events",
-      "columns": [
-        "provider_event_id"
       ]
     },
     {
@@ -1038,6 +1029,38 @@
       "table": "outbox_events",
       "columns": [
         "event_id"
+      ]
+    },
+    {
+      "table": "payment_transactions",
+      "columns": [
+        "provider",
+        "provider_txn_id"
+      ]
+    },
+    {
+      "table": "payment_webhook_events",
+      "columns": [
+        "provider",
+        "provider_event_id"
+      ]
+    },
+    {
+      "table": "ledger_accounts",
+      "columns": [
+        "account_key"
+      ]
+    },
+    {
+      "table": "ledger_transactions",
+      "columns": [
+        "source_key"
+      ]
+    },
+    {
+      "table": "payout_transactions",
+      "columns": [
+        "payout_request_id"
       ]
     }
   ],
@@ -1555,6 +1578,18 @@
     {
       "table": "wishlists",
       "column": "owner_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_upload_sessions",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_applications",
+      "column": "decided_by",
       "referenced_table": "users",
       "referenced_column": "id"
     }
@@ -2289,6 +2324,12 @@
         "character_maximum_length": 191,
         "nullable": true,
         "default": null
+      },
+      "provider": {
+        "data_type": "varchar",
+        "character_maximum_length": 50,
+        "nullable": false,
+        "default": ""
       }
     },
     "payment_webhook_events": {
@@ -2304,6 +2345,12 @@
         "unsigned": true,
         "nullable": true,
         "default": null
+      },
+      "account_key": {
+        "data_type": "varchar",
+        "character_maximum_length": 64,
+        "nullable": false,
+        "default": ""
       }
     },
     "payout_requests": {
@@ -2325,61 +2372,27 @@
         "nullable": true,
         "default": null
       }
+    },
+    "ledger_transactions": {
+      "source_key": {
+        "data_type": "varchar",
+        "character_maximum_length": 96,
+        "nullable": true,
+        "default": null
+      }
     }
   },
   "exact_module_columns": true,
-  "known_gaps": [
-    {
-      "id": "DB-MIG-001",
-      "severity": "P2",
-      "table": "product_category_map + product_tag_map",
-      "description": "AddTaxonomyMapIndexes::down() drops both mapping tables instead of only the reverse-lookup indexes."
-    },
-    {
-      "id": "DB-FK-001",
-      "severity": "P2",
-      "table": "asset_upload_sessions.asset_version_id",
-      "description": "Nullable asset_version_id has no foreign key to asset_versions.id."
-    },
-    {
-      "id": "DB-FK-002",
-      "severity": "P2",
-      "table": "creator_applications.decided_by",
-      "description": "decided_by references users.id conceptually but has no foreign key."
-    },
-    {
-      "id": "FIN-SCHEMA-001",
-      "severity": "P1",
-      "table": "ledger_accounts(owner_type, creator_id, currency)",
-      "description": "creator_id is nullable for platform accounts; a MySQL UNIQUE index permits multiple NULL values, so it does not guarantee one platform account per currency."
-    },
-    {
-      "id": "FIN-SCHEMA-002",
-      "severity": "P1",
-      "table": "ledger_transactions(order_id, refund_ref, payout_ref, kind)",
-      "description": "Business-source idempotency is currently checked with read-before-insert and has no physical unique source-key constraint."
-    },
-    {
-      "id": "FIN-SCHEMA-003",
-      "severity": "P1",
-      "table": "payout_transactions.payout_request_id",
-      "description": "The reference is indexed but not unique; duplicate payout transaction rows can be inserted for one request."
-    },
-    {
-      "id": "PAY-SCHEMA-001",
-      "severity": "P2",
-      "table": "payment_webhook_events(provider, provider_event_id)",
-      "description": "The current unique constraint is provider_event_id alone, not the repository lookup pair (provider, provider_event_id)."
-    }
-  ],
+  "known_gaps": [],
   "source_commit": "a9d1743c70967cd065efd258f9cf8f01706ac9d9",
-  "module_migration_file_count": 29,
+  "module_migration_file_count": 32,
   "module_owned_table_count": 57,
-  "module_column_count": 539,
+  "module_column_count": 542,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
     "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php",
+    "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php",
     "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php",
@@ -2394,6 +2407,7 @@
     "modules/Engagement/Database/Migrations/2026-12-23-100100_CreateEngagementWishlists.php",
     "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php",
     "modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php",
+    "modules/Finance/Database/Migrations/2026-12-23-090000_AddFinanceIdempotencyAnchors.php",
     "modules/Identity/Database/Migrations/2026-12-18-000100_CreateUserProfiles.php",
     "modules/Identity/Database/Migrations/2026-12-20-160000_CreateIdentityTokens.php",
     "modules/Identity/Database/Migrations/2026-12-20-161000_AddEmailVerifiedAtToUserProfiles.php",
@@ -2405,6 +2419,7 @@
     "modules/Payment/Database/Migrations/2026-12-18-080000_CreatePaymentTables.php",
     "modules/Payment/Database/Migrations/2026-12-22-050000_AddProviderReferenceToPaymentAttempts.php",
     "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php",
+    "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php",
     "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
   ],
   "migration_blob_sha1": {
@@ -2415,7 +2430,7 @@
     "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php": "25ebb342d1f993deb3b55e55569f5e7013286f80",
     "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php": "d83a4d484cd32b5907462306fa604f4ae0164f22",
     "modules/Catalog/Database/Migrations/2026-12-20-162000_CreateCollections.php": "23e1117917ce0d57311674c8c27e976f232bcf9c",
-    "modules/Catalog/Database/Migrations/2026-12-20-163000_AddTaxonomyMapIndexes.php": "035b781d53fe20987bbe5f2134af89a5cdd7553c",
+    "modules/Catalog/Database/Migrations/2026-12-20-163000_AddTaxonomyMapIndexes.php": "3fca10752f72317b88c0f618b75b9ec32e2f30d9",
     "modules/Checkout/Database/Migrations/2026-12-18-060000_CreateCheckoutSessions.php": "31035e33cfef5250db9d87b68e24d8d515484776",
     "modules/Checkout/Database/Migrations/2026-12-18-140000_AddCheckoutOrderFk.php": "005158ec34a7fe61a345b7031824eca2b9525b0c",
     "modules/Checkout/Database/Migrations/2026-12-21-164500_AddCouponCodeToCheckoutSessions.php": "fcfb291ec3c344a8aded26ecd4f6dcc3f3dc7fba",
@@ -2436,6 +2451,9 @@
     "modules/Payment/Database/Migrations/2026-12-18-080000_CreatePaymentTables.php": "60cbe2883b1a527d779efbf738da4a2f6eb35850",
     "modules/Payment/Database/Migrations/2026-12-22-050000_AddProviderReferenceToPaymentAttempts.php": "510029ea317761473abd066bc103529766ac7e4e",
     "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php": "d55e2d15171af566c3b8afbb0f91a82138236b7d",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a"
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
+    "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php": "a983040b40e2fcefcf49bec0f7989ebda40d748f",
+    "modules/Finance/Database/Migrations/2026-12-23-090000_AddFinanceIdempotencyAnchors.php": "ff510f1b344132e21185042ea6a728c5c0ac51b6",
+    "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php": "5ffaf51938e4dac08d659d76a6e9562c2b0bce54"
   }
 }

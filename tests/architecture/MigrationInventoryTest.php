@@ -42,13 +42,15 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 29 module migrations across 16 module
+        // Settings 3 + Queue 3) and 32 module migrations across 16 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
         // Modules\Payment, as did the session-19 settlement invariants
         // migration; Engagement joined with the ADR-0026 batch —
-        // reviews, wishlists(+items), review_reports).
+        // reviews, wishlists(+items), review_reports; ADR-0028 added the
+        // finance idempotency anchors + payment provider namespacing +
+        // missing foreign keys migrations).
         self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
         self::assertGreaterThan(
             0,
@@ -62,7 +64,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(29, $moduleFiles, 'The 29 module migrations must all be discovered.');
+        self::assertSame(32, $moduleFiles, 'The 32 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

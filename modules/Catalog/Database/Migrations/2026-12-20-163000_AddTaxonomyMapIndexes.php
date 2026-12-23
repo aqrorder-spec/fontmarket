@@ -39,9 +39,49 @@ final class AddTaxonomyMapIndexes extends Migration
         $this->forge->processIndexes('product_tag_map');
     }
 
+    /**
+     * DB-MIG-001 fix (ADR-0028, audit @ a9d1743c): rollback drops ONLY
+     * the two reverse-lookup indexes created by up() — NEVER the mapping
+     * tables (data loss) and never MySQL's FK-covering auto indexes
+     * (errno 1553).
+     *
+     * Index naming: processIndexes-created keys are named
+     * {DBPrefix}{table}_{column} on BOTH drivers (CI4 builds the name
+     * from the PREFIXED table), so the drop uses the same prefixed name.
+     * MySQL drops only when the index actually exists (the FK may already
+     * manage its own covering index); SQLite gets IF EXISTS for idempotent
+     * rollback.
+     */
     public function down(): void
     {
-        $this->forge->dropTable('product_category_map', true);
-        $this->forge->dropTable('product_tag_map', true);
+        $this->dropReverseLookupIndex('product_category_map', $this->db->DBPrefix . 'product_category_map_category_id');
+        $this->dropReverseLookupIndex('product_tag_map', $this->db->DBPrefix . 'product_tag_map_tag_id');
+    }
+
+    private function dropReverseLookupIndex(string $table, string $indexName): void
+    {
+        $prefixed = $this->db->DBPrefix . $table;
+
+        if ($this->db->DBDriver === 'MySQLi') {
+            $rows = $this->db->query(
+                'SHOW INDEX FROM ' . $this->db->escapeIdentifiers($prefixed)
+                . ' WHERE Key_name = ' . $this->db->escape($indexName),
+            )->getResultArray();
+
+            if ($rows === []) {
+                return; // Nothing this migration created; the FK's own covering index stays untouched.
+            }
+
+            $this->db->query(
+                'ALTER TABLE ' . $this->db->escapeIdentifiers($prefixed)
+                . ' DROP INDEX ' . $this->db->escapeIdentifiers($indexName),
+            );
+
+            return;
+        }
+
+        $this->db->query(
+            'DROP INDEX IF EXISTS ' . $this->db->escapeIdentifiers($indexName),
+        );
     }
 }

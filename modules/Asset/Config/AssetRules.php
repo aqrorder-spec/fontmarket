@@ -43,14 +43,20 @@ final class AssetRules
      *
      * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,
      *              extension allowlist only — flagged in findings);
-     * - 'mime'   : canonical content type persisted on the version row.
+     * - 'mime'   : canonical content type persisted on the version row;
+     * - 'fourcc' : optional SECONDARY signature at a fixed byte offset
+     *              (container formats whose magic prefix alone is too weak
+     *              — e.g. WebP: 'RIFF' + 'WEBP' at offset 8, ADR-0028
+     *              ASSET-VAL-002).
      *
-     * Font binary formats carry the sfnt/wOFF/wOF2 signatures; container
-     * and image formats follow their spec signatures.
+     * Font binaries carry the sfnt/wOFF/wOF2 signatures; 'otf' accepts
+     * BOTH sfnt versions — 0x00010000 (TrueType outlines) and 'OTTO'
+     * 0x4F54544F (CFF outlines, ASSET-VAL-001) — per the OpenType spec;
+     * container and image formats follow their spec signatures.
      */
     public const FORMATS = [
         // Font binaries (paid master material — STR-001 private class)
-        'otf'   => ['magic' => ['00010000'], 'mime' => 'font/otf'],
+        'otf'   => ['magic' => ['00010000', '4F54544F'], 'mime' => 'font/otf'],
         'ttf'   => ['magic' => ['00010000'], 'mime' => 'font/ttf'],
         'woff'  => ['magic' => ['774F4646'], 'mime' => 'font/woff'],
         'woff2' => ['magic' => ['774F3232'], 'mime' => 'font/woff2'],
@@ -61,7 +67,7 @@ final class AssetRules
         // Public-class preview/marketing images
         'png'   => ['magic' => ['89504E47'], 'mime' => 'image/png'],
         'jpg'   => ['magic' => ['FFD8FF'], 'mime' => 'image/jpeg'],
-        'webp'  => ['magic' => ['52494646'], 'mime' => 'image/webp'],
+        'webp'  => ['magic' => ['52494646'], 'mime' => 'image/webp', 'fourcc' => ['offset' => 8, 'hex' => '57454250']],
     ];
 
     /**
@@ -88,7 +94,7 @@ final class AssetRules
     }
 
     /**
-     * @return array<string, array{magic: list<string>, mime: string}>
+     * @return array<string, array{magic: list<string>, mime: string, fourcc?: array{offset: int, hex: string}}>
      */
     public static function formats(): array
     {

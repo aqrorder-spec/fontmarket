@@ -80,15 +80,15 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 29, 'Expected exactly 29 migration files.');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 29, 'Expected 29 migration fingerprints.');
+assertTrue(count($manifest['migration_files'] ?? []) === 32, 'Expected exactly 32 migration files.');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 32, 'Expected 32 migration fingerprints.');
 assertTrue(count($manifest['expected_tables'] ?? []) === 68, 'Expected exactly 68 production tables.');
 assertTrue(count($manifest['required_columns'] ?? []) === 57, 'Expected 57 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 539, 'Expected exactly 539 module columns.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 542, 'Expected exactly 542 module columns.');
 assertTrue(count($manifest['required_primary_keys'] ?? []) === 57, 'Expected 57 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 49, 'Expected 49 unique-index assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 52, 'Expected 52 unique-index assertions.');
 assertTrue(count($manifest['required_indexes'] ?? []) === 47, 'Expected 47 query-index assertions.');
-assertTrue(count($manifest['required_foreign_keys'] ?? []) === 86, 'Expected 86 foreign-key assertions.');
+assertTrue(count($manifest['required_foreign_keys'] ?? []) === 88, 'Expected 88 foreign-key assertions.');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
 assertTrue(
     array_diff($manifest['migration_files'], array_keys($manifest['migration_blob_sha1'])) === [],
@@ -193,7 +193,29 @@ try {
     assertTrue($status !== 0, 'Different column types must fail parity.');
     assertTrue(str_contains(strtolower($stderr), 'schema difference'), 'Parity mismatch diagnostic missing.');
 
-    fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, and comparator positive/negative fixtures.\n");
+    // ------------------------------------------------------------------
+    // MariaDB metadata normalizers (batch-1 CI finding on the MariaDB
+    // lane: "expected NULL, got 'NULL'" / "expected 'draft', got
+    // '\'draft\''"): normalizeDefault must canonicalize MariaDB's
+    // representations to MySQL's, without touching MySQL-side values.
+    // The REAL function text is extracted from the exporter and evaled
+    // here so the fixture always tests the shipped implementation.
+    // ------------------------------------------------------------------
+    $exporterSource = (string) file_get_contents($exporter);
+    assertTrue(preg_match('/^function normalizeDefault\(.*?\n\}/ms', $exporterSource, $fnMatch) === 1, 'normalizeDefault function not found in exporter.');
+    eval($fnMatch[0]);
+
+    assertTrue(normalizeDefault(null) === null, 'MySQL no-default (NULL) must stay null.');
+    assertTrue(normalizeDefault('draft') === 'draft', 'MySQL unquoted string default must pass through.');
+    assertTrue(normalizeDefault('0') === '0', 'Numeric default must pass through unquoted on both engines.');
+    assertTrue(normalizeDefault('NULL') === null, 'MariaDB no-default literal string NULL must normalize to null.');
+    assertTrue(normalizeDefault("'draft'") === 'draft', 'MariaDB quoted string default must lose its wrapper.');
+    assertTrue(normalizeDefault("'pending_payment'") === 'pending_payment', 'MariaDB quoted status default must lose its wrapper.');
+    assertTrue(normalizeDefault("'it''s quoted'") === "it's quoted", 'MariaDB doubled single quotes must unescape.');
+    assertTrue(normalizeDefault('current_timestamp') === 'current_timestamp', 'current_timestamp default must stay canonical.');
+    assertTrue(normalizeDefault('CURRENT_TIMESTAMP(6)') === 'current_timestamp', 'parameterized current_timestamp default must stay canonical.');
+
+    fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, comparator positive/negative fixtures, and the MariaDB default-value normalizers.\n");
 } finally {
     removeTree($tempRoot);
 }
