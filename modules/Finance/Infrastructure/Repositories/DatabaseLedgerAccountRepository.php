@@ -90,6 +90,56 @@ final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryIn
         return $row === null ? null : LedgerAccount::fromRow($row);
     }
 
+    /**
+     * F-06 (run 51433194636 feedback): the IDENTITY locking read — the
+     * SAME (owner_type, creator_id, currency) unique-index equality
+     * lookup executed with FOR UPDATE, designed to be the FIRST
+     * statement of the caller's transaction. See the interface
+     * docblock: any plain read before the anchor lock establishes the
+     * InnoDB REPEATABLE READ snapshot, and every later consistent read
+     * (the availability SUMs) re-reads that pre-lock snapshot — the
+     * concurrent winner's committed reservation stays invisible and the
+     * boundary over-reserves. The locking read itself always reads the
+     * latest committed state and does not establish the snapshot, so the
+     * SUMs after it run under the lock on current data. Null = the
+     * cold-create branch (caller falls back to findOrCreate).
+     */
+    public function lockCreatorAccountForUpdate(int $creatorId, string $currency): ?LedgerAccount
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->findCreatorAccount($creatorId, $currency);
+        }
+
+        $compiled = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('owner_type', LedgerAccount::OWNER_CREATOR)
+            ->where('creator_id', $creatorId)
+            ->where('currency', $currency)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : LedgerAccount::fromRow($row);
+    }
+
+    /** Plain identity read (the non-MySQLi arm of the locking lookup). */
+    private function findCreatorAccount(int $creatorId, string $currency): ?LedgerAccount
+    {
+        $row = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('owner_type', LedgerAccount::OWNER_CREATOR)
+            ->where('creator_id', $creatorId)
+            ->where('currency', $currency)
+            ->limit(1)
+            ->get()
+            ->getResultArray()[0] ?? null;
+
+        return is_array($row) ? LedgerAccount::fromRow($row) : null;
+    }
+
     public function find(int $id): ?LedgerAccount
     {
         $row = $this->model->builder()

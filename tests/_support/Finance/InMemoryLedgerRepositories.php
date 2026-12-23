@@ -96,6 +96,25 @@ final class InMemoryLedgerRepositories implements
         return $this->find($accountId);
     }
 
+    /**
+     * F-06 lane support (run 51433194636 feedback): the identity lookup
+     * — same shape as findOrCreateCreatorAccount's read arm, NULL when
+     * absent so the caller exercises its cold-create fallback. The
+     * InnoDB snapshot semantics the Database arm exists for do not
+     * exist here; the ordering contract (first read of the boundary) is
+     * what the in-memory lanes keep honest.
+     */
+    public function lockCreatorAccountForUpdate(int $creatorId, string $currency): ?LedgerAccount
+    {
+        foreach ($this->accounts as $account) {
+            if ($account->isCreator() && $account->creatorId === $creatorId && $account->currency === $currency) {
+                return $account;
+            }
+        }
+
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // LedgerTransactionRepositoryInterface (append-only)
     // ------------------------------------------------------------------

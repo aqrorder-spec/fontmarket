@@ -102,13 +102,21 @@ final class ProcessPayout
             function () use ($request, $payoutRequestId, $providerRef, $now): void {
                 // (0) F-05: the creator account anchor locks FIRST (the
                 // same row RequestPayout's availability boundary holds)
-                // — the lock order is creator account, then payout request.
-                $creatorAccount = $this->accounts->findOrCreateCreatorAccount($request->creatorId, $request->currency);
-                $anchor = $this->accounts->lockForUpdate((int) $creatorAccount->id);
+                // — the lock order is creator account, then payout
+                // request. F-06 (run 51433194636 feedback): resolved by
+                // IDENTITY with the LOCKING read as the boundary's FIRST
+                // statement — the old find-then-lock shape ran the plain
+                // findOrCreate SELECT first, established the InnoDB
+                // REPEATABLE READ snapshot before the lock was acquired,
+                // and every later consistent re-read (the guard's
+                // canonical state, the payable SUMs) stayed on that
+                // pre-lock snapshot. Null = the cold-create branch.
+                $anchor = $this->accounts->lockCreatorAccountForUpdate((int) $request->creatorId, $request->currency)
+                    ?? $this->accounts->findOrCreateCreatorAccount((int) $request->creatorId, $request->currency);
 
-                if ($anchor === null || (int) $anchor->creatorId !== (int) $request->creatorId) {
+                if (! $anchor->isCreator() || (int) $anchor->creatorId !== (int) $request->creatorId) {
                     throw new \RuntimeException(sprintf(
-                        'the creator account anchor for #%d (%s) vanished mid-processing.',
+                        'the creator account anchor for #%d (%s) resolved to a foreign row.',
                         $request->creatorId,
                         $request->currency,
                     ));

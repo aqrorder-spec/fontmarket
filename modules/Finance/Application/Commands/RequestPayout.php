@@ -114,16 +114,25 @@ final class RequestPayout
         return AtomicTransaction::run(
             'payout_requests#' . $request->payoutRef,
             function () use ($request, $actor, $creatorId, $amountMinor, $currency, $now): PayoutView {
-                // The anchor: the creator's account row, created safely
-                // BEFORE the lock (the account is the serialization point,
-                // not the row being mutated).
-                $account = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
+                // The anchor: the creator's account row — resolved by
+                // IDENTITY with the LOCKING read as the boundary's FIRST
+                // statement (F-06, run 51433194636 feedback: the old
+                // find-then-lock shape ran findOrCreateCreatorAccount's
+                // plain SELECT first, which established the InnoDB
+                // REPEATABLE READ snapshot BEFORE the anchor lock was
+                // acquired — the loser then blocked on the winner's lock,
+                // but the payable/reservations SUMs below re-read that
+                // pre-lock snapshot and never saw the winner's committed
+                // reservation: BOTH concurrent requests were accepted and
+                // over-reserved the payable). Null = the cold-create
+                // branch (the unique (owner_type, creator_id, currency)
+                // index's gap lock covers concurrent creators).
+                $account = $this->accounts->lockCreatorAccountForUpdate($creatorId, $currency)
+                    ?? $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
 
-                $locked = $this->accounts->lockForUpdate((int) $account->id);
-
-                if ($locked === null || (int) $locked->creatorId !== $creatorId) {
+                if (! $account->isCreator() || (int) $account->creatorId !== $creatorId || $account->currency !== $currency) {
                     throw new \RuntimeException(sprintf(
-                        'the creator account anchor for #%d (%s) vanished mid-request.',
+                        'the creator account anchor for #%d (%s) resolved to a foreign row.',
                         $creatorId,
                         $currency,
                     ));

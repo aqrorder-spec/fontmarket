@@ -40,6 +40,31 @@ interface LedgerAccountRepositoryInterface
     public function lockForUpdate(int $accountId): ?LedgerAccount;
 
     /**
+     * F-06 (financial P0 wave CI feedback, run 51433194636): resolve the
+     * SAME creator (creator_id, currency) anchor by IDENTITY with a
+     * locking read — and make it the FIRST statement of the caller's
+     * transaction. A plain read before the lock (the find-then-lock
+     * shape) establishes the InnoDB REPEATABLE READ snapshot BEFORE the
+     * anchor lock is acquired: the winner's reservation commits while
+     * the loser waits on the lock, but the loser's subsequent consistent
+     * reads (the payable SUM, the active-reservations SUM) re-read the
+     * pre-lock snapshot and NEVER see the winner's committed row — both
+     * concurrent requests were accepted and over-reserved the payable.
+     *
+     * Locking reads always read the LATEST committed state and do not
+     * establish the snapshot; with this call first, the first consistent
+     * read afterwards happens under the lock and sees the winner's commit.
+     *
+     * Returns null when no creator account exists yet (the cold-create
+     * branch: the caller falls back to findOrCreateCreatorAccount; the
+     * unique (owner_type, creator_id, currency) index's gap lock covers
+     * concurrent creators).
+     *
+     * MUST be the first read of the caller's transaction (and inside it).
+     */
+    public function lockCreatorAccountForUpdate(int $creatorId, string $currency): ?LedgerAccount;
+
+    /**
      * Accounts of one creator (currency buckets for the payable summary).
      *
      * @return list<LedgerAccount>

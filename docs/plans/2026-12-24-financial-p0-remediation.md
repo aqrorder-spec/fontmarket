@@ -196,6 +196,36 @@ trio was already green at the tip — no further MySQL-only hazards found.
 | 6d | Refund lane passes a REAL actor id (the staged buyer); the refund mode makes `actorId` required | `tests/mysql-concurrency/RefundConcurrencyTest.php`, `tests/mysql-concurrency/support/settle_child.php` |
 | 6e | Teardown list carries the finance chain in FK-safe order | `tests/_support/Mysql/MysqlConcurrencyTestCase.php` |
 
+First remediation push (`5ce5787`, run `51433194642` matrix green / `51433194636` main CI
+**one failure left**): twelve of thirteen concurrency lanes green — the three refund
+lanes, all five settlement lanes, the expiry trio and payout P2 all passed; the
+migration gates, full Tests and Security all green on MySQL 8.4. The last failure —
+P1 both children `requested` — surfaced the FOURTH root cause, this one in
+product code:
+
+4. **InnoDB REPEATABLE READ snapshot poisoning in the payout boundary.**
+   `RequestPayout` (and `ProcessPayout`) ran `findOrCreateCreatorAccount`
+   — a PLAIN SELECT — as the boundary's first statement, then locked the
+   anchor row with `lockForUpdate`. The plain read establishes the
+   transaction's read view BEFORE the lock is acquired: the loser blocks
+   on the winner's anchor lock, the winner commits its reservation, the
+   loser acquires the lock — but its subsequent consistent reads (the
+   payable SUM and the active-reservations SUM) re-read the PRE-LOCK
+   snapshot and never see the winner's committed row. Both children
+   computed `available = 9000 − 0`, both inserted: over-reservation. The
+   refund/settlement lanes never tripped this because their closures'
+   first statement IS the locking read — the locking read reads the
+   latest committed state and does not establish the snapshot, so the
+   SUMs after it read current data under the lock.
+
+   Fix: `LedgerAccountRepositoryInterface::lockCreatorAccountForUpdate(
+   creatorId, currency)` — the IDENTITY locking read (the unique-index
+   equality lookup with `FOR UPDATE`), called as the FIRST statement of
+   both boundaries; null = the cold-create branch (findOrCreate
+   fallback, gap-lock-covered). Database + in-memory implementations;
+   the stale-snapshot hazard + the ordering contract live in the
+   interface docblock. The P1 MySQL lane is the evidence lane.
+
 Local gate (unchanged recipe): full `Tests` + `Security` on SQLite,
 contract fixtures, `schema-contract.php --check-only`. Push per the
 batch rule, then MONITOR the Actions run to completion (the three red
