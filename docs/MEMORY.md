@@ -713,3 +713,104 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   a18e158 schema — no separate matrix run applies) — ALL THREE batches
   CI-green, wave 4 CLOSED** — every batch pushed only after its local
   gate greened, per the client's batch-completion push rule.
+
+## Session 22 (2026-12-24, financial P0 remediation wave — F-01..F-05)
+
+- **The five P0 batches, one push each after local-gate green (per the
+  client's rule): 671e457 (F-01), 561b1d4+1488891 (F-02 — the CI-only
+  reserved-word fix rode F-03's push), 1488891 (F-03), b81f519 (F-04),
+  4d15864 (F-05).** The two honest intermediate failing CI runs
+  (51421896851: 'to' reserved word in the ExpiryConcurrency history
+  queries; 51424158515: CI4 where() given a LIKE operator; 51426270169:
+  staging payment_transactions.updated_at which the insert-only table
+  does not carry) are all mysql-concurrency-lane authoring bugs, NOT
+  product-code failures — each fixed in the next batch's commit. LESSON:
+  write MySQL-only lane queries with the sibling suite's exact column
+  vocabulary; SQLite tolerates reserved words and extra columns that
+  MySQL rejects — the local lane can never prove the CI-only lane.
+- **F-01's shape decision: NO new payment-attempt state.** The two-phase
+  initiation reuses 'initiated' with NULL provider_reference as the
+  durable intent shape — the state machine, TransitionGuard, and
+  persistence mappings stay untouched; the conditional recordSession
+  write (UPDATE ... WHERE provider_reference IS NULL, affected-rows)
+  makes the reference recording idempotent under any number of
+  retries/recoveries, and the winner alone appends the outbox event.
+- **F-02's lock-order discipline: the expiry sweep takes its TWO locks
+  in SEPARATE transactions** (markExpired's own boundary, then
+  ExpireAttempts' own single-row boundary) — settlement's attempt→order
+  chain never faces a multi-lock cycle. The mid-race case (expiry commit
+  landing between the settlement's eligibility read and markPaid) is
+  covered by the catch-re-read routing, NOT by holding more locks.
+- **F-03: ADR-0019 already decided the funding policy** — the wave made
+  it explicit end-to-end instead of inventing a second policy: snapshot
+  funding_source + promotion_expense leg + held-for-review unknowns.
+  The reconciliation equation (payable - subsidy == captured) is the
+  testable form of "the discount never disappears between Checkout and
+  Finance". Legacy snapshots WITHOUT the field settle under the
+  DOCUMENTED platform posture (logged) — 'absent' only refuses at
+  CONFIRM time, where the evaluator contract guarantees the stamp.
+- **F-04 surfaced a pre-existing latent bug: ProcessRefund had no
+  `use Throwable;`** — its `catch (Throwable $failure)` resolved to the
+  namespace-local class name and NEVER fired: the raw provider
+  exception escaped instead of the documented typed
+  GatewayUnavailable. Every other money command imports Throwable
+  explicitly; unqualified catch type names inside a namespace do NOT
+  fall back to the global scope (PHP class resolution, verified with a
+  minimal repro). The F-04 transport-failure lane is what made the
+  posture actually execute.
+- **F-05's anchor already existed: the creator's ledger account row
+  (account_key UNIQUE from ADR-0028)** — no new balance table needed;
+  RequestPayout and ProcessPayout share it with the documented order
+  (account row → payout request row). The processing-time overdraw
+  guard (PayoutOverdrawn) keeps requests approved for ops resolution
+  rather than auto-failing them — a refund that consumed payable under
+  an approved payout is an operational decision, not a state machine
+  event.
+- **The concurrency child script now carries five modes**
+  (reconcile/webhook/settle/expire/refund/payout-request) — each mode
+  boots one CI4 console + one MySQL connection and drives the REAL
+  command; the pattern extends cleanly per finding.
+
+## Session 22 (cont.) — F-06: the CI-feedback close-out of the financial wave
+
+- **The five product batches pushed on LOCAL (SQLite) gates while their
+  main-CI runs went red on the MySQL-only lane (51421896851 /
+  51424158515 / 51426270169 / 51428563098 — matrix runs green at every
+  SHA).** Root causes found by REA of the final run's job log, ALL
+  invisible to SQLite: (1) ledger_entries.direction VARCHAR(4) never
+  fit 'debit'/'credit' — a LATENT PRODUCTION schema bug every settlement
+  write would hit on real MySQL; SQLite ignores declared widths;
+  (2) the refund lane defaulted actorId to 9 — the refunds.actor_id FK
+  fails SILENTLY inside an open InnoDB transaction (CI4: transDepth>0 +
+  transException off = the statement only flags transStatus, no throw)
+  → TransactionFailure::silentFailure, exactly what every refund child
+  reported; SQLite runs FKs OFF; (3) the lane teardown list predates
+  the finance lane — no ledger chain/payout_requests, so DELETE FROM
+  users died on ledger_accounts_creator_id_foreign and poisoned every
+  later test's teardown.
+- **The deepest catch (run 51433194636, after the first remediation
+  push): InnoDB REPEATABLE READ snapshot poisoning.** A PLAIN read
+  before the anchor lock (findOrCreateCreatorAccount → lockForUpdate)
+  establishes the transaction's read view BEFORE the lock: the loser
+  blocks on the winner's lock, the winner commits its reservation, the
+  loser proceeds — but its consistent reads (the payable/reservations
+  SUMs) re-read the PRE-LOCK snapshot and never see the winner's row.
+  Both P1 children were accepted. THE RULE: the boundary's FIRST
+  statement must be the LOCKING read itself (locking reads read the
+  latest committed state and do not establish the snapshot — the
+  refund/settlement lanes were immune because their closures open with
+  the lock). Fixed with lockCreatorAccountForUpdate: the IDENTITY
+  locking read (unique-index equality + FOR UPDATE) as the first
+  statement of both payout boundaries; the ordering contract lives in
+  the interface docblock.
+- **LESSON (push discipline): the batch rule has TWO halves — local gate
+  green AND the Actions run monitored to completion before the next
+  batch. This wave held the first and skipped the second; four red runs
+  landed on main before anyone looked. The F-06 close-out pushed only
+  while actively watching the runs (5ce5787 → 51433194636 caught the
+  snapshot bug; dcbc541 → 51435157849 + matrix 51435158136 both
+  GREEN — MysqlConcurrency 13/683, wave CLOSED).**
+- **F-06 also refreshed the contract regen recipe by hand** (no local
+  MySQL): migration_files sorted insert + module_migration_file_count +
+  migration_blob_sha1 (sha1('blob LEN\0' + contents)) + migration_source
+  text; --check-only + fixtures validate the edit without any database.

@@ -232,7 +232,7 @@ batch rule, then MONITOR the Actions run to completion (the three red
 runs are the cost of skipping that half of the rule) and only then
 record the CI evidence + close the wave.
 
-### Checklist status (2026-12-24, batches 1-5 implemented; per-batch CI runs in PROGRESS)
+### Checklist status (2026-12-24, CLOSED — batches 1-6; F-01 green @ 671e457, the four product batches' main-CI runs red on the MySQL-only lane, F-06 remediation 5ce5787 + dcbc541, FINAL runs 51435157849 + matrix 51435158136 both GREEN)
 
 - [x] F-01: payment initiation checks and confirms durable local transaction outcome before normal success is returned (two-phase AtomicTransaction; no instruction without a confirmed commit).
 - [x] F-01: ambiguous provider/local outcomes can be reconciled idempotently (recovery re-read by the stable idempotency key + one re-run + typed `PaymentInitiationAmbiguous`; adapter key-dedup).
@@ -246,9 +246,9 @@ record the CI evidence + close the wave.
 - [x] F-05: payout amount is reserved per creator/currency at request time (available = payable − active reservations inside the anchor-locked boundary).
 - [x] F-05: concurrent payout request test proves payable cannot be over-reserved (PayoutConcurrencyTest P1/P2).
 - [x] All required outbox/audit writes are atomic or recoverable and idempotent (every boundary rides AtomicTransaction; the late-recovery + initiation phases included).
-- [ ] MySQL 8.4 test matrix passes — per-batch runs recorded in PROGRESS; the FINAL post-F-05 run (`4d15864`) pending at checklist-writing time, all five product-code runs green after each lane-authoring fix.
-- [ ] MariaDB 11.4 test matrix passes — covered by the schema-contract-matrix workflow (green for every batch; no engine-specific SQL introduced).
-- [x] Existing schema-contract and CI workflows remain green (fixtures + `--check-only` + gate floors updated with the one migration).
-- [x] Migrations/backfills and rollback notes reviewed (`CreatePaymentLateRecoveries` is a forward migration with a safe `down()`; no backfill — a new table).
+- [x] MySQL 8.4 test matrix passes — FINAL GREEN: main CI run `51435157849` @ `dcbc541` (Tests 1458/5789 + Security 249/790 + **MysqlConcurrency 13/683** + migration gate chain + vite build); the four product batches' runs (51421896851 / 51424158515 / 51426270169 / 51428563098) were red on the MySQL-only lane and were closed by the F-06 commits — the full REA + run IDs in PROGRESS + this plan's batch-6 section.
+- [x] MariaDB 11.4 test matrix passes — Schema Contract Matrix run `51435158136` @ `dcbc541` success (also green at every earlier SHA of the wave; no engine-specific SQL introduced).
+- [x] Existing schema-contract and CI workflows remain green (fixtures + `--check-only` + gate floors + inventory/fixtures counts updated with the second migration, 34→35).
+- [x] Migrations/backfills and rollback notes reviewed (`CreatePaymentLateRecoveries` is a forward migration with a safe `down()`; no backfill — a new table; `WidenLedgerEntryDirection` is a metadata-only widening with a fail-loud narrowing `down()` — F-06).
 - [x] Logs/reconciliation queries are available for ambiguous and exceptional states (§7 mapping in ADR-0031; `payment:late-recovery` lists open cases).
 - [x] Implementation PRs include test evidence and a concise before/after invariant summary (each batch's commit message carries the REA finding + remediation + lanes; ADR-0031 carries the before/after).
