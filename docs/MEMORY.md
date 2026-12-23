@@ -851,3 +851,27 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
 - Local gate: Tests 1477/6767 + Security 249/790 + contract fixtures + --check-only
   (36/60/574, v4, blob 4efe56d6ec23150b2bb725db7a3711fee964c2d3). MySQL lane (RA1/RA2/RA3
   + child mode finance-refund) runs in CI — watch BOTH halves of the batch rule.
+- **CLOSED (Batch A / P1-RF-01) @ 8d5d375: main CI 51456904412 (Tests 1479/6774 +
+  Security 249/790 + MysqlConcurrency 16/754 with RA1/RA2/RA3 green + gate chain +
+  vite) + Schema Contract Matrix 51453330858 @ 1e8dce3 (the schema-affecting commit).
+  FOUR CI-feedback rounds en route — every one caught by MONITORING the run to
+  completion (the two-halves rule held all batch long):**
+  1. migrations:gate EXPECTED_TABLES must travel with every migration that adds
+     tables (wave-1/F-06 lesson class #3);
+  2. FK columns must match the REFERENCED column's exact type (users.id is Shield's
+     INT(11) UNSIGNED — a BIGINT creator_id fails ONLY on MySQL 8.4; SQLite is blind
+     to widths — the F-06 direction-widening lesson class #2);
+  3. every account lookup inside a boundary whose RR snapshot predates the anchor
+     lock must be an IDENTITY LOCKING read (lockPlatformAccountForUpdate added;
+     findOrCreate's consistent read re-reads the pre-lock snapshot and races the
+     winner's account creation) — lesson class #4 of the F-06 snapshot-poisoning
+     family;
+  4. **AtomicTransaction's poison reset is DEPTH-AWARE: only a boundary that OPENS
+     the physical transaction (transDepth 0 -> BEGIN) may resetTransStatus(); a
+     nested no-op BEGIN resetting the flag silently COMMITS a poisoned raw outer
+     transaction (SettlePaymentSucceeded's raw transBegin + markPaid's nested
+     AtomicTransaction masked S3's duplicate insert failure — deterministic, not
+     flaky). Regression lanes for BOTH arms live in AtomicTransactionTest.**
+- **Next: Batch B (P1-RF-02 — refund operation identity + provider correlation,
+  instruction §3) starts only from this closed baseline; then the Asset–S3
+  Distributed Consistency audit (instruction §5).**
