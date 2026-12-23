@@ -6,6 +6,8 @@ namespace Tests\Unit\Modules\Checkout;
 
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Contracts\OutboxInterface;
+use Common\Events\DomainEvent;
 use Common\State\InvalidTransitionException;
 use Modules\Catalog\Application\DTO\ProductLicenseOptionSummary;
 use Modules\Checkout\Application\Commands\ConfirmCheckout;
@@ -485,7 +487,11 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertSame('/checkout/' . $view->sessionRef . '/return', $instruction->returnUrl);
         self::assertSame('/checkout/' . $view->sessionRef, $instruction->cancelUrl);
         self::assertMatchesRegularExpression('/^[0-9A-Za-z]{22}$/', $instruction->idempotencyKey);
-        self::assertNotSame($this->sessions->find(1)->idempotencyKey, $instruction->idempotencyKey);
+        // PAY-001 (wave 3): the payment idempotency key IS the session's
+        // initiation key — stable across confirm retries, so a retry replays
+        // the SAME payment attempt instead of opening a second provider
+        // session for one order.
+        self::assertSame($this->sessions->find(1)->idempotencyKey, $instruction->idempotencyKey);
     }
 
     public function testConfirmsTheSessionAndEmitsCheckoutConfirmed(): void
@@ -526,6 +532,66 @@ final class ConfirmCheckoutTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // PAY-001 (wave 3): the payment idempotency key is the SESSION's own
+    // initiation key — a confirm retry after a step-10 persistence
+    // failure replays the SAME payment attempt, never a second provider
+    // session for one order.
+    // ----------------------------------------------------------------
+
+    public function testARetriedConfirmReplaysTheSamePaymentAttemptThroughTheStableIdempotencyKey(): void
+    {
+        $view = $this->initiate();
+
+        /** @var CheckoutSession $stored */
+        $stored    = $this->sessions->find(1);
+        $stableKey = $stored->idempotencyKey;
+
+        self::assertNotSame('', $stableKey);
+
+        // First confirm burst: the placement + payment initiation SUCCEED,
+        // then the step-10 persistence fails (the outbox append throws —
+        // the whole three-valued-commit boundary rolls back; the session
+        // stays 'initiated' per the PaymentHandoffFailed posture).
+        $payment = new FakeInitiatePayment();
+
+        try {
+            $this->confirm(
+                payment: $payment,
+                outbox: new StepFailureOutbox(),
+            )->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('The step-10 failure must surface.');
+        } catch (\RuntimeException) {
+            // the simulated persistence failure surfaced after rollback
+        }
+
+        self::assertCount(1, $payment->requests, 'The first burst opened exactly one payment session.');
+        self::assertSame($stableKey, $payment->requests[0]->idempotencyKey, 'The payment key IS the session key (stable).');
+        // (The step-10 rollback itself is a DATABASE property — proven by
+        // AtomicTransactionTest's real-connection lanes; the in-memory
+        // session double is not transactional, so the rolled-back state is
+        // restaged here: the session stays 'initiated'.)
+        $this->sessions->updateStatus(1, \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::INITIATED);
+
+        // The retry: same session, same buyer — the placement replays the
+        // original order (idempotency) and the payment initiation carries
+        // the SAME stable key, so InitiatePayment resolves the SAME attempt.
+        $result = $this->confirm(
+            placeReplayed: true,
+            payment: $payment,
+        )->handle(self::BUYER, $view->sessionRef);
+
+        self::assertTrue($result->replayed, 'The retry replays the original order.');
+        self::assertCount(2, $payment->requests, 'The retry reaches the payment seam again (replaying).');
+        self::assertSame(
+            $payment->requests[0]->idempotencyKey,
+            $payment->requests[1]->idempotencyKey,
+            'The retry passes the IDENTICAL idempotency key — the provider session is replayed, not duplicated.',
+        );
+        self::assertSame($stableKey, $payment->requests[1]->idempotencyKey);
+    }
+
+    // ----------------------------------------------------------------
     // Fixture helpers
     // ----------------------------------------------------------------
 
@@ -562,6 +628,8 @@ final class ConfirmCheckoutTest extends TestCase
         bool $placeReplayed = false,
         ?StubProviderCapabilityQuery $routeCapability = null,
         ?FakeInitiatePayment $payment = null,
+        ?OutboxInterface $outbox = null,
+        ?FakePlaceOrder $place = null,
     ): ConfirmCheckout {
         $optionsByProduct ??= [
             101 => [StubProductPricingQuery::option(101, ['id' => 21, 'templateId' => 1, 'name' => 'Desktop License'])],
@@ -594,11 +662,11 @@ final class ConfirmCheckoutTest extends TestCase
                 2 => StubLicenseOptionQuery::template(['id' => 2, 'name' => 'Webfont License']),
             ]),
             new StubCheckoutAssetVersionResolver($versionByProduct),
-            $this->place = new FakePlaceOrder($placeReplayed),
+            $this->place = $place ?? new FakePlaceOrder($placeReplayed),
             $this->payment = $payment ?? new FakeInitiatePayment(),
             $routeCapability,
             $this->authorizer(),
-            $this->outbox,
+            $outbox ?? $this->outbox,
         );
     }
 
@@ -617,5 +685,28 @@ final class ConfirmCheckoutTest extends TestCase
     private function paymentRequest(): \Modules\Payment\Application\DTO\InitiatePaymentRequest
     {
         return $this->payment->requests[0];
+    }
+}
+
+/**
+ * Step-10 failure injection (PAY-001 lane): an outbox double whose
+ * checkout.confirmed append throws — simulating the persistence failure
+ * AFTER the order was placed and the payment session opened (the retry
+ * posture the audit's remediation order describes).
+ *
+ * @internal
+ */
+final class StepFailureOutbox implements OutboxInterface
+{
+    /** @var list<DomainEvent> */
+    public array $events = [];
+
+    public function append(DomainEvent $event): void
+    {
+        if ($event->eventName() === 'checkout.confirmed') {
+            throw new \RuntimeException('simulated outbox insert failure (step-10)');
+        }
+
+        $this->events[] = $event;
     }
 }

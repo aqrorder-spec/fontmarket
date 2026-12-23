@@ -7,9 +7,9 @@ namespace Modules\Checkout\Application\Commands;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\OutboxInterface;
-use Common\Identity\OpaqueId;
 use Common\Money\Money;
 use Common\State\TransitionGuard;
+use Common\Tx\AtomicTransaction;
 use Modules\Catalog\Application\Contracts\ProductPricingQueryInterface;
 use Modules\Checkout\Application\DTO\ConfirmCheckoutResult;
 use Modules\Checkout\Config\CheckoutRules;
@@ -38,7 +38,6 @@ use Modules\Promotion\Application\Contracts\CartPromotionInterface;
 use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
-use Throwable;
 
 /**
  * Checkout confirmation use case (CHK-003/CHK-004; PRD §6.5): place the
@@ -90,16 +89,21 @@ use Throwable;
  *      createPayment, and no silent currency conversion ever happens.
  *   8. Call the guarded Payment initiation seam (InitiatePaymentRequest
  *      with the order's identity + live total; returnUrl/cancelUrl point
- *      at this module's session pages; a fresh OpaqueId key per attempt
- *      burst). The Payment module cross-checks the amount against the
- *      order snapshot itself (PAY-001). A gateway failure at this
- *      post-placement handoff (outage/timeout/invalid provider response)
- *      is translated to PaymentHandoffFailed — buyer-safe message; the
- *      session stays 'initiated' so a retry replays the SAME order
- *      (idempotency key) and re-initiates payment (session-17 P1).
+ *      at this module's session pages; the PAYMENT idempotency key is the
+ *      SESSION's own initiation key — stable across confirm retries, so a
+ *      retry after a step-10 persistence failure replays the SAME payment
+ *      attempt instead of opening a second provider session for one order
+ *      — audit PAY-001, wave 3). The Payment module cross-checks the
+ *      amount against the order snapshot itself (PAY-001). A gateway
+ *      failure at this post-placement handoff (outage/timeout/invalid
+ *      provider response) is translated to PaymentHandoffFailed —
+ *      buyer-safe message; the session stays 'initiated' so a retry
+ *      replays the SAME order (idempotency key) and re-initiates payment
+ *      (session-17 P1).
  *   9. Persist the session move (confirmed + order id + payment attempt
  *      reference) and append the checkout.confirmed outbox event INSIDE
- *      one database transaction (invariant 15).
+ *      one three-valued-commit database transaction (invariant 15;
+ *      AtomicTransaction — audit TXN-001, wave 3).
  *
  * MKT coupon lane (PRD §6.10, approved 2026-12-21): when the session
  * carries a coupon_code, step 4 re-evaluates the coupon LIVE through
@@ -118,7 +122,7 @@ use Throwable;
  * session stays 'initiated' and the (idempotent) retry succeeds once the
  * sibling lands.
  *
- * @covers CHK-001 CHK-002 CHK-003 CHK-004 PAY-002
+ * @covers CHK-001 CHK-002 CHK-003 CHK-004 PAY-001 PAY-002
  */
 final class ConfirmCheckout
 {
@@ -268,15 +272,21 @@ final class ConfirmCheckout
             $couponSnapshot,
         ));
 
-        // (9) Guarded payment initiation — fresh OpaqueId key per attempt
-        // burst; the browser lands back on this session's pages (browser
-        // redirects are NOT proof of payment — PRD §6.6; the landing page
-        // reads the payment-side status through the seam). A gateway
-        // failure here (outage/timeout/invalid response — the Payment
-        // module surfaces ALL of them as GatewayUnavailable) translates to
-        // the buyer-safe PaymentHandoffFailed; the session STAYS
-        // 'initiated', so a retry replays the same order (placement
-        // idempotency) and re-initiates payment — never a second order.
+        // (9) Guarded payment initiation — the PAYMENT idempotency key is
+        // the SESSION's initiation key (PAY-001, wave 3): one session =
+        // one order = one payment attempt. A confirm retry after a
+        // step-10 persistence failure replays the placement (same order)
+        // and the SAME payment attempt through the stable key — never a
+        // second provider session for one order; the browser lands back
+        // on this session's pages (browser redirects are NOT proof of
+        // payment — PRD §6.6; the landing page reads the payment-side
+        // status through the seam). A gateway failure here (outage/
+        // timeout/invalid response — the Payment module surfaces ALL of
+        // them as GatewayUnavailable) translates to the buyer-safe
+        // PaymentHandoffFailed; the session STAYS 'initiated', so a
+        // retry replays the same order (placement idempotency) and the
+        // same payment attempt — never a second order, never a second
+        // provider session.
         try {
             $instruction = $this->initiatePayment->initiate(new InitiatePaymentRequest(
                 $creation->orderId,
@@ -286,7 +296,7 @@ final class ConfirmCheckout
                 $session->currency,
                 '/checkout/' . $sessionRef . '/return',
                 '/checkout/' . $sessionRef,
-                OpaqueId::generate()->value,
+                $session->idempotencyKey,
             ));
         } catch (GatewayUnavailable $failure) {
             log_message('error', '[checkout] payment handoff failed for order {order} ({ref}): {reason}', [
@@ -299,36 +309,31 @@ final class ConfirmCheckout
         }
 
         // (10) Atomic persist + event (invariant 15) — the coupon
-        // redemption row joins the SAME transaction through the
-        // idempotent recorder seam (UNIQUE(order_id): a replayed confirm
-        // never double-counts a usage slot).
-        $db = db_connect();
-        $db->transBegin();
+        // redemption row joins the SAME three-valued-commit boundary
+        // through the idempotent recorder seam (UNIQUE(order_id): a
+        // replayed confirm never double-counts a usage slot).
+        AtomicTransaction::run(
+            'checkout_sessions#' . (int) $session->id,
+            function () use ($session, $creation, $instruction, $couponEvaluation, $sessionRef, $total, $userId): void {
+                $this->sessions->updateStatus(
+                    (int) $session->id,
+                    CheckoutSessionStatus::CONFIRMED,
+                    $creation->orderId,
+                    $instruction->attemptReference,
+                );
 
-        try {
-            $this->sessions->updateStatus(
-                (int) $session->id,
-                CheckoutSessionStatus::CONFIRMED,
-                $creation->orderId,
-                $instruction->attemptReference,
-            );
+                if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
+                    $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
+                }
 
-            if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
-                $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
-            }
-
-            $this->outbox->append(new CheckoutConfirmed(
-                $sessionRef,
-                $creation->orderId,
-                $total,
-                $session->currency,
-            ));
-
-            $db->transCommit();
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                $this->outbox->append(new CheckoutConfirmed(
+                    $sessionRef,
+                    $creation->orderId,
+                    $total,
+                    $session->currency,
+                ));
+            },
+        );
 
         return new ConfirmCheckoutResult(
             orderNumber: $creation->orderNumber,

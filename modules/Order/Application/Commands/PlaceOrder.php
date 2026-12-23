@@ -11,6 +11,7 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Money\Money;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Order\Application\Contracts\PlaceOrderInterface;
 use Modules\Order\Application\DTO\OrderCreationResult;
 use Modules\Order\Application\DTO\PlaceOrderItemRequest;
@@ -23,7 +24,6 @@ use Modules\Order\Domain\Entities\OrderStatusHistory;
 use Modules\Order\Domain\Events\OrderCreated;
 use Modules\Order\Domain\Exceptions\OrderTotalsMismatch;
 use Modules\Order\Domain\ValueObjects\OrderNumber;
-use Throwable;
 
 /**
  * Order placement use case (PAY-001; CHK-003/CHK-004; PRD §7 invariants
@@ -42,9 +42,10 @@ use Throwable;
  *      invariant 4).
  *   3. Idempotency: a known idempotency key REPLAYS the original creation
  *      result (no second order — CHK-004).
- *   4. One transaction: insert order + items + initial history row, append
- *      OrderCreated to the outbox INSIDE the transaction (invariant 15),
- *      audit the placement, commit.
+ *   4. One three-valued-commit transaction (AtomicTransaction — audit
+ *      TXN-001, wave 3): insert order + items + initial history row,
+ *      append OrderCreated to the outbox INSIDE the transaction
+ *      (invariant 15), audit the placement, commit.
  *
  * @covers PAY-001 CHK-003 CHK-004
  */
@@ -115,52 +116,47 @@ final class PlaceOrder implements PlaceOrderInterface
         );
 
         // (4/5) Order + items + initial history row + outbox event in ONE
-        // database transaction (repository insert is transaction-aware and
-        // nests safely inside this boundary).
-        $db = db_connect();
-        $db->transBegin();
+        // three-valued-commit database transaction (repository insert is
+        // transaction-aware and nests safely inside this boundary).
+        return AtomicTransaction::run(
+            'orders#' . $orderNumber->value,
+            function () use ($request, $order, $items, $orderNumber): OrderCreationResult {
+                $orderId = $this->orders->insert($order, $items);
 
-        try {
-            $orderId = $this->orders->insert($order, $items);
+                // Initial history row: from = NULL, to = pending_payment.
+                $this->histories->append(OrderStatusHistory::placement($orderId, $request->buyerId));
 
-            // Initial history row: from = NULL, to = pending_payment.
-            $this->histories->append(OrderStatusHistory::placement($orderId, $request->buyerId));
+                // Outbox append BEFORE commit — same transaction (invariant 15).
+                $this->outbox->append(new OrderCreated(
+                    $orderId,
+                    $request->buyerId,
+                    $request->currency,
+                    $request->totalMinor,
+                ));
 
-            // Outbox append BEFORE commit — same transaction (invariant 15).
-            $this->outbox->append(new OrderCreated(
-                $orderId,
-                $request->buyerId,
-                $request->currency,
-                $request->totalMinor,
-            ));
+                $this->audit->record(
+                    'order.placed',
+                    'order',
+                    $orderId,
+                    [
+                        'order_number'  => $orderNumber->value,
+                        'buyer_id'      => $request->buyerId,
+                        'currency'      => $request->currency,
+                        'total_minor'   => $request->totalMinor,
+                        'item_count'    => count($request->items),
+                        'coupon_code'  => $request->couponSnapshot['code'] ?? null,
+                    ],
+                );
 
-            $this->audit->record(
-                'order.placed',
-                'order',
-                $orderId,
-                [
-                    'order_number'  => $orderNumber->value,
-                    'buyer_id'      => $request->buyerId,
-                    'currency'      => $request->currency,
-                    'total_minor'   => $request->totalMinor,
-                    'item_count'    => count($request->items),
-                    'coupon_code'  => $request->couponSnapshot['code'] ?? null,
-                ],
-            );
-
-            $db->transCommit();
-
-            // (6) Fresh creation result.
-            return new OrderCreationResult(
-                $orderId,
-                $orderNumber->value,
-                $order->statusValue(),
-                false,
-            );
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                // (6) Fresh creation result.
+                return new OrderCreationResult(
+                    $orderId,
+                    $orderNumber->value,
+                    $order->statusValue(),
+                    false,
+                );
+            },
+        );
     }
 
     /**

@@ -27,7 +27,7 @@ use Modules\Order\Domain\Events\OrderPartiallyRefunded;
 use Modules\Order\Domain\Events\OrderPaymentFailed;
 use Modules\Order\Domain\Events\OrderRefunded;
 use Modules\Order\Domain\Exceptions\OrderNotFound;
-use Throwable;
+use Common\Tx\AtomicTransaction;
 
 /**
  * Order status machine use case (PAY-001/PAY-007/LIC-003; invariant 12) —
@@ -35,11 +35,11 @@ use Throwable;
  * FULLY.
  *
  * Every method: load the order (OrderNotFound), assert the edge through
- * TransitionGuard against OrderStatus::MAP, then in ONE database
- * transaction: update status (+ paid_at on markPaid), append the history
- * row (from/to/actor/reason/provider reference — no secrets), append the
- * matching order.* outbox event (invariant 15) and the audit record
- * (invariant 13).
+ * TransitionGuard against OrderStatus::MAP, then in ONE three-valued-commit
+ * database transaction (AtomicTransaction — audit TXN-001, wave 3): update
+ * status (+ paid_at on markPaid), append the history row (from/to/actor/
+ * reason/provider reference — no secrets), append the matching order.*
+ * outbox event (invariant 15) and the audit record (invariant 13).
  *
  * Actor permission checks for the edges belong to the CALLING modules
  * (frozen-seam contract): Payment gates markPaid/markPaymentFailed/
@@ -345,8 +345,9 @@ final class MutateOrderStatus implements OrderStatusMutationInterface
     }
 
     /**
-     * ONE transaction for the whole move: status update (+ paid_at),
-     * history append, outbox event, audit row (invariants 12/13/15).
+     * ONE three-valued-commit transaction for the whole move: status
+     * update (+ paid_at), history append, outbox event, audit row
+     * (invariants 12/13/15).
      *
      * @param array<string, mixed> $auditContext
      */
@@ -359,29 +360,24 @@ final class MutateOrderStatus implements OrderStatusMutationInterface
         string $auditAction,
         array $auditContext,
     ): void {
-        $db = db_connect();
-        $db->transBegin();
+        AtomicTransaction::run(
+            'orders#' . (string) $order->id,
+            function () use ($order, $to, $paidAt, $history, $event, $auditAction, $auditContext): void {
+                // ONLY status (+ paid_at on markPaid) mutates — the money and
+                // identity columns of the committed snapshot are frozen (CHK-003).
+                $this->orders->updateStatus((int) $order->id, $to, $paidAt);
 
-        try {
-            // ONLY status (+ paid_at on markPaid) mutates — the money and
-            // identity columns of the committed snapshot are frozen (CHK-003).
-            $this->orders->updateStatus((int) $order->id, $to, $paidAt);
+                $this->histories->append($history);
 
-            $this->histories->append($history);
+                $this->outbox->append($event);
 
-            $this->outbox->append($event);
-
-            $this->audit->record(
-                $auditAction,
-                'order',
-                $order->id,
-                $auditContext + ['from' => $order->statusValue()],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                $this->audit->record(
+                    $auditAction,
+                    'order',
+                    $order->id,
+                    $auditContext + ['from' => $order->statusValue()],
+                );
+            },
+        );
     }
 }

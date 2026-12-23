@@ -24,7 +24,7 @@ use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\OrderNotPayable;
 use Modules\Payment\Domain\Exceptions\RefundNotPossible;
-use Throwable;
+use Common\Tx\AtomicTransaction;
 
 /**
  * Refund processing use case (PAY-007: refund as a SEPARATE
@@ -40,8 +40,8 @@ use Throwable;
  *   3. bound the amount: 1..paid total — over-refunds throw
  *      RefundNotPossible;
  *   4. insert the refunds row (status 'requested', 'RF-'+OpaqueId) in
- *      its own DB transaction with the 'finance.refund_requested'
- *      audit row;
+ *      its own three-valued-commit transaction with the
+ *      'finance.refund_requested' audit row;
  *   5. call the provider OUTSIDE any DB transaction
  *      (gateway->refund on the original provider_txn_id);
  *   6. settle the refund row in a SECOND DB transaction:
@@ -121,7 +121,7 @@ final class ProcessRefund
 
         $reason = $reason === '' ? null : substr($reason, 0, 191);
 
-        // (4) Refund row as a SEPARATE movement (own transaction).
+        // (4) Refund row as a SEPARATE movement (own boundary).
         $refund = Refund::request(
             refundRef: 'RF-' . OpaqueId::generate(),
             paymentTransactionId: (int) $transaction->id,
@@ -132,31 +132,27 @@ final class ProcessRefund
             actorId: $actorUserId,
         );
 
-        $db = db_connect();
-        $db->transBegin();
+        $refundId = AtomicTransaction::run(
+            'refunds#' . $refund->refundRef,
+            function () use ($refund, $actorUserId, $orderId, $amountMinor, $transaction): int {
+                $insertedId = $this->refunds->insert($refund);
 
-        try {
-            $refundId = $this->refunds->insert($refund);
+                $this->audit->record(
+                    'finance.refund_requested',
+                    'refund',
+                    $insertedId,
+                    [
+                        'order_id'      => $orderId,
+                        'refund_ref'    => $refund->refundRef,
+                        'actor_id'      => $actorUserId,
+                        'amount_minor'  => $amountMinor,
+                        'currency'      => $transaction->currency,
+                    ],
+                );
 
-            $this->audit->record(
-                'finance.refund_requested',
-                'refund',
-                $refundId,
-                [
-                    'order_id'      => $orderId,
-                    'refund_ref'    => $refund->refundRef,
-                    'actor_id'      => $actorUserId,
-                    'amount_minor'  => $amountMinor,
-                    'currency'      => $transaction->currency,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
-
-            throw $failure;
-        }
+                return $insertedId;
+            },
+        );
 
         // (5) Provider call OUTSIDE the DB transaction.
         try {
@@ -206,82 +202,76 @@ final class ProcessRefund
 
         $processedAt = $to === RefundStatus::PROCESSED ? $this->clock->nowString() : null;
 
-        $db = db_connect();
-        $db->transBegin();
+        return AtomicTransaction::run(
+            'refunds#' . (string) $refundId,
+            function () use ($refundId, $refund, $orderId, $amountMinor, $paidTotalMinor, $currency, $providerRefundId, $to, $processedAt): RefundView {
+                $this->refunds->updateStatus($refundId, $to, $providerRefundId, $processedAt);
 
-        try {
-            $this->refunds->updateStatus($refundId, $to, $providerRefundId, $processedAt);
-
-            if ($to === RefundStatus::PROCESSED) {
-                // Full refund closes the order's refund flow; partial
-                // keeps it open (PRD §6.6). An order raced into a refund
-                // state by a concurrent webhook is logged and skipped —
-                // the refund row itself stands.
-                try {
-                    if ($amountMinor >= $paidTotalMinor) {
-                        $this->orderStatus->markRefundFull($orderId, 'refund processed via provider');
-                    } else {
-                        $this->orderStatus->markRefundPartial($orderId, 'refund processed via provider');
+                if ($to === RefundStatus::PROCESSED) {
+                    // Full refund closes the order's refund flow; partial
+                    // keeps it open (PRD §6.6). An order raced into a refund
+                    // state by a concurrent webhook is logged and skipped —
+                    // the refund row itself stands.
+                    try {
+                        if ($amountMinor >= $paidTotalMinor) {
+                            $this->orderStatus->markRefundFull($orderId, 'refund processed via provider');
+                        } else {
+                            $this->orderStatus->markRefundPartial($orderId, 'refund processed via provider');
+                        }
+                    } catch (InvalidTransitionException $exception) {
+                        log_message(
+                            'info',
+                            '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
+                            ['id' => $orderId, 'msg' => $exception->getMessage()],
+                        );
                     }
-                } catch (InvalidTransitionException $exception) {
-                    log_message(
-                        'info',
-                        '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
-                        ['id' => $orderId, 'msg' => $exception->getMessage()],
-                    );
+
+                    $this->outbox->append(new RefundProcessed(
+                        $refund->refundRef,
+                        $orderId,
+                        $amountMinor,
+                        $currency,
+                        $this->clock->now(),
+                    ));
+
+                    $auditAction = 'finance.refund_processed';
+                } elseif ($to === RefundStatus::APPROVED) {
+                    $this->outbox->append(new RefundApproved(
+                        $refund->refundRef,
+                        $orderId,
+                        $amountMinor,
+                        $currency,
+                        $this->clock->now(),
+                    ));
+
+                    $auditAction = 'finance.refund_approved';
+                } else {
+                    $auditAction = 'finance.refund_rejected';
                 }
 
-                $this->outbox->append(new RefundProcessed(
-                    $refund->refundRef,
-                    $orderId,
-                    $amountMinor,
-                    $currency,
-                    $this->clock->now(),
-                ));
+                $this->audit->record(
+                    $auditAction,
+                    'refund',
+                    $refundId,
+                    [
+                        'order_id'           => $orderId,
+                        'refund_ref'          => $refund->refundRef,
+                        'provider_refund_id'  => $providerRefundId,
+                        'amount_minor'        => $amountMinor,
+                        'currency'            => $currency,
+                    ],
+                );
 
-                $auditAction = 'finance.refund_processed';
-            } elseif ($to === RefundStatus::APPROVED) {
-                $this->outbox->append(new RefundApproved(
-                    $refund->refundRef,
-                    $orderId,
-                    $amountMinor,
-                    $currency,
-                    $this->clock->now(),
-                ));
-
-                $auditAction = 'finance.refund_approved';
-            } else {
-                $auditAction = 'finance.refund_rejected';
-            }
-
-            $this->audit->record(
-                $auditAction,
-                'refund',
-                $refundId,
-                [
-                    'order_id'           => $orderId,
-                    'refund_ref'          => $refund->refundRef,
-                    'provider_refund_id'  => $providerRefundId,
-                    'amount_minor'        => $amountMinor,
-                    'currency'            => $currency,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
-
-            throw $failure;
-        }
-
-        return new RefundView(
-            refundId: $refundId,
-            refundRef: $refund->refundRef,
-            orderId: $orderId,
-            amountMinor: $amountMinor,
-            currency: $currency,
-            status: $to->value,
-            processedAt: $processedAt,
+                return new RefundView(
+                    refundId: $refundId,
+                    refundRef: $refund->refundRef,
+                    orderId: $orderId,
+                    amountMinor: $amountMinor,
+                    currency: $currency,
+                    status: $to->value,
+                    processedAt: $processedAt,
+                );
+            },
         );
     }
 }
