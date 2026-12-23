@@ -7,8 +7,9 @@ namespace Modules\Finance\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
+use Common\State\InvalidTransitionException;
 use Common\Time\Clock;
-use Config\Database;
+use Common\Tx\AtomicTransaction;
 use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
 use Modules\Finance\Domain\Contracts\LedgerTransactionRepositoryInterface;
 use Modules\Finance\Domain\Contracts\PayoutRequestRepositoryInterface;
@@ -25,22 +26,36 @@ use Modules\Finance\Domain\Exceptions\PayoutRequestNotFound;
 /**
  * Process an approved payout (FIN-005; invariant 13).
  *
- * approved→processed (TransitionGuard); inside ONE database transaction
- * (transStart/transComplete):
- *   - insert payout_transactions (status 'sent', provider_ref),
- *   - append the payout ledger transaction (kind payout, payout_ref) with
- *     entries (category payout):
- *       creator account:  debit payout A  (payable shrinks)
- *       platform account: credit payout A  (liability released)
- *   - mark the request processed (processed_at + provider_ref).
+ * approved→processed (TransitionGuard) — but validated against the
+ * CANONICAL post-lock state, never the pre-transaction snapshot: the
+ * whole move runs inside ONE three-valued-commit boundary
+ * (AtomicTransaction — audit TXN-001/FIN-001/FIN-003, wave 3):
+ *
+ *   1. payout_request row LOCK FOR UPDATE (a parallel worker blocks
+ *      here — the settlement protocol's discipline applied to payouts);
+ *   2. canonical re-read + TransitionGuard on the POST-LOCK state;
+ *   3. insert payout_transactions (status 'sent', provider_ref) — the
+ *      UNIQUE(payout_request_id) anchor backs the double-worker race
+ *      physically (FIN-SCHEMA-003, wave 2);
+ *   4. append the payout ledger transaction (kind payout, payout_ref)
+ *      with entries (category payout):
+ *        creator account:  debit payout A  (payable shrinks)
+ *        platform account: credit payout A  (liability released)
+ *   5. mark the request processed — CONDITIONAL on the expected status
+ *      (compare-and-set: zero rows -> typed transition failure);
+ *   6. 'finance.payout_completed' outbox event + 'finance.payout_processed'
+ *      audit row INSIDE the same transaction (FIN-003, wave 3: the
+ *      outbox row rolls back with the business writes — invariant 15's
+ *      transactional-outbox discipline, matching every other money
+ *      command; the pre-wave-3 append-after-commit could leak the event
+ *      for a payout whose writes rolled back);
+ *   7. three-valued commit.
  *
  * The PROVIDER TRANSFER itself is out of scope for the MVP (DEC-006/011:
  * fake provider TBD) — this command only records the outbound attempt;
- * ReconcilePayouts closes the loop (FIN-006). Emits 'finance.payout_completed'
- * (transactional outbox, appended after the commit like the Order module
- * pattern) and audits 'finance.payout_processed'.
+ * ReconcilePayouts closes the loop (FIN-006).
  *
- * @covers FIN-005
+ * @covers FIN-001 FIN-003 FIN-005
  */
 final class ProcessPayout
 {
@@ -57,7 +72,8 @@ final class ProcessPayout
 
     /**
      * @throws PayoutRequestNotFound unknown id
-     * @throws \Common\State\InvalidTransitionException illegal state change
+     * @throws InvalidTransitionException illegal state change (also when the
+     *                                     canonical post-lock state raced past approved)
      */
     public function handle(int $payoutRequestId, ?string $providerRef = null): void
     {
@@ -67,86 +83,107 @@ final class ProcessPayout
             throw PayoutRequestNotFound::forId($payoutRequestId);
         }
 
-        PayoutRequestStatus::assertTransition(
-            $request->status,
-            PayoutRequestStatus::Processed->value,
-            sprintf('payout_request #%d', $payoutRequestId),
-        );
-
         $now = $this->clock->now();
-        $db  = Database::connect();
-        $db->transStart();
 
-        $ledgerTransactionId = 0;
+        AtomicTransaction::run(
+            'payout_request#' . $payoutRequestId,
+            function () use ($request, $payoutRequestId, $providerRef, $now): void {
+                // (1) FIN-001 (wave 3): serialize on the payout request row
+                // — a parallel worker blocks until this boundary commits.
+                $locked = $this->payoutRequests->lockForUpdate($payoutRequestId);
 
-        try {
-            $transfer = PayoutTransaction::new(
-                $payoutRequestId,
-                $request->amountMinor,
-                $request->currency,
-                $providerRef,
-                $now,
-            );
+                if ($locked === null) {
+                    throw new \RuntimeException(sprintf(
+                        'payout_request #%d vanished between scan and processing.',
+                        $payoutRequestId,
+                    ));
+                }
 
-            $this->payoutTransactions->insert($transfer);
+                // (2) Canonical post-lock state re-read — the guard runs
+                // against what the database holds NOW, not the scan snapshot.
+                PayoutRequestStatus::assertTransition(
+                    $locked->status,
+                    PayoutRequestStatus::Processed->value,
+                    sprintf('payout_request #%d', $payoutRequestId),
+                );
 
-            $creator  = $this->accounts->findOrCreateCreatorAccount($request->creatorId, $request->currency);
-            $platform = $this->accounts->findOrCreatePlatformAccount($request->currency);
+                // (3) Outbound movement record (UNIQUE(payout_request_id)
+                // backs the double-worker race physically).
+                $transfer = PayoutTransaction::new(
+                    $payoutRequestId,
+                    $locked->amountMinor,
+                    $locked->currency,
+                    $providerRef,
+                    $now,
+                );
 
-            $payoutEntries = [
-                LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PAYOUT, $request->amountMinor, $request->currency, $now),
-                LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PAYOUT, $request->amountMinor, $request->currency, $now),
-            ];
+                $this->payoutTransactions->insert($transfer);
 
-            $transaction = LedgerTransaction::new(
-                'LT-' . OpaqueId::generate()->__toString(),
-                LedgerTransactionKind::PAYOUT,
-                $request->currency,
-                null,
-                null,
-                $request->payoutRef,
-                null,
-                $now,
-            );
+                // (4) Ledger movement.
+                $creator  = $this->accounts->findOrCreateCreatorAccount($locked->creatorId, $locked->currency);
+                $platform = $this->accounts->findOrCreatePlatformAccount($locked->currency);
 
-            $ledgerTransactionId = $this->transactions->appendTransaction($transaction, $payoutEntries);
+                $payoutEntries = [
+                    LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PAYOUT, $locked->amountMinor, $locked->currency, $now),
+                    LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PAYOUT, $locked->amountMinor, $locked->currency, $now),
+                ];
 
-            $this->payoutRequests->updateStatus(
-                $request
-                    ->withProviderRef($providerRef, $now)
-                    ->withStatus(PayoutRequestStatus::Processed->value, $now),
-            );
+                $transaction = LedgerTransaction::new(
+                    'LT-' . OpaqueId::generate()->__toString(),
+                    LedgerTransactionKind::PAYOUT,
+                    $locked->currency,
+                    null,
+                    null,
+                    $locked->payoutRef,
+                    null,
+                    $now,
+                );
 
-            $db->transComplete();
-        } catch (\Throwable $failure) {
-            $db->transRollback();
+                $ledgerTransactionId = $this->transactions->appendTransaction($transaction, $payoutEntries);
 
-            throw $failure;
-        }
+                // (5) FIN-001 (wave 3): conditional status write — a raced
+                // request moves NOTHING and surfaces the typed failure.
+                $moved = $this->payoutRequests->updateStatus(
+                    $locked
+                        ->withProviderRef($providerRef, $now)
+                        ->withStatus(PayoutRequestStatus::Processed->value, $now),
+                    $locked->status,
+                );
 
-        // Outbox + audit after commit (mirrors the Order module command
-        // pattern; the transactional-outbox writer batches its own flush).
-        $this->outbox->append(new PayoutCompleted(
-            $request->payoutRef,
-            $request->creatorId,
-            $request->amountMinor,
-            $request->currency,
-            $providerRef,
-            $now,
-        ));
+                if (! $moved) {
+                    throw new InvalidTransitionException(
+                        $locked->status,
+                        PayoutRequestStatus::Processed->value,
+                        'payout_request#' . $payoutRequestId,
+                        'the payout raced past the expected state (conditional update moved 0 rows)',
+                    );
+                }
 
-        $this->audit->record(
-            'finance.payout_processed',
-            'payout_request',
-            $payoutRequestId,
-            [
-                'payout_ref'    => $request->payoutRef,
-                'creator_id'    => $request->creatorId,
-                'amount_minor'  => $request->amountMinor,
-                'currency'      => $request->currency,
-                'provider_ref'  => $providerRef,
-                'ledger_txn_id' => $ledgerTransactionId,
-            ],
+                // (6) FIN-003 (wave 3): outbox + audit INSIDE the boundary —
+                // the event rolls back with the business writes.
+                $this->outbox->append(new PayoutCompleted(
+                    $locked->payoutRef,
+                    $locked->creatorId,
+                    $locked->amountMinor,
+                    $locked->currency,
+                    $providerRef,
+                    $now,
+                ));
+
+                $this->audit->record(
+                    'finance.payout_processed',
+                    'payout_request',
+                    $payoutRequestId,
+                    [
+                        'payout_ref'    => $locked->payoutRef,
+                        'creator_id'    => $locked->creatorId,
+                        'amount_minor'  => $locked->amountMinor,
+                        'currency'      => $locked->currency,
+                        'provider_ref'  => $providerRef,
+                        'ledger_txn_id' => $ledgerTransactionId,
+                    ],
+                );
+            },
         );
     }
 }

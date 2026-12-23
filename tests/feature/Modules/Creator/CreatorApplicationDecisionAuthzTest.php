@@ -210,4 +210,48 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
     {
         return $this->actorContext(null, [], []);
     }
+
+    // ----------------------------------------------------------------
+    // CRT-001 (wave 3): the decision race — the conditional write
+    // ----------------------------------------------------------------
+
+    public function testADecisionRacingAParallelDecisionFailsLoudAndWritesNothing(): void
+    {
+        $application = $this->submit->handle($this->applicant(), 'Ghost Foundry');
+
+        // A parallel moderator's decision commits BETWEEN this command's
+        // scan and its conditional write: the canonical state is already
+        // 'under_review'.
+        db()->table('creator_applications')->where('id', $application->id)->update([
+            'status'     => 'under_review',
+            'decided_by' => self::BYSTANDER,
+            'decided_at' => '2026-12-23 12:00:00',
+        ]);
+
+        try {
+            $this->decide->handle(
+                $this->moderator(),
+                $application->id ?? 0,
+                ApplicationStatus::UNDER_REVIEW,
+            );
+
+            self::fail('The raced decision must surface the typed failure.');
+        } catch (InvalidApplicationState $failure) {
+            self::assertStringContainsString('under_review', $failure->getMessage());
+        }
+
+        // The winner's state stands: still 'under_review', decided by the
+        // parallel moderator, and NO second outbox event / audit row landed.
+        $row = db()->table('creator_applications')->where('id', $application->id)->get()->getRowArray();
+
+        self::assertSame('under_review', $row['status']);
+        self::assertSame(self::BYSTANDER, (int) $row['decided_by']);
+        self::assertNotContains('creator.application_decided', $this->audit->actions());
+
+        // The outbox still carries ONLY the submission event.
+        self::assertSame(['creator.application_submitted'], array_map(
+            static fn ($event): string => $event->eventName(),
+            $this->outbox->events,
+        ));
+    }
 }

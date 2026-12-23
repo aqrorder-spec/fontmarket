@@ -110,10 +110,14 @@ final class InMemoryOrderRepository implements
         return $orderId;
     }
 
-    public function updateStatus(int $orderId, OrderStatus $to, ?string $paidAt = null): void
+    public function updateStatus(int $orderId, OrderStatus $expectedFrom, OrderStatus $to, ?string $paidAt = null): bool
     {
-        if (! isset($this->orders[$orderId])) {
-            return;
+        // ORD-001 (wave 3): conditional transition — compare-and-set over
+        // the expected source status.
+        if (! isset($this->orders[$orderId])
+            || $this->orders[$orderId]['status'] !== $expectedFrom->value
+        ) {
+            return false;
         }
 
         $this->orders[$orderId]['status'] = $to->value;
@@ -123,6 +127,8 @@ final class InMemoryOrderRepository implements
         }
 
         $this->orders[$orderId]['updated_at'] = date('Y-m-d H:i:s');
+
+        return true;
     }
 
     public function listForBuyer(int $buyerId, PageRequest $page): PageResult

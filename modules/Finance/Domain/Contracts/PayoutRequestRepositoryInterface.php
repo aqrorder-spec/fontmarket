@@ -25,7 +25,30 @@ interface PayoutRequestRepositoryInterface
     public function insert(PayoutRequest $request): int;
 
     /** Persist an updated request (already transitioned by the use case). */
-    public function updateStatus(PayoutRequest $request): void;
+    /**
+     * The status mutation — a CONDITIONAL transition (audit FIN-001,
+     * wave 3): the write carries the expected source status and succeeds
+     * only while the row still holds it (compare-and-set); zero affected
+     * rows -> false, the payout raced past the expected state and the
+     * caller surfaces the typed transition failure.
+     *
+     * @return bool true when the row moved under this call's expected state
+     */
+    public function updateStatus(PayoutRequest $request, string $expectedStatus): bool;
+
+    /**
+     * Payout-request serialization point (audit FIN-001, wave 3): re-read
+     * the row LOCKED FOR UPDATE inside the CALLER'S open database
+     * transaction — on MySQL/InnoDB a parallel payout worker blocks here
+     * until the first boundary commits, making the post-lock state re-read
+     * race-free (the settlement protocol's lockForUpdate discipline).
+     * The SQLite lane degrades to a plain re-read inside the caller's
+     * transaction (storage-level serialization already holds there).
+     *
+     * MUST be called inside an open transaction; returns null when the
+     * row vanished.
+     */
+    public function lockForUpdate(int $payoutRequestId): ?PayoutRequest;
 
     /** Creator-scoped listing (newest first). */
     public function listForCreator(int $creatorId, PageRequest $page): PageResult;

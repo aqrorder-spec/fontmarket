@@ -118,12 +118,15 @@ final class DatabaseCheckoutSessionRepositoryTest extends TestCase
     {
         $stored = $this->sessions->insert($this->sessionFixture('CO-ConfirmSessionRef0001'));
 
-        $this->sessions->updateStatus(
+        $moved = $this->sessions->updateStatus(
             (int) $stored->id,
+            CheckoutSessionStatus::INITIATED,
             CheckoutSessionStatus::CONFIRMED,
             501,
             'PAY-ATTEMPT-0001',
         );
+
+        self::assertTrue($moved, 'The conditional move succeeds while the row holds the expected state.');
 
         $row = db()->table('checkout_sessions')->where('id', $stored->id)->limit(1)->get()->getRowArray();
 
@@ -140,7 +143,11 @@ final class DatabaseCheckoutSessionRepositoryTest extends TestCase
     {
         $stored = $this->sessions->insert($this->sessionFixture('CO-AbandonSessionRef0001'));
 
-        $this->sessions->updateStatus((int) $stored->id, CheckoutSessionStatus::ABANDONED);
+        $this->sessions->updateStatus(
+            (int) $stored->id,
+            CheckoutSessionStatus::INITIATED,
+            CheckoutSessionStatus::ABANDONED,
+        );
 
         $row = db()->table('checkout_sessions')->where('id', $stored->id)->limit(1)->get()->getRowArray();
 
@@ -275,5 +282,27 @@ final class DatabaseCheckoutSessionRepositoryTest extends TestCase
             (string) $row['idempotency_key'],
             (string) $row['expires_at'],
         );
+    }
+
+    public function testUpdateStatusIsAConditionalTransitionAndMovesNothingOnDrift(): void
+    {
+        // CHK-001 (wave 3): a session raced past the expected state moves
+        // NOTHING — the compare-and-set returns false and the row stands.
+        $stored = $this->sessions->insert($this->sessionFixture('CO-RaceSessionRef000001'));
+
+        // A concurrent writer moves the session to 'confirmed' first.
+        db()->table('checkout_sessions')->where('id', $stored->id)->update(['status' => 'confirmed']);
+
+        $moved = $this->sessions->updateStatus(
+            (int) $stored->id,
+            CheckoutSessionStatus::INITIATED,
+            CheckoutSessionStatus::ABANDONED,
+        );
+
+        self::assertFalse($moved, 'The drifted session is not stomped by the conditional write.');
+
+        $row = db()->table('checkout_sessions')->where('id', $stored->id)->limit(1)->get()->getRowArray();
+
+        self::assertSame('confirmed', $row['status'], "The winner's state stands.");
     }
 }

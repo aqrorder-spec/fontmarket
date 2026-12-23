@@ -55,14 +55,53 @@ final class CreatorApplicationRepository implements CreatorApplicationRepository
             ?? throw CreatorNotFound::forApplication((int) $insertId);
     }
 
-    public function update(CreatorApplication $application): void
+    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool
     {
-        $this->model->update($application->id, [
-            'status'        => $application->status->value,
-            'decided_by'    => $application->decidedBy,
-            'decided_at'    => $application->decidedAt,
-            'decision_note' => $application->decisionNote,
-        ]);
+        if ($expectedStatus === null) {
+            // Legacy unconditional write (no post-wave-3 caller).
+            $this->model->update($application->id, [
+                'status'        => $application->status->value,
+                'decided_by'    => $application->decidedBy,
+                'decided_at'    => $application->decidedAt,
+                'decision_note' => $application->decisionNote,
+            ]);
+
+            return true;
+        }
+
+        // CRT-001 (wave 3): conditional transition — the UPDATE carries
+        // `WHERE status = expected`; an application raced past the expected
+        // state by a parallel decision moves NOTHING and returns false.
+        db()->table('creator_applications')
+            ->where('id', $application->id)
+            ->where('status', $expectedStatus)
+            ->update([
+                'status'        => $application->status->value,
+                'decided_by'    => $application->decidedBy,
+                'decided_at'    => $application->decidedAt,
+                'decision_note' => $application->decisionNote,
+            ]);
+
+        return db()->affectedRows() > 0;
+    }
+
+    public function lockForUpdate(int $applicationId): ?CreatorApplication
+    {
+        $db = db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->findById($applicationId);
+        }
+
+        $compiled = $db->table('creator_applications')
+            ->select(self::SELECT_COLUMNS)
+            ->where('id', $applicationId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : CreatorApplication::fromRow($row);
     }
 
     public function findById(int $id): ?CreatorApplication

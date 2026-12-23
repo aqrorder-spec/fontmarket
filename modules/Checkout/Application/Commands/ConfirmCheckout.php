@@ -315,12 +315,25 @@ final class ConfirmCheckout
         AtomicTransaction::run(
             'checkout_sessions#' . (int) $session->id,
             function () use ($session, $creation, $instruction, $couponEvaluation, $sessionRef, $total, $userId): void {
-                $this->sessions->updateStatus(
+                // CHK-001 (wave 3): the conditional transition — a session
+                // raced past 'initiated' by a concurrent writer moves
+                // NOTHING and surfaces the typed transition failure.
+                $moved = $this->sessions->updateStatus(
                     (int) $session->id,
+                    CheckoutSessionStatus::INITIATED,
                     CheckoutSessionStatus::CONFIRMED,
                     $creation->orderId,
                     $instruction->attemptReference,
                 );
+
+                if (! $moved) {
+                    throw new \Common\State\InvalidTransitionException(
+                        CheckoutSessionStatus::INITIATED->value,
+                        CheckoutSessionStatus::CONFIRMED->value,
+                        'checkout_sessions#' . (string) $session->id,
+                        'the session raced past the expected state (conditional update moved 0 rows)',
+                    );
+                }
 
                 if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
                     $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);

@@ -22,7 +22,32 @@ interface CreatorApplicationRepositoryInterface
     public function insert(CreatorApplication $application): CreatorApplication;
 
     /** Persist a validated decision transition (status + decision columns). */
-    public function update(CreatorApplication $application): void;
+    /**
+     * The decision write — a CONDITIONAL transition (audit CRT-001,
+     * wave 3): when $expectedStatus is non-null the UPDATE carries
+     * `WHERE status = expected` and succeeds only while the row still
+     * holds it (compare-and-set; zero affected rows -> false, the
+     * application raced past the expected state and the caller surfaces
+     * the typed transition failure). Null keeps the legacy unconditional
+     * write (no caller uses it after wave 3; the parameter exists to keep
+     * the seam explicit).
+     *
+     * @return bool true when the row moved under this call's expected state
+     */
+    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool;
+
+    /**
+     * Application-row serialization point (audit CRT-001, wave 3): re-read
+     * the row LOCKED FOR UPDATE inside the CALLER'S open database
+     * transaction — on MySQL/InnoDB a parallel decision blocks here until
+     * the first boundary commits, making the post-lock re-read race-free.
+     * The SQLite lane degrades to a plain re-read inside the caller's
+     * transaction (storage-level serialization already holds there).
+     *
+     * MUST be called inside an open transaction; returns null when the
+     * row vanished.
+     */
+    public function lockForUpdate(int $applicationId): ?CreatorApplication;
 
     /** Find one application by primary key. */
     public function findById(int $id): ?CreatorApplication;

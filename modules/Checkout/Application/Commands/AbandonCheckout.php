@@ -6,6 +6,7 @@ namespace Modules\Checkout\Application\Commands;
 
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface;
 use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
@@ -54,6 +55,19 @@ final class AbandonCheckout
             'checkout.abandon',
         );
 
-        $this->sessions->updateStatus((int) $session->id, CheckoutSessionStatus::ABANDONED);
+        // CHK-001 (wave 3): conditional transition — a session raced past
+        // 'initiated' surfaces the same typed failure as the guard above.
+        if (! $this->sessions->updateStatus(
+            (int) $session->id,
+            CheckoutSessionStatus::INITIATED,
+            CheckoutSessionStatus::ABANDONED,
+        )) {
+            throw new InvalidTransitionException(
+                CheckoutSessionStatus::INITIATED->value,
+                CheckoutSessionStatus::ABANDONED->value,
+                'checkout_sessions#' . (string) $session->id,
+                'the session raced past the expected state (conditional update moved 0 rows)',
+            );
+        }
     }
 }

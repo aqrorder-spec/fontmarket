@@ -100,12 +100,17 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
 
     public function updateStatus(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         CheckoutSessionStatus $to,
         ?int $orderId = null,
         ?string $paymentAttemptRef = null,
-    ): void {
-        if (! isset($this->rows[$sessionId])) {
-            return;
+    ): bool {
+        if (! isset($this->rows[$sessionId])
+            || $this->rows[$sessionId]['status'] !== $expectedFrom->value
+        ) {
+            // Conditional transition (CHK-001, wave 3): the row is not in
+            // the expected source state — NOTHING moves.
+            return false;
         }
 
         $this->rows[$sessionId]['status'] = $to->value;
@@ -119,6 +124,8 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
         }
 
         $this->rows[$sessionId]['updated_at'] = '2026-12-18 12:05:00';
+
+        return true;
     }
 
     public function listExpired(DateTimeImmutable $now, int $limit): array

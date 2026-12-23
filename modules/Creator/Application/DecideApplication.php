@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Modules\Creator\Application;
 
 use Common\Authorization\ActorContext;
-use Common\Authorization\Authorizer;
 use Common\Authorization\AuthorizationDeniedException;
+use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
@@ -15,6 +15,7 @@ use Common\Contracts\OutboxInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface;
 use Modules\Creator\Domain\Entities\CreatorApplication;
 use Modules\Creator\Domain\Enums\ApplicationStatus;
@@ -31,9 +32,17 @@ use Modules\Creator\Domain\State\ApplicationTransitions;
  * docs/permission-matrix.md) is required BEFORE any state mutation
  * (RBAC-REQ-03). Every transition is validated by TransitionGuard with the
  * explicit allowed-map; transitions happen only through this use case
- * (PRD §6.3 note). The CreatorApproved outbox event is appended in the
- * SAME transaction as the decision (invariant 15) — Identity subscribes to
- * it to grant the Shield creator group (cross-module contract).
+ * (PRD §6.3 note).
+ *
+ * CRT-001 (wave 3): the decision runs inside ONE three-valued-commit
+ * boundary — the application row is locked FOR UPDATE, the guard and the
+ * status write run against the CANONICAL post-lock state, and the write
+ * itself is a CONDITIONAL transition (compare-and-set): two parallel
+ * decisions on the same application cannot both land — the loser
+ * re-reads the row, sees the winner's state, and fails LOUD
+ * (InvalidApplicationState). The CreatorApproved outbox event + the
+ * profile provisioning + the audit record join the SAME transaction
+ * (invariant 15).
  *
  * @covers CRT-001 CRT-003
  */
@@ -52,79 +61,111 @@ final class DecideApplication
      *
      * @throws AuthorizationDeniedException missing creator.applications.decide
      * @throws CreatorNotFound              unknown application id
-     * @throws InvalidApplicationState      transition not allowed from current state
+     * @throws InvalidApplicationState      transition not allowed from the canonical state
      */
     public function handle(ActorContext $actor, int $applicationId, ApplicationStatus $to, string $note = ''): CreatorApplication
     {
         // Authoritative permission check at the use-case boundary (RBAC-REQ-03).
         Authorizer::forActor($actor)->requirePermission(Permissions::CREATOR_APPLICATIONS_DECIDE);
 
-        $application = $this->applications->findById($applicationId);
+        $scanned = $this->applications->findById($applicationId);
 
-        if ($application === null) {
+        if ($scanned === null) {
             throw CreatorNotFound::forApplication($applicationId);
         }
 
+        // Cheap pre-check (UX + the guard contract): the AUTHORITATIVE gate
+        // re-runs below against the canonical post-lock state.
+        $this->assertTransition($scanned, $to);
+
+        $decided = AtomicTransaction::run(
+            'creator_applications#' . $applicationId,
+            function () use ($scanned, $actor, $applicationId, $to, $note): CreatorApplication {
+                // (1) CRT-001 (wave 3): serialize on the application row —
+                // a parallel decision blocks until this boundary commits.
+                $locked = $this->applications->lockForUpdate($applicationId);
+
+                if ($locked === null) {
+                    throw CreatorNotFound::forApplication($applicationId);
+                }
+
+                // (2) The authoritative guard on the CANONICAL state.
+                $this->assertTransition($locked, $to);
+
+                $decided = $locked->withDecision(
+                    to: $to,
+                    decidedBy: $actor->userId ?? 0,
+                    decidedAt: $this->clock->nowString(),
+                    decisionNote: $note !== '' ? $note : null,
+                );
+
+                // (3) CRT-001 (wave 3): conditional status write — the
+                // compare-and-set keys on the canonical state; a raced
+                // application moves NOTHING.
+                $moved = $this->applications->update($decided, $locked->statusValue());
+
+                if (! $moved) {
+                    throw InvalidApplicationState::fromTransitionFailure(
+                        new InvalidTransitionException(
+                            $locked->statusValue(),
+                            $to->value,
+                            'creator_applications#' . $applicationId,
+                            'the application raced past the expected state (conditional update moved 0 rows)',
+                        ),
+                    );
+                }
+
+                if ($to === ApplicationStatus::APPROVED) {
+                    // Identity link row (creator_profiles) + cross-module event
+                    // share the decision transaction (invariant 15).
+                    $this->applications->provisionProfile($decided->userId, $decided->displayName);
+
+                    $this->outbox->append(new CreatorApproved(
+                        $decided->id ?? 0,
+                        $decided->userId,
+                    ));
+                }
+
+                $this->audit->record(
+                    'creator.application_decided',
+                    'creator_application',
+                    $decided->id,
+                    [
+                        'from'           => $locked->statusValue(),
+                        'to'            => $to->value,
+                        'decided_by'    => $actor->userId,
+                        'user_id'       => $decided->userId,
+                        'correlation_id' => $actor->correlationId,
+                        'note_present'   => $decided->decisionNote !== null,
+                    ],
+                );
+
+                return $decided;
+            },
+        );
+
+        // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
+        // AFTER commit — a rollback must never drop a live entry.
+        CacheAside::invalidate(CacheNamespaces::CREATOR_STORES);
+
+        return $decided;
+    }
+
+    /**
+     * @throws InvalidApplicationState
+     */
+    private function assertTransition(CreatorApplication $application, ApplicationStatus $to): void
+    {
         // Explicit allowed-map validation (PRD §6.3: actor, current state, reason).
         try {
             TransitionGuard::assert(
                 $application->statusValue(),
                 $to->value,
                 ApplicationTransitions::MAP,
-                'creator_applications#' . $applicationId,
+                'creator_applications#' . (string) $application->id,
             );
         } catch (InvalidTransitionException $exception) {
             throw InvalidApplicationState::fromTransitionFailure($exception);
-        }
-
-        $decided = $application->withDecision(
-            to: $to,
-            decidedBy: $actor->userId ?? 0,
-            decidedAt: $this->clock->nowString(),
-            decisionNote: $note !== '' ? $note : null,
-        );
-
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
-            $this->applications->update($decided);
-
-            if ($to === ApplicationStatus::APPROVED) {
-                // Identity link row (creator_profiles) + cross-module event
-                // share the decision transaction (invariant 15).
-                $this->applications->provisionProfile($decided->userId, $decided->displayName);
-
-                $this->outbox->append(new CreatorApproved(
-                    $decided->id ?? 0,
-                    $decided->userId,
-                ));
-            }
-
-            $this->audit->record(
-                'creator.application_decided',
-                'creator_application',
-                $decided->id,
-                [
-                    'from'           => $application->statusValue(),
-                    'to'            => $to->value,
-                    'decided_by'    => $actor->userId,
-                    'user_id'       => $decided->userId,
-                    'correlation_id' => $actor->correlationId,
-                    'note_present'   => $decided->decisionNote !== null,
-                ],
-            );
-
-            $db->transCommit();
-
-            // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
-            // AFTER commit — a rollback must never drop a live entry.
-            CacheAside::invalidate(CacheNamespaces::CREATOR_STORES);
-
-            return $decided;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
         }
     }
 }

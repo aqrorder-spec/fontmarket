@@ -64,9 +64,23 @@ final class InMemoryPayoutRepositories implements PayoutRequestRepositoryInterfa
         return $id;
     }
 
-    public function updateStatus(PayoutRequest $request): void
+    public function updateStatus(PayoutRequest $request, string $expectedStatus): bool
     {
+        // FIN-001 (wave 3): conditional transition — compare-and-set.
+        if (! isset($this->requests[$request->id])
+            || $this->requests[$request->id]->status !== $expectedStatus
+        ) {
+            return false;
+        }
+
         $this->requests[$request->id] = $request;
+
+        return true;
+    }
+
+    public function lockForUpdate(int $payoutRequestId): ?PayoutRequest
+    {
+        return $this->find($payoutRequestId);
     }
 
     public function listForCreator(int $creatorId, PageRequest $page): PageResult

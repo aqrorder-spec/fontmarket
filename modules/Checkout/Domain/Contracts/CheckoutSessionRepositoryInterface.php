@@ -47,17 +47,25 @@ interface CheckoutSessionRepositoryInterface
 
     /**
      * The ONLY post-insert mutation: a state-machine move plus, at confirm
-     * time, the placed order id and the issued payment attempt reference.
+     * time, the placed order id and the issued payment attempt reference —
+     * a CONDITIONAL transition (audit CHK-001, wave 3): the write carries
+     * the expected source status and succeeds only while the row still
+     * holds it (compare-and-set; zero affected rows -> false, the session
+     * raced past the expected state and the caller surfaces the typed
+     * transition failure).
      *
      * @param int|null    $orderId            set on the confirm move; null leaves the column unchanged
      * @param string|null $paymentAttemptRef  set on the confirm move; null leaves the column unchanged
+     *
+     * @return bool true when the row moved under this call's expected state
      */
     public function updateStatus(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         CheckoutSessionStatus $to,
         ?int $orderId = null,
         ?string $paymentAttemptRef = null,
-    ): void;
+    ): bool;
 
     /**
      * Coupon-attach mutation (MKT-001; the apply lane's ONLY write): set

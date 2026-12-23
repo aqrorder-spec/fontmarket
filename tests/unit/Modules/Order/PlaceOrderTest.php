@@ -150,7 +150,12 @@ final class PlaceOrderTest extends TestCase
         $created = $this->placeOrder->place($this->request());
 
         // Payment confirmation happens through the mutation seam (not here).
-        $this->repository->updateStatus($created->orderId, OrderStatus::PAID, '2026-12-18 12:05:00');
+        $this->repository->updateStatus(
+            $created->orderId,
+            OrderStatus::PENDING_PAYMENT,
+            OrderStatus::PAID,
+            '2026-12-18 12:05:00',
+        );
 
         $replay = $this->placeOrder->place($this->request());
 

@@ -56,11 +56,25 @@ final class ApprovePayout
 
         $now = $this->clock->now();
 
-        $this->payoutRequests->updateStatus(
+        // FIN-001 (wave 3): conditional transition — a payout raced past
+        // 'pending' by a parallel approver/worker moves NOTHING and
+        // surfaces the typed failure (the guard above and the
+        // compare-and-set agree).
+        $moved = $this->payoutRequests->updateStatus(
             $request
                 ->withStatus(PayoutRequestStatus::Approved->value, $now)
                 ->withApprovedBy((int) $actor->userId, $now),
+            $request->status,
         );
+
+        if (! $moved) {
+            throw new \Common\State\InvalidTransitionException(
+                $request->status,
+                PayoutRequestStatus::Approved->value,
+                'payout_request#' . $payoutRequestId,
+                'the payout raced past the expected state (conditional update moved 0 rows)',
+            );
+        }
 
         $this->audit->record(
             'finance.payout_approved',

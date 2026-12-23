@@ -364,8 +364,20 @@ final class MutateOrderStatus implements OrderStatusMutationInterface
             'orders#' . (string) $order->id,
             function () use ($order, $to, $paidAt, $history, $event, $auditAction, $auditContext): void {
                 // ONLY status (+ paid_at on markPaid) mutates — the money and
-                // identity columns of the committed snapshot are frozen (CHK-003).
-                $this->orders->updateStatus((int) $order->id, $to, $paidAt);
+                // identity columns of the committed snapshot are frozen
+                // (CHK-003). ORD-001 (wave 3): the conditional transition —
+                // an order raced past the expected state by a concurrent
+                // writer moves NOTHING and surfaces the typed failure.
+                $moved = $this->orders->updateStatus((int) $order->id, OrderStatus::from($order->statusValue()), $to, $paidAt);
+
+                if (! $moved) {
+                    throw new InvalidTransitionException(
+                        $order->statusValue(),
+                        $to->value,
+                        'orders#' . (string) $order->id,
+                        'the order raced past the expected state (conditional update moved 0 rows)',
+                    );
+                }
 
                 $this->histories->append($history);
 

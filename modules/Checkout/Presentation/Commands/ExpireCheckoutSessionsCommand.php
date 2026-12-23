@@ -98,8 +98,12 @@ final class ExpireCheckoutSessionsCommand extends BaseCommand
                     'checkout.expire',
                 );
 
+                // CHK-001 (wave 3): conditional transition keyed to the
+                // session's own scanned state — the guard above and the
+                // compare-and-set agree; a raced session moves nothing.
                 CheckoutServices::checkoutSessionRepository()->updateStatus(
                     (int) $session->id,
+                    $session->status(),
                     CheckoutSessionStatus::ABANDONED,
                 );
 

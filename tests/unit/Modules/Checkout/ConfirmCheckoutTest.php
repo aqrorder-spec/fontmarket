@@ -571,7 +571,11 @@ final class ConfirmCheckoutTest extends TestCase
         // AtomicTransactionTest's real-connection lanes; the in-memory
         // session double is not transactional, so the rolled-back state is
         // restaged here: the session stays 'initiated'.)
-        $this->sessions->updateStatus(1, \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::INITIATED);
+        $this->sessions->updateStatus(
+            1,
+            \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::CONFIRMED,
+            \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::INITIATED,
+        );
 
         // The retry: same session, same buyer — the placement replays the
         // original order (idempotency) and the payment initiation carries

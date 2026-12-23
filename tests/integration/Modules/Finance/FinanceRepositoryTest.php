@@ -263,6 +263,7 @@ final class FinanceRepositoryTest extends TestCase
             $found
                 ->withStatus(PayoutRequestStatus::Approved->value)
                 ->withApprovedBy(42),
+            'requested',
         );
 
         $approved = $requests->find($requestId);

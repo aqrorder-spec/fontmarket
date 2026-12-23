@@ -167,7 +167,12 @@ final class DatabaseOrderRepositoryTest extends TestCase
 
         $before = $this->orderRow($orderId);
 
-        $this->orders->updateStatus($orderId, OrderStatus::PAID, '2026-12-18 12:05:00');
+        $this->orders->updateStatus(
+            $orderId,
+            OrderStatus::PENDING_PAYMENT,
+            OrderStatus::PAID,
+            '2026-12-18 12:05:00',
+        );
 
         $after = $this->orderRow($orderId);
 
@@ -378,5 +383,30 @@ final class DatabaseOrderRepositoryTest extends TestCase
             ->limit(1)
             ->get()
             ->getRowArray();
+    }
+
+    public function testUpdateStatusIsAConditionalTransitionAndMovesNothingOnDrift(): void
+    {
+        // ORD-001 (wave 3): an order raced past the expected state moves
+        // NOTHING — the compare-and-set returns false and the row stands.
+        $orderId = $this->orders->insert(
+            $this->orderFixture(self::BUYER_A, 'FM-RaceCheckOne0000000001'),
+            [$this->itemFixture()],
+        );
+
+        // A concurrent writer moves the order to 'paid' first.
+        db()->table('orders')->where('id', $orderId)->update(['status' => 'paid']);
+
+        $moved = $this->orders->updateStatus(
+            $orderId,
+            OrderStatus::PENDING_PAYMENT,
+            OrderStatus::CANCELLED,
+        );
+
+        self::assertFalse($moved, 'The drifted order is not stomped by the conditional write.');
+
+        $row = $this->orderRow($orderId);
+
+        self::assertSame('paid', $row['status'], "The winner's state stands.");
     }
 }

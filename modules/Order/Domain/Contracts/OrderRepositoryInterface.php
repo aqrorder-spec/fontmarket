@@ -51,9 +51,16 @@ interface OrderRepositoryInterface
 
     /**
      * The ONLY post-insert mutation: status (+ paid_at when the target is
-     * paid). Money/identity columns are untouched forever (CHK-003).
+     * paid) — a CONDITIONAL transition (audit ORD-001, wave 3): the write
+     * carries the expected source status and succeeds only while the row
+     * still holds it (compare-and-set; zero affected rows -> false, the
+     * order raced past the expected state and the caller surfaces the
+     * typed transition failure). Money/identity columns are untouched
+     * forever (CHK-003).
+     *
+     * @return bool true when the row moved under this call's expected state
      */
-    public function updateStatus(int $orderId, OrderStatus $to, ?string $paidAt = null): void;
+    public function updateStatus(int $orderId, OrderStatus $expectedFrom, OrderStatus $to, ?string $paidAt = null): bool;
 
     /**
      * Buyer-scoped listing, newest first (id DESC tie-breaker).

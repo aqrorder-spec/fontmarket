@@ -92,15 +92,21 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
     /**
      * The ONLY post-insert mutation (CHK-003 spirit): the state-machine
      * move plus, at confirm time, the order id and payment attempt
-     * reference. The model timestamp layer refreshes updated_at
-     * automatically.
+     * reference — a CONDITIONAL transition (audit CHK-001, wave 3): the
+     * UPDATE carries `WHERE status = expected_from` and reports its
+     * affected-row count, so a session raced past the expected state by
+     * a concurrent writer moves NOTHING and returns false (the caller
+     * surfaces the typed transition failure instead of stomping).
+     *
+     * @return bool true when this call moved the row
      */
     public function updateStatus(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         CheckoutSessionStatus $to,
         ?int $orderId = null,
         ?string $paymentAttemptRef = null,
-    ): void {
+    ): bool {
         $data = ['status' => $to->value];
 
         if ($orderId !== null) {
@@ -111,7 +117,12 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
             $data['payment_attempt_ref'] = $paymentAttemptRef;
         }
 
-        $this->model->update($sessionId, $data);
+        $this->builder()
+            ->where('id', $sessionId)
+            ->where('status', $expectedFrom->value)
+            ->update($data);
+
+        return $this->model->db()->affectedRows() > 0;
     }
 
     /**

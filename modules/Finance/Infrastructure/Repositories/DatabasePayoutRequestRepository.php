@@ -74,10 +74,14 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
         return (int) $this->model->db->insertID();
     }
 
-    public function updateStatus(PayoutRequest $request): void
+    public function updateStatus(PayoutRequest $request, string $expectedStatus): bool
     {
+        // FIN-001 (wave 3): conditional transition — the UPDATE carries
+        // `WHERE status = expected`; a payout raced past the expected state
+        // by a concurrent worker moves NOTHING and returns false.
         $this->model->builder()
             ->where('id', $request->id)
+            ->where('status', $expectedStatus)
             ->update([
                 'status'       => $request->status,
                 'approved_by'  => $request->approvedBy,
@@ -85,6 +89,27 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
                 'processed_at' => $request->processedAt?->format('Y-m-d H:i:s'),
                 'updated_at'   => $this->clock->nowString(),
             ]);
+
+        return $this->model->db->affectedRows() > 0;
+    }
+
+    public function lockForUpdate(int $payoutRequestId): ?PayoutRequest
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($payoutRequestId);
+        }
+
+        $compiled = $this->model->builder()
+            ->select(self::COLUMNS)
+            ->where('id', $payoutRequestId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : PayoutRequest::fromRow($row);
     }
 
     public function listForCreator(int $creatorId, PageRequest $page): PageResult

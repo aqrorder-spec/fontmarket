@@ -144,7 +144,7 @@ final class DatabaseOrderRepository implements OrderRepositoryInterface
      * the caller passes one (markPaid). The model timestamp layer refreshes
      * updated_at automatically.
      */
-    public function updateStatus(int $orderId, OrderStatus $to, ?string $paidAt = null): void
+    public function updateStatus(int $orderId, OrderStatus $expectedFrom, OrderStatus $to, ?string $paidAt = null): bool
     {
         $data = ['status' => $to->value];
 
@@ -152,7 +152,15 @@ final class DatabaseOrderRepository implements OrderRepositoryInterface
             $data['paid_at'] = $paidAt;
         }
 
-        $this->model->update($orderId, $data);
+        // ORD-001 (wave 3): conditional transition — the UPDATE carries
+        // `WHERE status = expected_from`; an order raced past the expected
+        // state by a concurrent writer moves NOTHING and returns false.
+        $this->builder()
+            ->where('id', $orderId)
+            ->where('status', $expectedFrom->value)
+            ->update($data);
+
+        return $this->model->db()->affectedRows() > 0;
     }
 
     public function listForBuyer(int $buyerId, PageRequest $page): PageResult
