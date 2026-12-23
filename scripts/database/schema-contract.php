@@ -83,6 +83,16 @@ function normalizeDefault(mixed $value): ?string
     return $value;
 }
 
+function normalizeFkAction(mixed $value): string
+{
+    $action = strtoupper(trim((string) $value));
+
+    // MySQL 8.4's information_schema reports the declared RESTRICT action
+    // as 'NO ACTION' (enforcement-equivalent); MariaDB reports 'RESTRICT'.
+    // One vocabulary for the parity comparator: the declared intent.
+    return $action === 'NO ACTION' ? 'RESTRICT' : ($action === '' ? 'RESTRICT' : $action);
+}
+
 function normalizeColumnType(string $type): string
 {
     $type = strtolower(trim($type));
@@ -362,8 +372,10 @@ foreach ($foreignKeys as $foreignKey) {
     ]);
     $fkGroups[$key]['table'] = (string) $foreignKey['TABLE_NAME'];
     $fkGroups[$key]['referenced_table'] = (string) $foreignKey['REFERENCED_TABLE_NAME'];
-    $fkGroups[$key]['on_update'] = strtoupper((string) ($foreignKey['UPDATE_RULE'] ?? 'RESTRICT'));
-    $fkGroups[$key]['on_delete'] = strtoupper((string) ($foreignKey['DELETE_RULE'] ?? 'RESTRICT'));
+    // FK action vocabulary normalized per engine representation (see
+    // normalizeFkAction): MySQL's 'NO ACTION' == MariaDB's 'RESTRICT'.
+    $fkGroups[$key]['on_update'] = normalizeFkAction($foreignKey['UPDATE_RULE'] ?? 'RESTRICT');
+    $fkGroups[$key]['on_delete'] = normalizeFkAction($foreignKey['DELETE_RULE'] ?? 'RESTRICT');
     $fkGroups[$key]['columns'][] = [
         'column' => (string) $foreignKey['COLUMN_NAME'],
         'referenced_column' => (string) $foreignKey['REFERENCED_COLUMN_NAME'],

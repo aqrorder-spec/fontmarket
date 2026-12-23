@@ -215,6 +215,20 @@ try {
     assertTrue(normalizeDefault('current_timestamp') === 'current_timestamp', 'current_timestamp default must stay canonical.');
     assertTrue(normalizeDefault('CURRENT_TIMESTAMP(6)') === 'current_timestamp', 'parameterized current_timestamp default must stay canonical.');
 
+    // MySQL 8.4 reports declared RESTRICT FK actions as 'NO ACTION';
+    // MariaDB reports 'RESTRICT' — the exporter normalizes to the
+    // declared intent so parity sees one vocabulary.
+    assertTrue(preg_match('/^function normalizeFkAction\(.*?\n\}/ms', $exporterSource, $fkMatch) === 1, 'normalizeFkAction function not found in exporter.');
+    eval($fkMatch[0]);
+
+    assertTrue(normalizeFkAction('NO ACTION') === 'RESTRICT', "MySQL's NO ACTION must normalize to the declared RESTRICT intent.");
+    assertTrue(normalizeFkAction('no action') === 'RESTRICT', 'The normalization is case-insensitive.');
+    assertTrue(normalizeFkAction('RESTRICT') === 'RESTRICT', 'RESTRICT passes through unchanged.');
+    assertTrue(normalizeFkAction('CASCADE') === 'CASCADE', 'CASCADE passes through unchanged (a REAL semantic difference must stay visible).');
+    assertTrue(normalizeFkAction('SET NULL') === 'SET NULL', 'SET NULL passes through unchanged.');
+    assertTrue(normalizeFkAction('') === 'RESTRICT', 'An empty action string defaults to RESTRICT.');
+    assertTrue(normalizeFkAction(null) === 'RESTRICT', 'A null action defaults to RESTRICT.');
+
     fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, comparator positive/negative fixtures, and the MariaDB default-value normalizers.\n");
 } finally {
     removeTree($tempRoot);
