@@ -49,6 +49,7 @@ final class RequestPayoutTest extends TestCase
         $this->command = new RequestPayout(
             $this->payoutRequests,
             new PayableQuery($this->ledger),
+            $this->ledger,
             $this->outbox,
             $this->audit,
             new FixedClock(),
@@ -64,6 +65,18 @@ final class RequestPayoutTest extends TestCase
 
         $this->ledger->insertMany([
             LedgerEntry::new($account->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::GROSS_SALES, $payable, 'USD'),
+        ]);
+    }
+
+    /**
+     * Seed an IDR payable on the creator's IDR account.
+     */
+    private function seedIdrLedger(int $payable): void
+    {
+        $account = $this->ledger->findOrCreateCreatorAccount(self::CREATOR_ID, 'IDR');
+
+        $this->ledger->insertMany([
+            LedgerEntry::new($account->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::GROSS_SALES, $payable, 'IDR'),
         ]);
     }
 
@@ -109,6 +122,97 @@ final class RequestPayoutTest extends TestCase
         self::assertSame(self::CREATOR_ID, $event->payload()['creator_id']);
 
         self::assertContains('finance.payout_requested', $this->audit->actions());
+    }
+
+    // ----------------------------------------------------------------
+    // F-05 (financial P0 wave): reservations consume the available amount
+    // ----------------------------------------------------------------
+
+    public function testASecondRequestBeyondTheRemainingAvailableIsRefused(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        // The first request reserves 6000; a second of 3001 would push the
+        // combined reservations past the payable 9000.
+        $this->command->handle($actor, self::CREATOR_ID, 6000, 'USD');
+
+        try {
+            $this->command->handle($actor, self::CREATOR_ID, 3001, 'USD');
+            self::fail('The over-reserving request must be refused.');
+        } catch (PayoutExceedsPayable $refused) {
+            self::assertStringContainsString('3001', $refused->getMessage());
+        }
+
+        self::assertCount(1, $this->payoutRequests->requests, 'Only the first request row exists.');
+        self::assertSame(6000, $this->payoutRequests->activeReservedMinorFor(self::CREATOR_ID, 'USD'));
+    }
+
+    public function testTwoRequestsThatExactlyFillThePayableBothSucceed(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        $this->command->handle($actor, self::CREATOR_ID, 6000, 'USD');
+        $this->command->handle($actor, self::CREATOR_ID, 3000, 'USD');
+
+        self::assertCount(2, $this->payoutRequests->requests);
+        self::assertSame(9000, $this->payoutRequests->activeReservedMinorFor(self::CREATOR_ID, 'USD'));
+    }
+
+    public function testReservationsArePerCurrency(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        // USD reservation 9000; an IDR request reads its OWN pair.
+        $this->command->handle($actor, self::CREATOR_ID, 9000, 'USD');
+
+        $this->seedIdrLedger(5000);
+        $view = $this->command->handle($actor, self::CREATOR_ID, 5000, 'IDR');
+
+        self::assertSame('IDR', $view->currency);
+        self::assertSame(9000, $this->payoutRequests->activeReservedMinorFor(self::CREATOR_ID, 'USD'));
+        self::assertSame(5000, $this->payoutRequests->activeReservedMinorFor(self::CREATOR_ID, 'IDR'));
+    }
+
+    public function testARejectedRequestReleasesItsReservation(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        $view = $this->command->handle($actor, self::CREATOR_ID, 6000, 'USD');
+
+        // The rejection path releases the reservation exactly once
+        // (conditional status write).
+        $request = $this->payoutRequests->find($view->id);
+        $this->payoutRequests->updateStatus(
+            $request->withStatus(\Modules\Finance\Domain\Enums\PayoutRequestStatus::Rejected->value, new \DateTimeImmutable('2026-12-18 13:00:00')),
+            'requested',
+        );
+
+        self::assertSame(0, $this->payoutRequests->activeReservedMinorFor(self::CREATOR_ID, 'USD'));
+
+        // The released slice is requestable again.
+        $second = $this->command->handle($actor, self::CREATOR_ID, 6000, 'USD');
+        self::assertNotNull($second);
+    }
+
+    public function testTheAvailabilityBreakdownSeparatesPayableReservedAndAvailable(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        $this->command->handle($actor, self::CREATOR_ID, 6000, 'USD');
+
+        $breakdown = (new \Modules\Finance\Application\Queries\PayableQuery(
+            $this->ledger,
+            $this->payoutRequests,
+        ))->breakdownForCreator(self::CREATOR_ID, 'USD');
+
+        self::assertSame(9000, $breakdown->payableMinor);
+        self::assertSame(6000, $breakdown->reservedMinor);
+        self::assertSame(3000, $breakdown->availableMinor, 'The ledger net alone is never the available amount while reservations hold.');
     }
 
     public function testZeroAmountIsRejected(): void

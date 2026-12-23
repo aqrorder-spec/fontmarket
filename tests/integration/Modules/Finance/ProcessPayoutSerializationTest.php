@@ -12,6 +12,7 @@ use Modules\Finance\Application\Commands\ProcessPayout;
 use Modules\Finance\Domain\Entities\PayoutRequest;
 use Modules\Finance\Domain\Enums\PayoutRequestStatus;
 use Modules\Finance\Infrastructure\DatabaseProvider;
+use Modules\Finance\Infrastructure\Repositories\DatabaseLedgerEntryRepository;
 use Modules\Finance\Infrastructure\Models\LedgerEntryModel;
 use Modules\Finance\Infrastructure\Models\LedgerTransactionModel;
 use Modules\Finance\Infrastructure\Models\PayoutRequestModel;
@@ -95,7 +96,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         self::assertSame(0, (int) db()->table('ledger_transactions')->where('source_key', 'payout:PO-FinSer00000000001')->countAllResults());
         // ...no ledger entries at all (the accounts were lazily created
         // inside the rolled-back boundary)...
-        self::assertSame(0, (int) db()->table('ledger_entries')->countAllResults());
+        self::assertSame(0, (int) db()->table('ledger_entries')->where('category', 'payout')->countAllResults());
         // ...and the payout request itself stays 'approved'.
         self::assertSame('approved', $this->requests->find($requestId)?->status);
     }
@@ -123,7 +124,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         // The raced request moved NOTHING under this command.
         self::assertSame(0, (int) db()->table('payout_transactions')->where('payout_request_id', $requestId)->countAllResults());
         self::assertSame(0, (int) db()->table('ledger_transactions')->where('source_key', 'payout:PO-FinSer00000000001')->countAllResults());
-        self::assertSame(0, (int) db()->table('ledger_entries')->countAllResults());
+        self::assertSame(0, (int) db()->table('ledger_entries')->where('category', 'payout')->countAllResults());
     }
 
     public function testTheHappyPathPersistsMovementLedgerRequestAndEventInOneBoundary(): void
@@ -147,6 +148,54 @@ final class ProcessPayoutSerializationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // F-05 (financial P0 wave): the processing-time overdraw guard
+    // ----------------------------------------------------------------
+
+    public function testProcessingRefusesWhenThePayableDroppedBelowTheReservations(): void
+    {
+        $requestId = $this->approvedPayout();
+
+        // A refund dropped the creator's payable below the reserved slice
+        // (4000 reserved, 2000 payable after the refund debit).
+        $accounts = new DatabaseLedgerAccountRepository(
+            model(\Modules\Finance\Infrastructure\Models\LedgerAccountModel::class),
+            $this->clock,
+        );
+        $account = $accounts->findOrCreateCreatorAccount(self::CREATOR_ID, 'USD');
+
+        db()->table('ledger_transactions')->insert([
+            'txn_ref'    => 'LT-FinSerRefund0001',
+            'kind'       => 'refund_adjustment',
+            'currency'   => 'USD',
+            'created_at' => '2026-12-23 12:05:00',
+        ]);
+        $refundTxnId = (int) db()->insertID();
+
+        db()->table('ledger_entries')->insert([
+            'ledger_transaction_id' => $refundTxnId,
+            'ledger_account_id'     => $account->id,
+            'direction'             => 'debit',
+            'category'              => 'refund',
+            'amount_minor'          => 2000,
+            'currency'              => 'USD',
+            'created_at'            => '2026-12-23 12:05:00',
+        ]);
+
+        try {
+            $this->command()->handle($requestId, 'PROV-REF-OVERDRAWN');
+
+            self::fail('The overdrawn processing must refuse.');
+        } catch (\Modules\Finance\Domain\Exceptions\PayoutOverdrawn $refused) {
+            self::assertStringContainsString('overdraw', $refused->getMessage());
+        }
+
+        // The request stays approved for ops resolution; nothing was booked.
+        self::assertSame('approved', $this->requests->find($requestId)?->status);
+        self::assertSame(0, (int) db()->table('payout_transactions')->where('payout_request_id', $requestId)->countAllResults());
+        self::assertSame(0, (int) db()->table('ledger_entries')->where('category', 'payout')->countAllResults());
+    }
+
+    // ----------------------------------------------------------------
     // Fixture helpers
     // ----------------------------------------------------------------
 
@@ -163,6 +212,35 @@ final class ProcessPayoutSerializationTest extends TestCase
             'requested',
         );
 
+        // F-05 (financial P0 wave): the processing-time revalidation
+        // requires the creator's ledger payable to cover the active
+        // reservations — the fixture seeds the earnings the request
+        // reserved against (a settlement-shaped ledger transaction with
+        // the creator's gross_sales credit line).
+        $accounts = new DatabaseLedgerAccountRepository(
+            model(\Modules\Finance\Infrastructure\Models\LedgerAccountModel::class),
+            $this->clock,
+        );
+        $account = $accounts->findOrCreateCreatorAccount(self::CREATOR_ID, 'USD');
+
+        db()->table('ledger_transactions')->insert([
+            'txn_ref'     => 'LT-FinSerPayable0001',
+            'kind'        => 'order_settlement',
+            'currency'    => 'USD',
+            'created_at'  => '2026-12-23 12:00:00',
+        ]);
+        $ledgerTxnId = (int) db()->insertID();
+
+        db()->table('ledger_entries')->insert([
+            'ledger_transaction_id' => $ledgerTxnId,
+            'ledger_account_id'    => $account->id,
+            'direction'            => 'credit',
+            'category'             => 'gross_sales',
+            'amount_minor'         => 4000,
+            'currency'             => 'USD',
+            'created_at'           => '2026-12-23 12:00:00',
+        ]);
+
         return $requestId;
     }
 
@@ -177,6 +255,7 @@ final class ProcessPayoutSerializationTest extends TestCase
                 model(LedgerEntryModel::class),
                 $this->clock,
             ),
+            new DatabaseLedgerEntryRepository(model(LedgerEntryModel::class), $this->clock),
             $outbox ?? new CapturingOutbox(),
             new NullAudit(),
             $this->clock,

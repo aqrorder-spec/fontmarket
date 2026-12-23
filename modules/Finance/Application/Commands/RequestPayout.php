@@ -19,6 +19,8 @@ use Modules\Finance\Domain\Entities\PayoutRequest;
 use Modules\Finance\Domain\Events\PayoutRequested;
 use Modules\Finance\Domain\Exceptions\InsufficientPayable;
 use Modules\Finance\Domain\Exceptions\PayoutExceedsPayable;
+use Common\Tx\AtomicTransaction;
+use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
 
 /**
  * Request a payout (FIN-004; invariants 10/13).
@@ -28,9 +30,24 @@ use Modules\Finance\Domain\Exceptions\PayoutExceedsPayable;
  * GROUP_MATRIX), so a self-request passes via permission AND ownership;
  * ops-created requests pass via the permission alone.
  *
- * Payable check (invariant 10): payable = credits - debits on the
- * creator's ledger accounts (gross - fee - refunds - adjustments -
- * previous payouts); amount > payable → PayoutExceedsPayable;
+ * F-05 (financial P0 wave) — the SERIALIZED availability boundary:
+ * available = ledger payable - active payout reservations (the SUM of
+ * every requested|approved payout of the SAME (creator_id, currency)).
+ * ONE AtomicTransaction locks the creator's ledger account row (the
+ * canonical (creator_id, currency) anchor — account_key UNIQUE
+ * 'creator:{id}:{currency}', ADR-0028), re-reads the ledger payable AND
+ * the active reservations INSIDE the boundary, enforces the bound, and
+ * writes the request row + 'finance.payout_requested' outbox event +
+ * audit row in the SAME transaction — two concurrent requests for one
+ * creator/currency can never over-reserve the payable balance.
+ *
+ * Reservation lifecycle: requested/approved stay reserved; rejected and
+ * failed RELEASE their slice (terminal — a new request re-reserves);
+ * processed CONVERTS into the completed payout ledger movement
+ * (ProcessPayout books the payout legs and the status change atomically
+ * — the same funds are never both available and being paid).
+ *
+ * amount > available → PayoutExceedsPayable;
  * amount < FinanceRules::PAYOUT_MIN_MINOR (only when > 0, TBD DEC-011) →
  * InsufficientPayable.
  *
@@ -44,6 +61,7 @@ final class RequestPayout
     public function __construct(
         private readonly PayoutRequestRepositoryInterface $payoutRequests,
         private readonly PayableQueryInterface $payableQuery,
+        private readonly LedgerAccountRepositoryInterface $accounts,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
@@ -71,12 +89,6 @@ final class RequestPayout
             throw InsufficientPayable::notPositive($amountMinor);
         }
 
-        $payable = $this->payableQuery->payableForCreator($creatorId, $currency);
-
-        if ($amountMinor > $payable) {
-            throw PayoutExceedsPayable::forAmount($amountMinor, $payable, $currency);
-        }
-
         $minimum = FinanceRules::PAYOUT_MIN_MINOR;
 
         if ($minimum > 0 && $amountMinor < $minimum) {
@@ -94,29 +106,68 @@ final class RequestPayout
             $now,
         );
 
-        $requestId = $this->payoutRequests->insert($request);
+        // F-05: the serialized availability boundary — the creator's
+        // ledger account row is the canonical (creator_id, currency)
+        // anchor; the payable + the ACTIVE reservations re-read INSIDE,
+        // the bound enforced, and the request + outbox + audit written
+        // in the SAME three-valued-commit transaction.
+        return AtomicTransaction::run(
+            'payout_requests#' . $request->payoutRef,
+            function () use ($request, $actor, $creatorId, $amountMinor, $currency, $now): PayoutView {
+                // The anchor: the creator's account row, created safely
+                // BEFORE the lock (the account is the serialization point,
+                // not the row being mutated).
+                $account = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
 
-        $this->outbox->append(new PayoutRequested(
-            $request->payoutRef,
-            $creatorId,
-            $amountMinor,
-            $currency,
-            $now,
-        ));
+                $locked = $this->accounts->lockForUpdate((int) $account->id);
 
-        $this->audit->record(
-            'finance.payout_requested',
-            'payout_request',
-            $requestId,
-            [
-                'payout_ref'   => $request->payoutRef,
-                'creator_id'    => $creatorId,
-                'amount_minor'  => $amountMinor,
-                'currency'      => $currency,
-                'requested_by'  => (int) $actor->userId,
-            ],
+                if ($locked === null || (int) $locked->creatorId !== $creatorId) {
+                    throw new \RuntimeException(sprintf(
+                        'the creator account anchor for #%d (%s) vanished mid-request.',
+                        $creatorId,
+                        $currency,
+                    ));
+                }
+
+                // Available = ledger payable - active reservations, both
+                // re-read INSIDE the boundary (a concurrent request's
+                // reservation is visible because its writer held this
+                // same anchor lock while inserting).
+                $payable   = max(0, $this->payableQuery->payableForCreator($creatorId, $currency));
+                $reserved  = $this->payoutRequests->activeReservedMinorFor($creatorId, $currency);
+                $available = $payable - $reserved;
+
+                if ($amountMinor > $available) {
+                    throw PayoutExceedsPayable::forAmount($amountMinor, max(0, $available), $currency);
+                }
+
+                $requestId = $this->payoutRequests->insert($request);
+
+                $this->outbox->append(new PayoutRequested(
+                    $request->payoutRef,
+                    $creatorId,
+                    $amountMinor,
+                    $currency,
+                    $now,
+                ));
+
+                $this->audit->record(
+                    'finance.payout_requested',
+                    'payout_request',
+                    $requestId,
+                    [
+                        'payout_ref'   => $request->payoutRef,
+                        'creator_id'    => $creatorId,
+                        'amount_minor'  => $amountMinor,
+                        'currency'      => $currency,
+                        'requested_by'  => (int) $actor->userId,
+                        'payable_minor'  => $payable,
+                        'reserved_minor' => $reserved,
+                    ],
+                );
+
+                return PayoutView::fromEntity($request, $requestId);
+            },
         );
-
-        return PayoutView::fromEntity($request, $requestId);
     }
 }

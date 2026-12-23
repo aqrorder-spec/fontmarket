@@ -50,6 +50,16 @@ interface PayoutRequestRepositoryInterface
      */
     public function lockForUpdate(int $payoutRequestId): ?PayoutRequest;
 
+    /**
+     * F-05 (financial P0 wave): the ACTIVE payout reservations of a
+     * (creator_id, currency) pair — the SUM of every request in
+     * requested|approved status (the states that can still result in
+     * money leaving the account). rejected/failed release their slice;
+     * processed converted into the completed payout ledger movement.
+     * MUST be read inside the caller's anchor-locked transaction.
+     */
+    public function activeReservedMinorFor(int $creatorId, string $currency): int;
+
     /** Creator-scoped listing (newest first). */
     public function listForCreator(int $creatorId, PageRequest $page): PageResult;
 

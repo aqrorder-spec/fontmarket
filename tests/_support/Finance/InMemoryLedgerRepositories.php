@@ -86,6 +86,16 @@ final class InMemoryLedgerRepositories implements
         ));
     }
 
+    /**
+     * F-05 lane support: no physical row lock exists in-memory — the
+     * re-read inside the caller's transaction is the whole protocol
+     * here (the Database repository takes the real InnoDB FOR UPDATE).
+     */
+    public function lockForUpdate(int $accountId): ?LedgerAccount
+    {
+        return $this->find($accountId);
+    }
+
     // ------------------------------------------------------------------
     // LedgerTransactionRepositoryInterface (append-only)
     // ------------------------------------------------------------------

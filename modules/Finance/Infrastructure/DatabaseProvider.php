@@ -163,7 +163,8 @@ final class DatabaseProvider
     {
         return new RequestPayout(
             self::payoutRequestRepository(),
-            new PayableQuery(self::ledgerEntryRepository()),
+            new PayableQuery(self::ledgerEntryRepository(), self::payoutRequestRepository()),
+            self::ledgerAccountRepository(),
             service('outbox'),
             service('auditWriter'),
             service('clock'),
@@ -186,6 +187,7 @@ final class DatabaseProvider
             self::payoutTransactionRepository(),
             self::ledgerAccountRepository(),
             self::ledgerTransactionRepository(),
+            self::ledgerEntryRepository(),
             service('outbox'),
             service('auditWriter'),
             service('clock'),

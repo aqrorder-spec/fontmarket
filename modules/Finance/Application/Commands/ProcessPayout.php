@@ -22,6 +22,7 @@ use Modules\Finance\Domain\Enums\LedgerTransactionKind;
 use Modules\Finance\Domain\Enums\PayoutRequestStatus;
 use Modules\Finance\Domain\Events\PayoutCompleted;
 use Modules\Finance\Domain\Exceptions\PayoutRequestNotFound;
+use Modules\Finance\Domain\Contracts\LedgerEntryRepositoryInterface;
 
 /**
  * Process an approved payout (FIN-005; invariant 13).
@@ -31,6 +32,16 @@ use Modules\Finance\Domain\Exceptions\PayoutRequestNotFound;
  * whole move runs inside ONE three-valued-commit boundary
  * (AtomicTransaction — audit TXN-001/FIN-001/FIN-003, wave 3):
  *
+ *   0. F-05 (financial P0 wave): the CREATOR ACCOUNT ANCHOR locks FIRST
+ *      (the same (creator_id, currency) row RequestPayout serializes
+ *      its availability boundary on — documented lock order: creator
+ *      account row, then payout request row), and the available amount
+ *      is revalidated against the canonical state before the payout is
+ *      booked: the ledger payable must still cover this request's slice
+ *      of the ACTIVE reservations — a refund/adjustment that dropped
+ *      the payable below the reserved slice refuses the processing (the
+ *      request stays approved for ops resolution), never an overdrawn
+ *      payout;
  *   1. payout_request row LOCK FOR UPDATE (a parallel worker blocks
  *      here — the settlement protocol's discipline applied to payouts);
  *   2. canonical re-read + TransitionGuard on the POST-LOCK state;
@@ -64,6 +75,7 @@ final class ProcessPayout
         private readonly PayoutTransactionRepositoryInterface $payoutTransactions,
         private readonly LedgerAccountRepositoryInterface $accounts,
         private readonly LedgerTransactionRepositoryInterface $transactions,
+        private readonly LedgerEntryRepositoryInterface $entries,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
@@ -88,6 +100,20 @@ final class ProcessPayout
         AtomicTransaction::run(
             'payout_request#' . $payoutRequestId,
             function () use ($request, $payoutRequestId, $providerRef, $now): void {
+                // (0) F-05: the creator account anchor locks FIRST (the
+                // same row RequestPayout's availability boundary holds)
+                // — the lock order is creator account, then payout request.
+                $creatorAccount = $this->accounts->findOrCreateCreatorAccount($request->creatorId, $request->currency);
+                $anchor = $this->accounts->lockForUpdate((int) $creatorAccount->id);
+
+                if ($anchor === null || (int) $anchor->creatorId !== (int) $request->creatorId) {
+                    throw new \RuntimeException(sprintf(
+                        'the creator account anchor for #%d (%s) vanished mid-processing.',
+                        $request->creatorId,
+                        $request->currency,
+                    ));
+                }
+
                 // (1) FIN-001 (wave 3): serialize on the payout request row
                 // — a parallel worker blocks until this boundary commits.
                 $locked = $this->payoutRequests->lockForUpdate($payoutRequestId);
@@ -106,6 +132,24 @@ final class ProcessPayout
                     PayoutRequestStatus::Processed->value,
                     sprintf('payout_request #%d', $payoutRequestId),
                 );
+
+                // (2b) F-05 availability revalidation: the ledger payable
+                // must still cover this request's slice of the ACTIVE
+                // reservations (refunds/adjustments may have dropped the
+                // payable since the request was accepted — processing then
+                // REFUSES (typed), the request stays approved for ops
+                // resolution; never an overdrawn payout).
+                $payableNow  = max(0, $this->entries->netMinorForCreator((int) $locked->creatorId, $locked->currency));
+                $reservedNow = $this->payoutRequests->activeReservedMinorFor((int) $locked->creatorId, $locked->currency);
+
+                if ($payableNow < $reservedNow) {
+                    throw new \Modules\Finance\Domain\Exceptions\PayoutOverdrawn(
+                        (int) $locked->creatorId,
+                        $locked->currency,
+                        $payableNow,
+                        $reservedNow,
+                    );
+                }
 
                 // (3) Outbound movement record (UNIQUE(payout_request_id)
                 // backs the double-worker race physically).

@@ -317,6 +317,55 @@ try {
                 'intakeDuplicateKeys' => $webhookEvents->intakeDuplicateKeys,
             ], 0);
         })(),
+        'payout-request' => (static function () use ($args): void {
+            // F-05 (financial P0 wave): the REAL payout request command on
+            // this child's own MySQL connection — the serialized
+            // availability boundary is what the parent races two of
+            // these against one (creator, currency) pair.
+            $creatorId = (int) ($args['creatorId'] ?? 0);
+            $actor     = new \Common\Authorization\ActorContext(
+                $creatorId,
+                'child-' . $creatorId . '@concurrency.test',
+                ['creator'],
+                ['finance.payouts.request'],
+                'payout-child-' . uniqid('', true),
+            );
+
+            $request = \Modules\Finance\Infrastructure\DatabaseProvider::requestPayout();
+
+            try {
+                $view = $request->handle(
+                    $actor,
+                    $creatorId,
+                    (int) ($args['amountMinor'] ?? 0),
+                    (string) ($args['currency'] ?? 'USD'),
+                    'concurrency child',
+                );
+
+                emit([
+                    'ok'         => true,
+                    'mode'       => 'payout-request',
+                    'status'     => $view->status,
+                    'payoutRef'  => $view->payoutRef,
+                    'amount'     => $view->amountMinor,
+                ], 0);
+            } catch (\Modules\Finance\Domain\Exceptions\PayoutExceedsPayable $refused) {
+                emit([
+                    'ok'     => true,
+                    'mode'   => 'payout-request',
+                    'status' => 'refused',
+                    'reason' => $refused->getMessage(),
+                ], 0);
+            } catch (Throwable $payoutFailure) {
+                emit([
+                    'ok'     => false,
+                    'mode'   => 'payout-request',
+                    'status' => 'error',
+                    'error'  => $payoutFailure->getMessage(),
+                    'class'  => $payoutFailure::class,
+                ], 1);
+            }
+        })(),
         'refund' => (static function () use ($args): void {
             // F-04 (financial P0 wave): the REAL manual refund command
             // driven on this child's own MySQL connection — the

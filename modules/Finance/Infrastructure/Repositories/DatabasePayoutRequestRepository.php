@@ -93,6 +93,27 @@ final class DatabasePayoutRequestRepository implements PayoutRequestRepositoryIn
         return $this->model->db->affectedRows() > 0;
     }
 
+    /**
+     * F-05 (financial P0 wave): the ACTIVE payout reservations of a
+     * (creator_id, currency) pair — requested|approved SUM (the states
+     * that can still result in money leaving the account).
+     */
+    public function activeReservedMinorFor(int $creatorId, string $currency): int
+    {
+        $row = $this->model->builder()
+            ->select('COALESCE(SUM(amount_minor), 0) AS reserved')
+            ->where('creator_id', $creatorId)
+            ->where('currency', $currency)
+            ->whereIn('status', [
+                \Modules\Finance\Domain\Enums\PayoutRequestStatus::Requested->value,
+                \Modules\Finance\Domain\Enums\PayoutRequestStatus::Approved->value,
+            ])
+            ->get()
+            ->getRowArray();
+
+        return (int) ($row['reserved'] ?? 0);
+    }
+
     public function lockForUpdate(int $payoutRequestId): ?PayoutRequest
     {
         $db = $this->model->db();

@@ -25,6 +25,21 @@ interface LedgerAccountRepositoryInterface
     public function find(int $id): ?LedgerAccount;
 
     /**
+     * F-05 (financial P0 wave): THE payout reservation anchor — the
+     * creator's ledger account row for one (creator_id, currency)
+     * (account_key UNIQUE 'creator:{id}:{currency}', ADR-0028), re-read
+     * LOCKED FOR UPDATE inside the caller's open transaction. RequestPayout
+     * and ProcessPayout lock THIS row first (the documented lock order:
+     * creator account row, then payout request row) and compute the
+     * available amount (ledger payable minus active reservations) inside
+     * the same boundary — concurrent requests can never over-reserve one
+     * creator's payable balance.
+     *
+     * MUST be called inside an open transaction.
+     */
+    public function lockForUpdate(int $accountId): ?LedgerAccount;
+
+    /**
      * Accounts of one creator (currency buckets for the payable summary).
      *
      * @return list<LedgerAccount>

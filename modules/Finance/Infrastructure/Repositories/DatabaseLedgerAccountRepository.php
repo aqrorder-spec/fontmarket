@@ -63,6 +63,33 @@ final class DatabaseLedgerAccountRepository implements LedgerAccountRepositoryIn
         return $this->insertAccount(LedgerAccount::OWNER_PLATFORM, null, $currency);
     }
 
+    /**
+     * F-05 payout reservation anchor (mirrors the attempt/transaction
+     * lock pattern): MySQL/InnoDB executes the SELECT with FOR UPDATE —
+     * RequestPayout/ProcessPayout serialize on the creator's
+     * (creator_id, currency) account row and compute the available
+     * amount inside the boundary. Non-MySQLi drivers (the SQLite test
+     * lane) take the plain in-transaction re-read.
+     */
+    public function lockForUpdate(int $accountId): ?LedgerAccount
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($accountId);
+        }
+
+        $compiled = $this->model->builder()
+            ->select('id, owner_type, creator_id, currency, created_at, updated_at')
+            ->where('id', $accountId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : LedgerAccount::fromRow($row);
+    }
+
     public function find(int $id): ?LedgerAccount
     {
         $row = $this->model->builder()

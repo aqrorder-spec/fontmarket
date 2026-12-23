@@ -78,6 +78,25 @@ final class InMemoryPayoutRepositories implements PayoutRequestRepositoryInterfa
         return true;
     }
 
+    /**
+     * F-05 (financial P0 wave): the ACTIVE payout reservations of a
+     * (creator_id, currency) pair — requested|approved SUM.
+     */
+    public function activeReservedMinorFor(int $creatorId, string $currency): int
+    {
+        $reserved = 0;
+
+        foreach ($this->requests as $request) {
+            if ((int) $request->creatorId === $creatorId
+                && $request->currency === $currency
+                && in_array($request->status, ['requested', 'approved'], true)) {
+                $reserved += (int) $request->amountMinor;
+            }
+        }
+
+        return $reserved;
+    }
+
     public function lockForUpdate(int $payoutRequestId): ?PayoutRequest
     {
         return $this->find($payoutRequestId);
