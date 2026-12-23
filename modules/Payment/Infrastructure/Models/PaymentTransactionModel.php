@@ -31,6 +31,7 @@ final class PaymentTransactionModel extends Model
     /** @var list<string> */
     protected $allowedFields = [
         'attempt_id',
+        'provider',
         'provider_txn_id',
         'provider_event_id',
         'order_id',

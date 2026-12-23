@@ -77,6 +77,7 @@ final class ProcessRefundTest extends TestCase
 
         $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: 'ftxn-refund-basis',
             providerEventId: 'evt-refund-basis',
             orderId: self::ORDER_ID,

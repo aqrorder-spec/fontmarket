@@ -11,6 +11,11 @@ use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
  * Payment transaction entity (PAY-003/PAY-004; PRD §10.7
  * payment_transactions row): a provider-confirmed money movement.
  *
+ * ADR-0028 (audit DB-PAY-001): the row carries its provider id so the
+ * UNIQUE (provider, provider_txn_id) index can anchor the provider-transaction
+ * identity per provider (the old global single-column unique over-constrained
+ * across providers and under-constrained for one).
+ *
  * Status verified/failed is set ONLY from a signature-verified webhook
  * (or a reconciliation status inquiry) whose amount and currency
  * matched the order snapshot — never from the browser redirect. The
@@ -24,6 +29,7 @@ final class PaymentTransaction
     private function __construct(
         public readonly ?int $id,
         public readonly int $attemptId,
+        public readonly string $provider,
         public readonly ?string $providerTxnId,
         public readonly ?string $providerEventId,
         public readonly int $orderId,
@@ -52,6 +58,7 @@ final class PaymentTransaction
      */
     public static function recordVerified(
         int $attemptId,
+        string $provider,
         string $providerTxnId,
         ?string $providerEventId,
         int $orderId,
@@ -62,6 +69,7 @@ final class PaymentTransaction
         return new self(
             id: null,
             attemptId: $attemptId,
+            provider: $provider,
             providerTxnId: $providerTxnId,
             providerEventId: $providerEventId,
             orderId: $orderId,
@@ -79,6 +87,7 @@ final class PaymentTransaction
      */
     public static function recordFailed(
         int $attemptId,
+        string $provider,
         string $providerTxnId,
         ?string $providerEventId,
         int $orderId,
@@ -88,6 +97,7 @@ final class PaymentTransaction
         return new self(
             id: null,
             attemptId: $attemptId,
+            provider: $provider,
             providerTxnId: $providerTxnId,
             providerEventId: $providerEventId,
             orderId: $orderId,
@@ -106,6 +116,7 @@ final class PaymentTransaction
      */
     public static function recordPending(
         int $attemptId,
+        string $provider,
         ?string $providerTxnId,
         int $orderId,
         int $amountMinor,
@@ -114,6 +125,7 @@ final class PaymentTransaction
         return new self(
             id: null,
             attemptId: $attemptId,
+            provider: $provider,
             providerTxnId: $providerTxnId,
             providerEventId: null,
             orderId: $orderId,
@@ -133,6 +145,7 @@ final class PaymentTransaction
         return new self(
             id: isset($row['id']) ? (int) $row['id'] : null,
             attemptId: (int) ($row['attempt_id'] ?? 0),
+            provider: (string) ($row['provider'] ?? ''),
             providerTxnId: isset($row['provider_txn_id']) && $row['provider_txn_id'] !== null ? (string) $row['provider_txn_id'] : null,
             providerEventId: isset($row['provider_event_id']) && $row['provider_event_id'] !== null ? (string) $row['provider_event_id'] : null,
             orderId: (int) ($row['order_id'] ?? 0),
@@ -154,6 +167,7 @@ final class PaymentTransaction
         return new self(
             $this->id,
             $this->attemptId,
+            $this->provider,
             $this->providerTxnId,
             $this->providerEventId,
             $this->orderId,
@@ -170,6 +184,7 @@ final class PaymentTransaction
     {
         return [
             'attempt_id'        => $this->attemptId,
+            'provider'          => $this->provider,
             'provider_txn_id'   => $this->providerTxnId,
             'provider_event_id' => $this->providerEventId,
             'order_id'          => $this->orderId,
@@ -186,6 +201,7 @@ final class PaymentTransaction
         return [
             'id'                => $this->id,
             'attempt_id'        => $this->attemptId,
+            'provider'          => $this->provider,
             'provider_txn_id'   => $this->providerTxnId,
             'provider_event_id' => $this->providerEventId,
             'order_id'          => $this->orderId,

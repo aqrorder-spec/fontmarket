@@ -10,9 +10,10 @@ use Modules\Payment\Domain\Entities\PaymentTransaction;
  * Payment transaction persistence (PAY-003/PAY-004/PAY-007; PRD §10.7
  * payment_transactions).
  *
- * (provider, provider_txn_id) uniqueness is enforced DOMAIN-side
- * (find-then-insert inside the caller's DB transaction) — the schema
- * carries a plain lookup key only.
+ * (provider, provider_txn_id) uniqueness is backed by the composite
+ * UNIQUE index since ADR-0028 (audit DB-PAY-001) — the domain-side
+ * find-then-insert guard stays the fast path, the index the race
+ * backstop, and the lookup is provider-scoped.
  *
  * @covers PAY-003 PAY-004 PAY-007
  */
@@ -26,8 +27,8 @@ interface PaymentTransactionRepositoryInterface
     /** The transaction recorded for an attempt (null when none exists). */
     public function findForAttempt(int $attemptId): ?PaymentTransaction;
 
-    /** Lookup by the provider transaction reference (domain-side uniqueness basis). */
-    public function findByProviderTxnId(string $providerTxnId): ?PaymentTransaction;
+    /** Provider-scoped lookup by the provider transaction reference (uniqueness basis, ADR-0028). */
+    public function findByProviderTxnId(string $provider, string $providerTxnId): ?PaymentTransaction;
 
     /** The verified transaction of an order (refund precondition, PAY-007). */
     public function findVerifiedForOrder(int $orderId): ?PaymentTransaction;

@@ -324,6 +324,7 @@ final class ProcessWebhookTest extends TestCase
 
         $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: 'ftxn-paid-1',
             providerEventId: 'evt-paid-1',
             orderId: self::ORDER_ID,
@@ -356,6 +357,7 @@ final class ProcessWebhookTest extends TestCase
 
         $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: 'ftxn-paid-2',
             providerEventId: 'evt-paid-2',
             orderId: self::ORDER_ID,

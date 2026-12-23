@@ -77,6 +77,7 @@ final class PaymentStatusQueryTest extends TestCase
 
         $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: 'ftxn-q-1',
             providerEventId: 'evt-q-1',
             orderId: 5,

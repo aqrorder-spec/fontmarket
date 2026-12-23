@@ -309,7 +309,7 @@ final class ProcessWebhook
 
         if ($existingTxn === null) {
             // Domain-side (provider, provider_txn_id) uniqueness guard.
-            $held = $this->transactions->findByProviderTxnId($event->providerTxnId);
+            $held = $this->transactions->findByProviderTxnId($attempt->provider, $event->providerTxnId);
 
             if ($held !== null) {
                 log_message(
@@ -401,6 +401,7 @@ final class ProcessWebhook
                 $transactionId = $this->transactions->insert(
                     PaymentTransaction::recordFailed(
                         attemptId: (int) $attempt->id,
+                        provider: $attempt->provider,
                         providerTxnId: $event->providerTxnId,
                         providerEventId: $event->providerEventId,
                         orderId: $orderId,

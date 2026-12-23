@@ -20,17 +20,18 @@ use Modules\Payment\Infrastructure\Models\PaymentTransactionModel;
  * application command. created_at is stamped from the Clock
  * (insert-only child model).
  *
- * The table carries no provider column: the (provider, provider_txn_id)
- * uniqueness is enforced DOMAIN-side in ProcessWebhook — the
- * findByProviderTxnId lookup here is its physical basis (plain KEY on
- * provider_txn_id; provider is derivable through the attempt).
+ * The row carries its provider since ADR-0028 (audit DB-PAY-001): the
+ * composite UNIQUE (provider, provider_txn_id) backs the identity per
+ * provider; the provider-scoped findByProviderTxnId lookup is its
+ * physical basis (and the attempt row remains the canonical provider
+ * source for inserts).
  *
  * @covers PAY-003 PAY-004 PAY-007
  */
 final class DatabasePaymentTransactionRepository implements PaymentTransactionRepositoryInterface
 {
     /** Entity-hydration projection (full row). */
-    private const PROJECTION = 'id, attempt_id, provider_txn_id, provider_event_id, order_id, '
+    private const PROJECTION = 'id, attempt_id, provider, provider_txn_id, provider_event_id, order_id, '
         . 'amount_minor, currency, status, verified_at, created_at';
 
     public function __construct(
@@ -69,11 +70,12 @@ final class DatabasePaymentTransactionRepository implements PaymentTransactionRe
         );
     }
 
-    public function findByProviderTxnId(string $providerTxnId): ?PaymentTransaction
+    public function findByProviderTxnId(string $provider, string $providerTxnId): ?PaymentTransaction
     {
         return $this->hydrate(
             $this->builder()
                 ->select(self::PROJECTION)
+                ->where('provider', $provider)
                 ->where('provider_txn_id', $providerTxnId)
                 ->orderBy('id', 'DESC')
                 ->limit(1)

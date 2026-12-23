@@ -122,7 +122,7 @@ final class SettlePaymentSucceeded
             if ($existing === null) {
                 // Domain-side provider-transaction identity guard (the
                 // schema UNIQUE provider_txn_id backs it under races).
-                $held = $this->transactions->findByProviderTxnId($providerTxnId);
+                $held = $this->transactions->findByProviderTxnId($attempt->provider, $providerTxnId);
 
                 if ($held !== null) {
                     // The provider transaction settled ANOTHER attempt (or
@@ -135,6 +135,7 @@ final class SettlePaymentSucceeded
                 $transactionId = $this->transactions->insert(
                     PaymentTransaction::recordVerified(
                         attemptId: $attemptId,
+                        provider: $attempt->provider,
                         providerTxnId: $providerTxnId,
                         providerEventId: $providerEventId,
                         orderId: $orderId,

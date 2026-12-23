@@ -100,7 +100,7 @@ final class PaymentTablesMigrationTest extends TestCase
     {
         $expected = [
             'payment_attempts'      => ['id', 'attempt_ref', 'order_id', 'provider', 'amount_minor', 'currency', 'status', 'redirect_url', 'return_url', 'cancel_url', 'idempotency_key', 'created_at', 'updated_at', 'expires_at'],
-            'payment_transactions' => ['id', 'attempt_id', 'provider_txn_id', 'provider_event_id', 'order_id', 'amount_minor', 'currency', 'status', 'verified_at', 'created_at'],
+            'payment_transactions' => ['id', 'attempt_id', 'provider', 'provider_txn_id', 'provider_event_id', 'order_id', 'amount_minor', 'currency', 'status', 'verified_at', 'created_at'],
             'payment_webhook_events' => ['id', 'provider', 'provider_event_id', 'event_type', 'payload_redacted', 'signature_valid', 'received_at', 'processed_at'],
             'refunds'              => ['id', 'refund_ref', 'payment_transaction_id', 'order_id', 'amount_minor', 'currency', 'reason', 'status', 'provider_refund_id', 'actor_id', 'created_at', 'updated_at', 'processed_at'],
         ];
@@ -210,6 +210,7 @@ final class PaymentTablesMigrationTest extends TestCase
 
         $transactionId = $this->transactions->insert(PaymentTransaction::recordPending(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: null,
             orderId: $this->orderId,
             amountMinor: 4500,
@@ -224,7 +225,7 @@ final class PaymentTablesMigrationTest extends TestCase
         $this->assertSame('ftxn-int-1', $stored->providerTxnId);
         $this->assertSame('2026-12-18 12:05:00', $stored->verifiedAt);
 
-        $this->assertSame($transactionId, $this->transactions->findByProviderTxnId('ftxn-int-1')->id);
+        $this->assertSame($transactionId, $this->transactions->findByProviderTxnId('fake', 'ftxn-int-1')->id);
         $this->assertSame($transactionId, $this->transactions->findForAttempt($attemptId)->id);
         $this->assertSame($transactionId, $this->transactions->findVerifiedForOrder($this->orderId)->id);
         $this->assertSame($transactionId, $this->transactions->findVerifiedForAttempt($attemptId)->id);
@@ -234,7 +235,7 @@ final class PaymentTablesMigrationTest extends TestCase
     {
         $attemptId    = PaymentTestDatabase::attempt($this->orderId, 'pay-int-txn-2');
         $transactionId = $this->transactions->insert(PaymentTransaction::recordPending(
-            $attemptId, null, $this->orderId, 4500, 'USD',
+            $attemptId, 'fake', null, $this->orderId, 4500, 'USD',
         ));
 
         $this->transactions->markFailed($transactionId);

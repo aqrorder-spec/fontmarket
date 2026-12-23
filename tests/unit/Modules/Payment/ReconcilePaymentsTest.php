@@ -242,6 +242,7 @@ final class ReconcilePaymentsTest extends TestCase
 
         $this->transactions->insert(\Modules\Payment\Domain\Entities\PaymentTransaction::recordVerified(
             attemptId: $attemptId,
+            provider: 'fake',
             providerTxnId: 'CAPTURE-EARLIER',
             providerEventId: 'WH-EARLIER-1',
             orderId: self::ORDER_ID,

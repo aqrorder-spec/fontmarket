@@ -169,6 +169,7 @@ final class PaymentTestDatabase
     {
         db()->table('payment_transactions')->insert(array_merge([
             'attempt_id'       => $attemptId,
+            'provider'         => 'fake',
             'provider_txn_id'  => 'ftxn-' . self::opaque22('txn' . $attemptId . random_int(0, PHP_INT_MAX)),
             'provider_event_id' => null,
             'order_id'          => $orderId,

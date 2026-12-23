@@ -58,10 +58,10 @@ final class InMemoryPaymentTransactionRepository implements PaymentTransactionRe
         return $latest;
     }
 
-    public function findByProviderTxnId(string $providerTxnId): ?PaymentTransaction
+    public function findByProviderTxnId(string $provider, string $providerTxnId): ?PaymentTransaction
     {
         foreach ($this->rows as $transaction) {
-            if ($transaction->providerTxnId === $providerTxnId) {
+            if ($transaction->provider === $provider && $transaction->providerTxnId === $providerTxnId) {
                 return $transaction;
             }
         }
