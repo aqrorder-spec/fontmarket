@@ -8,6 +8,7 @@ use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
 use Modules\Payment\Domain\Entities\PaymentAttempt;
 use Modules\Payment\Domain\Entities\PaymentTransaction;
+use Modules\Payment\Domain\Entities\PaymentWebhookEvent;
 use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
 use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
 use Modules\Payment\Domain\Enums\RefundStatus;
@@ -423,5 +424,194 @@ final class ProcessWebhookTest extends TestCase
         $this->assertCount(1, $this->refunds->rows, 'The over-bound refund webhook books NO refund row.');
         $this->assertSame([], $this->orderStatus->partiallyRefundedOrderIds());
         $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds());
+    }
+
+    // ----------------------------------------------------------------
+    // Serialization locks (PAY-003 / PAY-006, wave 3)
+    // ----------------------------------------------------------------
+
+    public function testAFailedWebhookRechecksTheCanonicalAttemptStateAfterTheLock(): void
+    {
+        $attemptId = $this->openAttempt();
+
+        // PAY-003: a parallel failure delivery commits BETWEEN this
+        // request's pre-checks and its attempt-row lock — the hook fires
+        // at the lock boundary (the parallel writer's commit landing),
+        // and the canonical re-read after the lock sees the attempt
+        // already FAILED, closing as processed WITHOUT a second write.
+        $repository = $this->attempts;
+        $repository->onLockHook = static function () use ($repository, $attemptId): void {
+            $repository->updateStatus($attemptId, PaymentAttemptStatus::FAILED);
+        };
+
+        $webhook = $this->webhook(['event_kind' => 'payment_failed', 'transaction_id' => 'ftxn-bad-lock-1']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed, 'The raced delivery closes processed — the effect is in place.');
+        $this->assertSame(PaymentAttemptStatus::FAILED, $this->attempts->find($attemptId)?->status);
+
+        // ZERO second-side writes: no failed transaction row was inserted
+        // by this request, no payment.failed event re-emitted.
+        $this->assertNull($this->transactions->findForAttempt($attemptId));
+        $this->assertSame([], $this->outbox->eventNames());
+        $this->assertSame([], $this->orderStatus->failedOrderIds());
+    }
+
+    public function testTheFailedPathLocksTheWebhookRowAndRechecksProcessedAt(): void
+    {
+        $this->openAttempt();
+
+        // PAY-006: the parallel delivery's processed_at stamp lands
+        // exactly while this request waits on the webhook-row lock — the
+        // post-lock re-check closes the request as a duplicate with ZERO
+        // effects re-run.
+        $webhookEvents = $this->webhookEvents;
+        $this->webhookEvents->onLockHook = static function (int $id) use ($webhookEvents): void {
+            $webhookEvents->markProcessed($id, '2026-12-18 12:00:01');
+        };
+
+        $webhook = $this->webhook(['event_kind' => 'payment_failed', 'transaction_id' => 'ftxn-bad-lock-2']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertTrue($outcome->duplicate);
+        $this->assertSame([], $this->outbox->eventNames());
+        $this->assertSame([], $this->orderStatus->failedOrderIds());
+    }
+
+    public function testTheRefundLaneLocksTheWebhookRowAndRechecksProcessedAt(): void
+    {
+        $attemptId = $this->openAttempt();
+
+        $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'fake',
+            providerTxnId: 'ftxn-paid-lock-r',
+            providerEventId: 'evt-paid-lock-r',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+
+        // PAY-006: the duplicate-refund-webhook race — the parallel
+        // delivery's processed_at stamp lands while this request holds
+        // the lock boundary; the post-lock re-check closes duplicate with
+        // NO refund row, NO order mutation, NO event.
+        $webhookEvents = $this->webhookEvents;
+        $this->webhookEvents->onLockHook = static function (int $id) use ($webhookEvents): void {
+            $webhookEvents->markProcessed($id, '2026-12-18 12:00:01');
+        };
+
+        $webhook = $this->webhook([
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-lock-r',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertTrue($outcome->duplicate);
+        $this->assertSame([], $this->refunds->rows, 'The raced refund webhook books NO refund row.');
+        $this->assertSame([], $this->outbox->eventNames());
+        $this->assertSame([], $this->orderStatus->partiallyRefundedOrderIds());
+    }
+
+    public function testTheIntakeCatchPathRechecksProcessedAtBeforeDispatching(): void
+    {
+        $attemptId = $this->openAttempt();
+
+        $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'fake',
+            providerTxnId: 'ftxn-paid-catch',
+            providerEventId: 'evt-paid-catch',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+
+        // PAY-006 (the audit's exact sentence): the SECOND delivery's
+        // insert fails on the UNIQUE provider_event_id anchor (the
+        // parallel delivery committed first) and the re-read canonical
+        // row is ALREADY dispositioned — the request returns duplicate
+        // and NEVER runs the dispatch.
+        // 1) stage the parallel delivery's dispositioned row
+        $this->webhookEvents->insert(PaymentWebhookEvent::received(
+            'fake',
+            'evt-catch-1',
+            'refund_processed',
+            '{}',
+            true,
+            '2026-12-18 12:00:00',
+        ));
+        $this->webhookEvents->markProcessed(1, '2026-12-18 12:00:01');
+
+        // 2) this delivery: early read misses (the parallel delivery had
+        // not committed yet), the insert hits the unique, the canonical
+        // re-read carries the stamp.
+        $this->webhookEvents->missNextFindByProviderEventId = true;
+        $this->webhookEvents->failNextInsert = true;
+
+        $webhook = $this->webhook([
+            'event_id'      => 'evt-catch-1',
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-catch',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertTrue($outcome->duplicate, 'The catch path re-checks processed_at — duplicate, never dispatched.');
+        $this->assertSame([], $this->refunds->rows, 'The dispatch never ran — no refund row.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    public function testTheRefundMovementReplayResolvesToTheRecordedRow(): void
+    {
+        $attemptId = $this->openAttempt();
+
+        $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'fake',
+            providerTxnId: 'ftxn-paid-replay',
+            providerEventId: 'evt-paid-replay',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+
+        // First delivery records the refund movement.
+        $first = $this->webhook([
+            'event_id'      => 'evt-replay-1',
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-replay',
+            'amount_minor' => 1000,
+        ]);
+
+        $this->command()->handle('fake', $first['headers'], $first['rawBody']);
+        $this->assertCount(1, $this->refunds->rows);
+
+        // Second delivery: a DIFFERENT provider event id reporting the
+        // SAME provider refund movement (the composite-unique race) —
+        // resolves to the recorded row, no second movement.
+        $second = $this->webhook([
+            'event_id'      => 'evt-replay-2',
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-replay',
+            'amount_minor' => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $second['headers'], $second['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertCount(1, $this->refunds->rows, 'No second refund movement for one provider refund id.');
+        $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames());
     }
 }

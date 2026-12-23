@@ -115,8 +115,17 @@ final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepository
      * protocol here; the Database repository takes the real InnoDB
      * FOR UPDATE lock.
      */
+    /** PAY-003 lane support: fires between "lock" and the returned
+     * re-read — simulating a parallel writer's commit landing exactly at
+     * the lock boundary. @var Closure|null id => void */
+    public $onLockHook = null;
+
     public function lockForUpdate(int $attemptId): ?PaymentAttempt
     {
+        if ($this->onLockHook !== null) {
+            ($this->onLockHook)($attemptId);
+        }
+
         return $this->find($attemptId);
     }
 

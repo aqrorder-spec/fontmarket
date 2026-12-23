@@ -33,6 +33,16 @@ interface RefundRepositoryInterface
     /** By public 'RF-...' reference. */
     public function findByReference(string $refundRef): ?Refund;
 
+    /**
+     * By the provider-side refund identity (the composite UNIQUE
+     * (provider, provider_refund_id) anchor — audit PAY-006, wave 3):
+     * the row previously recorded for a provider refund movement, null
+     * when this movement is fresh. A webhook replay carrying a DIFFERENT
+     * provider_event id for an already-recorded refund resolves here
+     * instead of racing the insert.
+     */
+    public function findByProviderRefundId(string $provider, string $providerRefundId): ?Refund;
+
     /** @return list<Refund> refund history for one order */
     public function listForOrder(int $orderId): array;
 

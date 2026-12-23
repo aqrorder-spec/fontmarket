@@ -31,6 +31,7 @@ use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Events\PaymentFailed;
 use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Common\Tx\AtomicTransaction;
 use Throwable;
 
 /**
@@ -136,6 +137,9 @@ final class ProcessWebhook
         // concurrent delivery of the SAME event racing the insert hits
         // the UNIQUE provider_event_id anchor: re-read the canonical row
         // and follow the same resume path — never a raw DB error (F-10).
+        // PAY-006 (wave 3): the re-read row may ALREADY be dispositioned —
+        // the parallel delivery committed between our first read and
+        // this re-read — so processed_at is RE-CHECKED before any dispatch.
         $webhookEventId = $existing !== null ? (int) $existing->id : null;
 
         if ($webhookEventId === null) {
@@ -153,6 +157,14 @@ final class ProcessWebhook
 
                 if ($canonical === null) {
                     throw $intakeFailure;
+                }
+
+                // PAY-006: the canonical row is the SAME event — and if it
+                // is already dispositioned, the parallel delivery carried
+                // the business effect; this request is a duplicate and
+                // must NEVER re-run the dispatch.
+                if ($canonical->processedAt !== null) {
+                    return WebhookOutcome::duplicate($event->eventKind, $event->orderReference);
                 }
 
                 $webhookEventId = (int) $canonical->id;
@@ -392,91 +404,135 @@ final class ProcessWebhook
             return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
         }
 
-        $db = db_connect();
-        $db->transBegin();
+        // PAY-003 (wave 3): the failed path now serializes EXACTLY like
+        // the settlement protocol — webhook-row lock (PAY-006) + attempt-row
+        // lock + canonical state re-read AFTER the lock, all inside ONE
+        // three-valued-commit boundary (AtomicTransaction).
+        return AtomicTransaction::run(
+            'payment_webhook_events#' . $webhookEventId,
+            function () use ($webhookEventId, $event, $orderId, $attempt): WebhookOutcome {
+                // (a) Webhook-row serialization (PAY-006): a parallel
+                // delivery of this event that already dispositioned it
+                // lands here as a duplicate — ZERO effects re-run.
+                $lockedEvent = $this->webhookEvents->lockForUpdate($webhookEventId);
 
-        try {
-            // Failed transaction row (or pending -> failed transition).
-            if ($existingTxn === null) {
-                $transactionId = $this->transactions->insert(
-                    PaymentTransaction::recordFailed(
-                        attemptId: (int) $attempt->id,
-                        provider: $attempt->provider,
-                        providerTxnId: $event->providerTxnId,
-                        providerEventId: $event->providerEventId,
-                        orderId: $orderId,
-                        amountMinor: $event->amountMinor,
-                        currency: $event->currency,
-                    ),
-                );
-            } else {
+                if ($lockedEvent !== null && $lockedEvent->processedAt !== null) {
+                    return WebhookOutcome::duplicate($event->eventKind, $event->orderReference);
+                }
+
+                // (b) Attempt-row serialization (PAY-003): concurrent
+                // failure/success writers block here until the first
+                // boundary commits; the re-read is the canonical state.
+                $locked = $this->attempts->lockForUpdate((int) $attempt->id);
+
+                if ($locked === null) {
+                    throw new \RuntimeException(sprintf(
+                        'payment_attempts#%d vanished between scan and failure processing.',
+                        (int) $attempt->id,
+                    ));
+                }
+
+                // Canonical transaction re-read AFTER the lock: a racing
+                // settlement may have verified the payment while we scanned.
+                $canonicalTxn = $this->transactions->findForAttempt((int) $locked->id);
+
+                if ($canonicalTxn !== null && $canonicalTxn->status === PaymentTransactionStatus::VERIFIED) {
+                    log_message(
+                        'error',
+                        '[payment] payment_failed webhook raced a verified settlement for attempt #{attemptId} (event {eventId} recorded only).',
+                        ['attemptId' => $locked->id, 'eventId' => $event->providerEventId],
+                    );
+
+                    $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+                    return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
+                }
+
+                // (c) Attempt: initiated|redirected -> failed (terminal); a
+                // parallel failure delivery that already applied the move
+                // closes as processed (the effect is in place — no second
+                // write, no 5xx redelivery churn).
+                if ($locked->status === PaymentAttemptStatus::FAILED) {
+                    $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+                    return WebhookOutcome::processed($event->eventKind, $event->orderReference);
+                }
+
                 TransitionGuard::assert(
-                    $existingTxn->statusValue(),
-                    PaymentTransactionStatus::FAILED->value,
-                    PaymentTransactionStatus::MAP,
-                    'payment_transactions#' . (string) $existingTxn->id,
+                    $locked->statusValue(),
+                    PaymentAttemptStatus::FAILED->value,
+                    PaymentAttemptStatus::MAP,
+                    'payment_attempts#' . (string) $locked->id,
                 );
 
-                $this->transactions->markFailed((int) $existingTxn->id);
+                // Failed transaction row (or pending -> failed transition).
+                if ($canonicalTxn === null) {
+                    $transactionId = $this->transactions->insert(
+                        PaymentTransaction::recordFailed(
+                            attemptId: (int) $locked->id,
+                            provider: $locked->provider,
+                            providerTxnId: $event->providerTxnId,
+                            providerEventId: $event->providerEventId,
+                            orderId: $orderId,
+                            amountMinor: $event->amountMinor,
+                            currency: $event->currency,
+                        ),
+                    );
+                } else {
+                    TransitionGuard::assert(
+                        $canonicalTxn->statusValue(),
+                        PaymentTransactionStatus::FAILED->value,
+                        PaymentTransactionStatus::MAP,
+                        'payment_transactions#' . (string) $canonicalTxn->id,
+                    );
 
-                $transactionId = (int) $existingTxn->id;
-            }
+                    $this->transactions->markFailed((int) $canonicalTxn->id);
 
-            // Attempt: initiated|redirected -> failed (terminal).
-            TransitionGuard::assert(
-                $attempt->statusValue(),
-                PaymentAttemptStatus::FAILED->value,
-                PaymentAttemptStatus::MAP,
-                'payment_attempts#' . (string) $attempt->id,
-            );
+                    $transactionId = (int) $canonicalTxn->id;
+                }
 
-            $this->attempts->updateStatus((int) $attempt->id, PaymentAttemptStatus::FAILED);
+                $this->attempts->updateStatus((int) $locked->id, PaymentAttemptStatus::FAILED);
 
-            // Order: pending_payment -> payment_failed (the failed attempt
-            // ends the order's payment window) — same transaction.
-            try {
-                $this->orderStatus->markPaymentFailed($orderId, 'provider reported payment_failed');
-            } catch (InvalidTransitionException $exception) {
-                log_message(
-                    'info',
-                    '[payment] order #{id} already past pending_payment ({msg}); failure recorded on the payment side only.',
-                    ['id' => $orderId, 'msg' => $exception->getMessage()],
+                // Order: pending_payment -> payment_failed (the failed
+                // attempt ends the order's payment window) — same boundary.
+                try {
+                    $this->orderStatus->markPaymentFailed($orderId, 'provider reported payment_failed');
+                } catch (InvalidTransitionException $exception) {
+                    log_message(
+                        'info',
+                        '[payment] order #{id} already past pending_payment ({msg}); failure recorded on the payment side only.',
+                        ['id' => $orderId, 'msg' => $exception->getMessage()],
+                    );
+                }
+
+                $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+                $this->outbox->append(new PaymentFailed(
+                    $orderId,
+                    $locked->attemptRef,
+                    $locked->provider,
+                    $event->amountMinor,
+                    $event->currency,
+                    $this->clock->now(),
+                ));
+
+                $this->audit->record(
+                    'payment.verified_failed',
+                    'payment_transaction',
+                    $transactionId,
+                    [
+                        'order_id'          => $orderId,
+                        'attempt_ref'       => $locked->attemptRef,
+                        'provider_txn_id'   => $event->providerTxnId,
+                        'provider_event_id' => $event->providerEventId,
+                        'amount_minor'      => $event->amountMinor,
+                        'currency'          => $event->currency,
+                    ],
                 );
-            }
 
-            $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
-
-            $this->outbox->append(new PaymentFailed(
-                $orderId,
-                $attempt->attemptRef,
-                $attempt->provider,
-                $event->amountMinor,
-                $event->currency,
-                $this->clock->now(),
-            ));
-
-            $this->audit->record(
-                'payment.verified_failed',
-                'payment_transaction',
-                $transactionId,
-                [
-                    'order_id'          => $orderId,
-                    'attempt_ref'       => $attempt->attemptRef,
-                    'provider_txn_id'   => $event->providerTxnId,
-                    'provider_event_id' => $event->providerEventId,
-                    'amount_minor'      => $event->amountMinor,
-                    'currency'          => $event->currency,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
-
-            throw $failure;
-        }
-
-        return WebhookOutcome::processed($event->eventKind, $event->orderReference);
+                return WebhookOutcome::processed($event->eventKind, $event->orderReference);
+            },
+        );
     }
 
     // ------------------------------------------------------------------
@@ -503,113 +559,143 @@ final class ProcessWebhook
             return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
         }
 
-        // The refund is a SEPARATE movement (PAY-007): own row, own
-        // reference; the verified transaction is never rewritten. The
-        // provider is the transaction's (PAY-002 wave 3 namespacing) and
-        // the CUMULATIVE bound mirrors the manual-refund command's.
-        $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+        // PAY-006/PAY-002 (wave 3): the refund lane runs inside ONE
+        // three-valued-commit boundary — webhook-row lock (serializes a
+        // parallel delivery of the SAME event), movement-replay pre-check
+        // (the composite UNIQUE (provider, provider_refund_id) backs it
+        // physically), and the cumulative refund bound, all against the
+        // canonical state.
+        return AtomicTransaction::run(
+            'payment_webhook_events#' . $webhookEventId,
+            function () use ($webhookEventId, $event, $orderId, $paidTotalMinor, $transaction): WebhookOutcome {
+                // (a) Webhook-row serialization (PAY-006): a parallel
+                // delivery of this event that already dispositioned it
+                // lands here as a duplicate — ZERO effects re-run.
+                $lockedEvent = $this->webhookEvents->lockForUpdate($webhookEventId);
 
-        if ($event->amountMinor + $refundedMinor > $paidTotalMinor) {
-            // Over-refund webhook (a provider-side anomaly or a replay
-            // racing a manual refund): recorded only, NO state change —
-            // over-refunding stays impossible by construction (PAY-002).
-            log_message(
-                'error',
-                '[payment] refund_processed webhook for order #{id} exceeds the unrefunded remainder '
-                . '(reported {amount}, already refunded {refunded}, paid {paid}); event {eventId} recorded only.',
-                [
-                    'id'       => $orderId,
-                    'amount'   => $event->amountMinor,
-                    'refunded' => $refundedMinor,
-                    'paid'     => $paidTotalMinor,
-                    'eventId'  => $event->providerEventId,
-                ],
-            );
-
-            $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
-
-            return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
-        }
-
-        $refund = Refund::request(
-            refundRef: 'RF-' . OpaqueId::generate(),
-            paymentTransactionId: (int) $transaction->id,
-            orderId: $orderId,
-            amountMinor: $event->amountMinor,
-            currency: $event->currency,
-            provider: $transaction->provider,
-            reason: self::REFUND_REASON,
-            actorId: null,
-        );
-
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
-            $refundId = $this->refunds->insert($refund);
-
-            // requested -> processed (provider-confirmed money movement).
-            TransitionGuard::assert(
-                RefundStatus::REQUESTED->value,
-                RefundStatus::PROCESSED->value,
-                RefundStatus::MAP,
-                'refunds#' . (string) $refundId,
-            );
-
-            $this->refunds->updateStatus(
-                $refundId,
-                RefundStatus::PROCESSED,
-                $event->providerTxnId,
-                $this->clock->nowString(),
-            );
-
-            // Order side: full refund closes the flow, partial keeps it
-            // open (PRD §6.6); already-refunded orders log and skip.
-            try {
-                if ($event->amountMinor >= $paidTotalMinor) {
-                    $this->orderStatus->markRefundFull($orderId, self::REFUND_REASON);
-                } else {
-                    $this->orderStatus->markRefundPartial($orderId, self::REFUND_REASON);
+                if ($lockedEvent !== null && $lockedEvent->processedAt !== null) {
+                    return WebhookOutcome::duplicate($event->eventKind, $event->orderReference);
                 }
-            } catch (InvalidTransitionException $exception) {
-                log_message(
-                    'info',
-                    '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
-                    ['id' => $orderId, 'msg' => $exception->getMessage()],
+
+                // (b) Movement replay pre-check (PAY-006): a DIFFERENT
+                // provider event id reporting the SAME provider refund
+                // movement resolves to the row already recorded — the
+                // composite unique holds it physically under a true race.
+                $recorded = $this->refunds->findByProviderRefundId($transaction->provider, $event->providerTxnId);
+
+                if ($recorded !== null) {
+                    log_message(
+                        'info',
+                        '[payment] refund movement "{refund}" already recorded for order #{id} (event {eventId} recorded only).',
+                        ['refund' => $event->providerTxnId, 'id' => $orderId, 'eventId' => $event->providerEventId],
+                    );
+
+                    $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+                    return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
+                }
+
+                // (c) CUMULATIVE bound (PAY-002, wave 3): the reservation
+                // model — the new refund must fit the unrefunded remainder.
+                $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+
+                if ($event->amountMinor + $refundedMinor > $paidTotalMinor) {
+                    // Over-refund webhook (a provider-side anomaly or a
+                    // replay racing a manual refund): recorded only, NO
+                    // state change — over-refunding stays impossible by
+                    // construction.
+                    log_message(
+                        'error',
+                        '[payment] refund_processed webhook for order #{id} exceeds the unrefunded remainder '
+                        . '(reported {amount}, already refunded {refunded}, paid {paid}); event {eventId} recorded only.',
+                        [
+                            'id'       => $orderId,
+                            'amount'   => $event->amountMinor,
+                            'refunded' => $refundedMinor,
+                            'paid'     => $paidTotalMinor,
+                            'eventId'  => $event->providerEventId,
+                        ],
+                    );
+
+                    $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+                    return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
+                }
+
+                // The refund is a SEPARATE movement (PAY-007): own row, own
+                // reference; the verified transaction is never rewritten.
+                // The provider is the transaction's (PAY-002 wave 3
+                // namespacing).
+                $refund = Refund::request(
+                    refundRef: 'RF-' . OpaqueId::generate(),
+                    paymentTransactionId: (int) $transaction->id,
+                    orderId: $orderId,
+                    amountMinor: $event->amountMinor,
+                    currency: $event->currency,
+                    provider: $transaction->provider,
+                    reason: self::REFUND_REASON,
+                    actorId: null,
                 );
-            }
 
-            $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+                $refundId = $this->refunds->insert($refund);
 
-            $this->outbox->append(new RefundProcessed(
-                $refund->refundRef,
-                $orderId,
-                $event->amountMinor,
-                $event->currency,
-                $this->clock->now(),
-            ));
+                // requested -> processed (provider-confirmed money movement).
+                TransitionGuard::assert(
+                    RefundStatus::REQUESTED->value,
+                    RefundStatus::PROCESSED->value,
+                    RefundStatus::MAP,
+                    'refunds#' . (string) $refundId,
+                );
 
-            $this->audit->record(
-                'finance.refund_processed',
-                'refund',
-                $refundId,
-                [
-                    'refund_ref'    => $refund->refundRef,
-                    'order_id'      => $orderId,
-                    'amount_minor'  => $event->amountMinor,
-                    'currency'      => $event->currency,
-                    'provider_txn_id' => $event->providerTxnId,
-                ],
-            );
+                $this->refunds->updateStatus(
+                    $refundId,
+                    RefundStatus::PROCESSED,
+                    $event->providerTxnId,
+                    $this->clock->nowString(),
+                );
 
-            $db->transCommit();
-        } catch (Throwable $failure) {
-            $db->transRollback();
+                // Order side: full refund closes the flow, partial keeps it
+                // open (PRD §6.6); already-refunded orders log and skip.
+                try {
+                    if ($event->amountMinor >= $paidTotalMinor) {
+                        $this->orderStatus->markRefundFull($orderId, self::REFUND_REASON);
+                    } else {
+                        $this->orderStatus->markRefundPartial($orderId, self::REFUND_REASON);
+                    }
+                } catch (InvalidTransitionException $exception) {
+                    log_message(
+                        'info',
+                        '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
+                        ['id' => $orderId, 'msg' => $exception->getMessage()],
+                    );
+                }
 
-            throw $failure;
-        }
+                $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
 
-        return WebhookOutcome::processed($event->eventKind, $event->orderReference);
+                $this->outbox->append(new RefundProcessed(
+                    $refund->refundRef,
+                    $orderId,
+                    $event->amountMinor,
+                    $event->currency,
+                    $this->clock->now(),
+                ));
+
+                $this->audit->record(
+                    'finance.refund_processed',
+                    'refund',
+                    $refundId,
+                    [
+                        'refund_ref'    => $refund->refundRef,
+                        'order_id'      => $orderId,
+                        'amount_minor'  => $event->amountMinor,
+                        'currency'      => $event->currency,
+                        'provider_txn_id' => $event->providerTxnId,
+                    ],
+                );
+
+                return WebhookOutcome::processed($event->eventKind, $event->orderReference);
+            },
+        );
     }
 
     // ------------------------------------------------------------------

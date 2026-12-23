@@ -57,6 +57,19 @@ final class DatabaseRefundRepository implements RefundRepositoryInterface
         );
     }
 
+    public function findByProviderRefundId(string $provider, string $providerRefundId): ?Refund
+    {
+        return $this->hydrate(
+            $this->builder()
+                ->select(self::PROJECTION)
+                ->where('provider', $provider)
+                ->where('provider_refund_id', $providerRefundId)
+                ->limit(1)
+                ->get()
+                ->getRowArray(),
+        );
+    }
+
     /** @return list<Refund> */
     public function listForOrder(int $orderId): array
     {

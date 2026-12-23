@@ -36,4 +36,18 @@ interface PaymentWebhookEventRepositoryInterface
      * no-op) has been committed; re-deliveries short-circuit on it.
      */
     public function markProcessed(int $webhookEventId, string $processedAt): void;
+
+    /**
+     * Webhook-row serialization point (audit PAY-006, wave 3): re-read
+     * the event row LOCKED FOR UPDATE inside the CALLER'S open database
+     * transaction. On MySQL/InnoDB a parallel delivery of the SAME
+     * event blocks here until the first request commits, making the
+     * post-lock processed_at re-check race-free; the SQLite lane
+     * degrades to a plain re-read inside the caller's transaction
+     * (storage-level serialization already holds there).
+     *
+     * MUST be called inside an open transaction; returns null when the
+     * row vanished.
+     */
+    public function lockForUpdate(int $webhookEventId): ?PaymentWebhookEvent;
 }

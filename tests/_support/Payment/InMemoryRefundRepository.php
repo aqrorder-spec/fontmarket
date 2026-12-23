@@ -51,6 +51,17 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         return null;
     }
 
+    public function findByProviderRefundId(string $provider, string $providerRefundId): ?Refund
+    {
+        foreach ($this->rows as $refund) {
+            if ($refund->provider === $provider && $refund->providerRefundId === $providerRefundId) {
+                return $refund;
+            }
+        }
+
+        return null;
+    }
+
     /** @return list<Refund> */
     public function listForOrder(int $orderId): array
     {
