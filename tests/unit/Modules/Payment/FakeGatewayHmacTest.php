@@ -189,4 +189,63 @@ final class FakeGatewayHmacTest extends TestCase
         $this->assertSame(4500, $status->amountMinor);
         $this->assertSame('USD', $status->currency);
     }
+
+    // ------------------------------------------------------------------
+    // ADR-0027 (audit PAY-004): the dev-secret default exists ONLY
+    // outside production — under production an unset webhook secret is a
+    // hard failure, never a silently-known public HMAC key.
+    // ------------------------------------------------------------------
+
+    public function testUnsetSecretRefusesToFallBackToDevSecretUnderProduction(): void
+    {
+        self::setEnvironment('production');
+        self::clearSecretEnv();
+
+        try {
+            $this->gateway->sign('{"event_id":"evt-1"}');
+            self::fail('An unset payment.fakeWebhookSecret must fail closed under production (ADR-0027).');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('payment.fakeWebhookSecret', $exception->getMessage());
+            self::assertStringContainsString('production', $exception->getMessage());
+        } finally {
+            self::setEnvironment('testing');
+        }
+    }
+
+    public function testExplicitSecretStillSignsUnderProduction(): void
+    {
+        self::setEnvironment('production');
+        self::setSecret('owner-set-secret-value');
+
+        try {
+            $rawBody = '{"event_id":"evt-2","transaction_id":"ftxn-2","event_kind":"payment_succeeded","order_reference":"FM-Y","amount_minor":100,"currency":"USD"}';
+
+            $expected = hash_hmac('sha256', $rawBody, 'owner-set-secret-value');
+
+            $this->assertSame($expected, $this->gateway->sign($rawBody));
+        } finally {
+            self::clearSecretEnv();
+            self::setEnvironment('testing');
+        }
+    }
+
+    private static function setEnvironment(string $environment): void
+    {
+        putenv('CI_ENVIRONMENT=' . $environment);
+        $_ENV['CI_ENVIRONMENT'] = $environment;
+        $_SERVER['CI_ENVIRONMENT'] = $environment;
+    }
+
+    private static function setSecret(string $secret): void
+    {
+        putenv('payment.fakeWebhookSecret=' . $secret);
+        $_ENV['payment.fakeWebhookSecret'] = $secret;
+        $_SERVER['payment.fakeWebhookSecret'] = $secret;
+    }
+
+    private static function clearSecretEnv(): void
+    {
+        putenv('payment.fakeWebhookSecret');
+        unset($_ENV['payment.fakeWebhookSecret'], $_SERVER['payment.fakeWebhookSecret']);
+    }
 }

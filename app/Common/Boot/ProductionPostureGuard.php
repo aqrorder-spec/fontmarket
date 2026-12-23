@@ -9,6 +9,8 @@ use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Payment\Config\PaymentRules;
+use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
 
 /**
  * ERN-6 fail-closed production posture guard (external audit P1-3):
@@ -27,13 +29,20 @@ use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
  *     deferral is logged loudly (never silent), with the violation
  *     descriptions returned to the caller.
  *
+ * ADR-0027 (audit PAY-004): the PAYMENT posture is a separate, HARDER
+ * gate. A provider resolving to the deterministic fake adapter under
+ * production is a NON-acknowledgable violation — the ACK env covers
+ * storage/scanner deferrals only, never money movement (a forged
+ * payment_succeeded webhook with the public dev-secret HMAC would
+ * settle real money). Boot fails closed unconditionally.
+ *
  * Invoked at BOTH entry points (CI 4.7's pre_system event fires only
  * on the web path — bootSpark never calls CodeIgniter::run): the web
  * pre_system listener in app/Config/Events.php, and the repo `spark`
  * entry, where the environment is resolved exactly the way Boot's
  * defineEnvironment() resolves it.
  *
- * @covers STR-003 STR-006 (production posture gate)
+ * @covers STR-003 STR-006 (production posture gate) + ADR-0027 PAY-004
  */
 final class ProductionPostureGuard
 {
@@ -55,6 +64,18 @@ final class ProductionPostureGuard
 
         if ($environment !== 'production') {
             return [];
+        }
+
+        // ADR-0027 (audit PAY-004): money-critical, NON-acknowledgable
+        // payment posture — checked FIRST and unconditionally.
+        $paymentViolations = $this->paymentViolations();
+
+        if ($paymentViolations !== []) {
+            throw new \RuntimeException(
+                'FONTMARKET production posture gate (ERN-6): refusing to boot with a money-unsafe payment posture — '
+                . implode('; ', $paymentViolations)
+                . '. ' . self::ACK_ENV . ' does NOT cover payment-posture violations (ADR-0027).',
+            );
         }
 
         $violations = [];
@@ -126,6 +147,29 @@ final class ProductionPostureGuard
         );
     }
 
+    /**
+     * ADR-0027 payment-posture violations (audit PAY-004). Raw,
+     * non-throwing resolution — this guard renders the fail-closed
+     * message itself.
+     *
+     * @return list<string>
+     */
+    private function paymentViolations(): array
+    {
+        $provider = PaymentRules::providerRaw();
+
+        if ($provider !== FakePaymentGateway::PROVIDER_ID) {
+            return [];
+        }
+
+        return [
+            sprintf(
+                "payment provider resolves to the deterministic FAKE adapter ('%s') — payment.provider is unset or 'fake', and the fake webhook secret defaults to the public 'dev-secret': a forged payment_succeeded webhook would carry a valid HMAC and settle real money; bind a real provider (ADR-0021: paypal) via payment.provider",
+                $provider,
+            ),
+        ];
+    }
+
     private function acknowledged(): bool
     {
         // Direct superglobal/process resolution (NOT CI4's env() helper):
@@ -147,19 +191,12 @@ final class ProductionPostureGuard
     }
 
     /**
-     * Boot-time environment resolution, mirroring CodeIgniter\Boot's
-     * defineEnvironment() precedence: DotEnv-filled superglobals first
-     * (the spark entry loads the project .env the same way), then the
-     * process environment, defaulting to production.
+     * Boot-time environment resolution: delegated to PaymentRules' raw
+     * mirror of CodeIgniter\Boot defineEnvironment() precedence (one
+     * shared resolution across the guard, routes and adapters).
      */
     private static function bootEnvironment(): string
     {
-        $environment = $_ENV['CI_ENVIRONMENT'] ?? $_SERVER['CI_ENVIRONMENT'] ?? getenv('CI_ENVIRONMENT');
-
-        if ($environment === false || $environment === null || $environment === '') {
-            return 'production';
-        }
-
-        return (string) $environment;
+        return PaymentRules::bootEnvironment();
     }
 }

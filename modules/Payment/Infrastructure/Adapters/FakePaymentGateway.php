@@ -214,11 +214,27 @@ final class FakePaymentGateway implements PaymentGatewayInterface
     }
 
     /**
-     * Webhook secret (env-overridable; default is the documented dev
-     * secret, TBD). NEVER logged, never echoed (PRD §14.1 L6).
+     * Webhook secret (env-overridable). The 'dev-secret' default exists
+     * ONLY outside production (ADR-0027, audit PAY-004): under production
+     * an unset payment.fakeWebhookSecret is a hard failure — the fake
+     * adapter itself is already refused at boot there, this is the
+     * defense-in-depth layer. NEVER logged, never echoed (PRD §14.1 L6).
      */
     private function secret(): string
     {
-        return (string) env('payment.fakeWebhookSecret', 'dev-secret');
+        $secret = (string) env('payment.fakeWebhookSecret', '');
+
+        if ($secret === '') {
+            if (PaymentRules::bootEnvironment() === 'production') {
+                throw new \RuntimeException(
+                    'payment.fakeWebhookSecret is required under production (ADR-0027): refusing to sign or '
+                    . 'verify fake webhooks with the public dev-secret default.',
+                );
+            }
+
+            return 'dev-secret';
+        }
+
+        return $secret;
     }
 }

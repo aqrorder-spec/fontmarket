@@ -19,7 +19,14 @@ use Tests\Support\TestCase;
  * owner acknowledges the deferral via FONTMARKET_ACK_UNSAFE_POSTURE=1;
  * non-production environments and safe bindings pass untouched.
  *
- * @covers STR-003 STR-006 (production posture gate)
+ * ADR-0027 (audit PAY-004): the payment posture is a SEPARATE, harder
+ * gate — a provider resolving to the deterministic fake adapter under
+ * production is NON-acknowledgable (money-critical: the ACK env covers
+ * storage/scanner deferrals only). Existing deferral tests pin a real
+ * provider (payment.provider=paypal) to keep isolating the storage/scanner
+ * semantics; the dedicated payment tests below cover the new dimension.
+ *
+ * @covers STR-003 STR-006 (production posture gate) + ADR-0027 PAY-004
  */
 final class ProductionPostureGuardTest extends TestCase
 {
@@ -32,11 +39,13 @@ final class ProductionPostureGuardTest extends TestCase
         $this->guard = new ProductionPostureGuard();
 
         self::clearAckEnv();
+        self::setProvider('paypal'); // isolate storage/scanner semantics (ADR-0027)
     }
 
     protected function tearDown(): void
     {
         self::clearAckEnv();
+        self::clearProviderEnv();
 
         // Restore the module's default bindings + clear shared instances.
         AssetServices::register();
@@ -81,6 +90,63 @@ final class ProductionPostureGuardTest extends TestCase
         self::assertCount(2, $violations, 'Acknowledged deferral returns the violations for loud logging.');
         self::assertStringContainsString('local filesystem', $violations[0]);
         self::assertStringContainsString('no-op engine', $violations[1]);
+    }
+
+    /**
+     * ADR-0027 / PAY-004: a fake payment provider under production is a
+     * NON-acknowledgable violation — even with the unsafe-posture
+     * acknowledgment set, the guard must refuse to boot.
+     */
+    public function testProductionWithFakePaymentProviderFailsClosedEvenWhenAcknowledged(): void
+    {
+        AssetServices::bind(StorageAdapterInterface::class, FakeStorageAdapter::class);
+        AssetServices::bind(AssetScannerInterface::class, FakeRejectingScanner::class);
+        self::setProvider('fake');
+
+        putenv(ProductionPostureGuard::ACK_ENV . '=1');
+        $_SERVER[ProductionPostureGuard::ACK_ENV] = '1';
+
+        try {
+            $this->guard->assert('production');
+            self::fail('A fake payment provider must refuse to boot under production even when acknowledged (ADR-0027).');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('fake', $exception->getMessage());
+            self::assertStringContainsString('payment', $exception->getMessage());
+            self::assertStringContainsString(ProductionPostureGuard::ACK_ENV, $exception->getMessage());
+            self::assertStringNotContainsString('local filesystem', $exception->getMessage(), 'Payment-posture violations are not lumped into the acknowledgable deferral set.');
+        }
+    }
+
+    /**
+     * ADR-0027 / PAY-004 (empty-provider variant): the posture check is
+     * based on raw resolution — an unset provider defaults to 'fake' and
+     * is reported as the same non-acknowledgable violation.
+     */
+    public function testProductionWithUnsetPaymentProviderFailsClosed(): void
+    {
+        AssetServices::bind(StorageAdapterInterface::class, FakeStorageAdapter::class);
+        AssetServices::bind(AssetScannerInterface::class, FakeRejectingScanner::class);
+        self::clearProviderEnv();
+
+        try {
+            $this->guard->assert('production');
+            self::fail('An unset payment.provider resolves to the fake adapter and must refuse to boot under production (ADR-0027).');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('fake', $exception->getMessage());
+        }
+    }
+
+    /**
+     * ADR-0027: with a REAL provider bound, a safe storage/scanner
+     * posture passes cleanly (no payment violation is invented).
+     */
+    public function testProductionWithRealPaymentProviderPassesWhenOtherPostureSafe(): void
+    {
+        AssetServices::bind(StorageAdapterInterface::class, FakeStorageAdapter::class);
+        AssetServices::bind(AssetScannerInterface::class, FakeRejectingScanner::class);
+        self::setProvider('paypal');
+
+        self::assertSame([], $this->guard->assert('production'));
     }
 
     public function testProductionWithSafeBindingsPasses(): void
@@ -154,5 +220,18 @@ final class ProductionPostureGuardTest extends TestCase
     {
         putenv(ProductionPostureGuard::ACK_ENV);
         unset($_SERVER[ProductionPostureGuard::ACK_ENV], $_ENV[ProductionPostureGuard::ACK_ENV]);
+    }
+
+    private static function setProvider(string $provider): void
+    {
+        putenv('payment.provider=' . $provider);
+        $_ENV['payment.provider'] = $provider;
+        $_SERVER['payment.provider'] = $provider;
+    }
+
+    private static function clearProviderEnv(): void
+    {
+        putenv('payment.provider');
+        unset($_ENV['payment.provider'], $_SERVER['payment.provider']);
     }
 }
