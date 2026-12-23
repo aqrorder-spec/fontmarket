@@ -22,7 +22,8 @@ use Tests\Support\TestCase;
  *      order is PLACED; the post-placement handoff then fails at the
  *      fail-closed credential gate (CI has no PayPal secrets) and the
  *      buyer sees the PaymentHandoffFailed message — order row EXISTS
- *      in pending_payment, NO payment attempt row;
+ *      in pending_payment, and the durable initiation-intent row (F-01:
+ *      initiated, provider_reference NULL — never a charge-capable row);
  *   2. PayPal x IDR  — preflight REFUSES BEFORE placement: no order row,
  *      no attempt row, session stays 'initiated', buyer sees the
  *      currency-specific PaymentRouteRefused message (DEC-IDR-PAYMENT-
@@ -116,10 +117,24 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
         self::assertSame('USD', $order['currency']);
         self::assertSame(2500, (int) $order['total_minor']);
 
-        // No payment attempt row: the adapter refused at the credential
-        // gate (CI has no PayPal secrets — fail-closed, no silent
-        // fallback to another provider).
-        self::assertSame(0, $this->attemptCountForOrders([$order['id']]));
+        // F-01 (financial P0 wave): the durable initiation-intent row
+        // exists even though the adapter refused at the credential gate
+        // (CI has no PayPal secrets — fail-closed, no silent fallback to
+        // another provider): ONE row, status 'initiated', NO provider
+        // session recorded (provider_reference NULL) — the visible
+        // operational record, retryable under the same idempotency key.
+        self::assertSame(1, $this->attemptCountForOrders([$order['id']]));
+
+        $intentRow = db()->table('payment_attempts')
+            ->where('order_id', $order['id'])
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        self::assertNotNull($intentRow);
+        self::assertSame('initiated', $intentRow['status']);
+        self::assertNull($intentRow['provider_reference'], 'A refused handoff records NO provider session — never a charge-capable row.');
+        self::assertNull($intentRow['redirect_url']);
 
         // The session stays 'initiated' — the retry replays the SAME
         // order (idempotency key), never a second one.

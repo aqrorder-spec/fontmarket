@@ -7,8 +7,12 @@ namespace Tests\Unit\Modules\Payment;
 use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\DTO\InitiatePaymentRequest;
 use Modules\Payment\Domain\Exceptions\AmountMismatch;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\OrderNotPayable;
+use Modules\Payment\Domain\Exceptions\PaymentInitiationAmbiguous;
+use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use CodeIgniter\Database\BaseConnection;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
 use Tests\Support\Payment\InMemoryPaymentAttemptRepository;
@@ -57,15 +61,18 @@ final class InitiatePaymentTest extends TestCase
         $this->audit    = new SpyAuditWriter();
     }
 
-    private function command(): InitiatePayment
-    {
+    private function command(
+        ?PaymentGatewayInterface $gateway = null,
+        ?BaseConnection $connection = null,
+    ): InitiatePayment {
         return new InitiatePayment(
             $this->orders,
-            $this->gateway,
+            $gateway ?? $this->gateway,
             $this->attempts,
             $this->outbox,
             $this->audit,
             new FixedClock(),
+            $connection,
         );
     }
 
@@ -212,5 +219,297 @@ final class InitiatePaymentTest extends TestCase
             'orderNumber'  => 'FM-PayTestTwo00000000002',
             'amountMinor'  => self::TOTAL_MINOR,
         ]));
+    }
+
+    // ----------------------------------------------------------------
+    // F-01 (financial P0 wave): durable pre-call intent + confirmed
+    // commit before any success answer + ambiguous recovery
+    // ----------------------------------------------------------------
+
+    public function testIntentRowIsDurableBeforeTheProviderCallAndFailureIsNotSuccess(): void
+    {
+        $gateway = new ScriptedCreateGateway();
+        $gateway->createFailure = new \RuntimeException('provider unreachable');
+
+        $command = $this->command(gateway: $gateway);
+
+        try {
+            $command->initiate($this->request());
+            $this->fail('A provider failure must surface GatewayUnavailable, never a success result.');
+        } catch (GatewayUnavailable $unavailable) {
+            $this->assertStringContainsString('provider unreachable', $unavailable->getMessage());
+        }
+
+        // The durable phase-A intent row exists BEFORE the provider call
+        // — the local anchor a webhook/recovery resolves against.
+        $stored = $this->attempts->findByIdempotencyKey('pay-test-key-1');
+
+        $this->assertNotNull($stored, 'The intent row must be durably committed before the provider call.');
+        $this->assertSame('initiated', $stored->statusValue());
+        $this->assertNull($stored->providerReference, 'A failed provider call leaves no session reference.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No payment.initiated event for a failed provider call.');
+
+        $actions = $this->audit->actions();
+
+        $this->assertContains('payment.initiation_opened', $actions);
+        $this->assertContains('payment.initiation_failed', $actions);
+        $this->assertNotContains('payment.initiated', $actions);
+    }
+
+    public function testRetryAfterProviderFailureReopensTheSameAttemptWithOneProviderSession(): void
+    {
+        $gateway = new ScriptedCreateGateway();
+        $gateway->createFailure = new \RuntimeException('provider unreachable');
+
+        try {
+            $this->command(gateway: $gateway)->initiate($this->request());
+            $this->fail('First call must fail.');
+        } catch (GatewayUnavailable) {
+        }
+
+        // Provider recovers; the SAME key retries.
+        $gateway->createFailure = null;
+
+        $instruction = $this->command(gateway: $gateway)->initiate($this->request());
+
+        $this->assertStringContainsString('ref=fakesn-', (string) $instruction->redirectUrl);
+        $this->assertSame('initiated', $instruction->status);
+
+        // One attempt row, one provider session, one event — the retry
+        // re-opened the SAME logical payment (adapter dedup by key).
+        $this->assertCount(1, $this->attempts->rows);
+        $this->assertSame(2, $gateway->createPaymentCalls, 'The retry re-called the provider exactly once more.');
+        $this->assertCount(1, $gateway->distinctSessionReferences(), 'Both createPayment calls answered the SAME session reference.');
+
+        $stored = $this->attempts->findByIdempotencyKey('pay-test-key-1');
+
+        $this->assertNotNull($stored);
+        $this->assertNotNull($stored->providerReference);
+        $this->assertSame(['payment.initiated'], $this->outbox->eventNames());
+        $this->assertSame([1], $this->audit->targetIdsFor('payment.initiated'));
+    }
+
+    public function testRefusedTransactionOpenReturnsNoInstructionAndNeverCallsTheProvider(): void
+    {
+        $gateway = new ScriptedCreateGateway();
+
+        $command = $this->command(
+            gateway: $gateway,
+            connection: CommitScriptConnection::make(beginResult: false),
+        );
+
+        try {
+            $command->initiate($this->request());
+            $this->fail('A refused transaction open must surface the typed failure.');
+        } catch (\Common\Tx\TransactionFailure $failure) {
+            $this->assertStringContainsString('could not be opened', $failure->getMessage());
+        }
+
+        $this->assertSame(0, $gateway->createPaymentCalls, 'No provider call before a confirmed local commit.');
+        $this->assertSame([], $this->outbox->eventNames());
+        $this->assertCount(0, $this->attempts->rows);
+    }
+
+    public function testAmbiguousPhaseBCommitRecoversByRereadWithoutDuplicates(): void
+    {
+        // Commit script: phase A commits; phase B's FIRST commit throws
+        // (ambiguous — the effects may have landed); the recovery re-read
+        // by idempotency key finds the reference landed and answers the
+        // instruction WITHOUT a second event.
+        $connection = CommitScriptConnection::make(
+            commitScript: [true, new \RuntimeException('commit ack lost')],
+        );
+
+        $instruction = $this->command(connection: $connection)->initiate($this->request());
+
+        $this->assertStringContainsString('ref=fakesn-', (string) $instruction->redirectUrl);
+        $this->assertSame('initiated', $instruction->status);
+
+        // Recovery answered from the landed row — exactly one event, one
+        // audit row, one attempt row: the ambiguous commit produced no
+        // duplicate anything.
+        $this->assertCount(1, $this->attempts->rows);
+        $this->assertSame(['payment.initiated'], $this->outbox->eventNames());
+        $this->assertSame([1], $this->audit->targetIdsFor('payment.initiated'));
+    }
+
+    public function testSecondUnconfirmedCommitSurfacesTypedAmbiguousNeverSuccess(): void
+    {
+        // Both phase-B commits throw AND the database kept no effects
+        // (rollback landed): the recovery re-run fails again — the typed
+        // PaymentInitiationAmbiguous surfaces (visible, recoverable by
+        // retry-with-same-key / reconciliation), never a normal success.
+        $connection = CommitScriptConnection::make(
+            commitScript: [
+                true,
+                new \RuntimeException('commit ack lost'),
+                new \RuntimeException('commit ack lost again'),
+            ],
+        );
+
+        $this->attempts->suppressRecordSession = true;
+
+        try {
+            $this->command(connection: $connection)->initiate($this->request());
+            $this->fail('A second unconfirmed commit must never return a normal success.');
+        } catch (PaymentInitiationAmbiguous $ambiguous) {
+            $this->assertStringContainsString('pay-test-key-1', $ambiguous->getMessage());
+            $this->assertStringContainsString('retry the initiation with the same key', $ambiguous->getMessage());
+        }
+
+        $stored = $this->attempts->findByIdempotencyKey('pay-test-key-1');
+
+        $this->assertNotNull($stored, 'The durable phase-A intent row still anchors recovery.');
+        $this->assertNull($stored->providerReference);
+        $this->assertSame([], $this->outbox->eventNames());
+        $this->assertNotContains('payment.initiated', $this->audit->actions());
+    }
+
+    public function testCreatePaymentWithTheSameIdempotencyKeyReusesTheProviderSession(): void
+    {
+        // F-01 adapter contract (fake mirrors PayPal's request-id dedup):
+        // a repeated createPayment for the SAME key answers the SAME
+        // session — one provider payment per initiation operation.
+        $first  = $this->gateway->createPayment($this->gatewayRequest());
+        $second = $this->gateway->createPayment($this->gatewayRequest());
+
+        $this->assertSame($first->reference, $second->reference);
+        $this->assertSame($first->redirectUrl, $second->redirectUrl);
+    }
+
+    /**
+     * Gateway request builder for the direct adapter-dedup lane above.
+     */
+    private function gatewayRequest(): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest
+    {
+        return new \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest(
+            orderId: self::ORDER_ID,
+            orderNumber: self::ORDER_NUMBER,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            returnUrl: '/account/orders',
+            cancelUrl: '/cart',
+            idempotencyKey: 'pay-test-key-1',
+        );
+    }
+}
+
+/**
+ * F-01 lane double: a FakePaymentGateway delegate whose createPayment can
+ * be scripted to fail and which counts every call + the distinct session
+ * references handed back (the retry-dedup assertion's basis).
+ */
+final class ScriptedCreateGateway implements \Modules\Payment\Domain\Contracts\PaymentGatewayInterface
+{
+    public ?\Throwable $createFailure = null;
+
+    public int $createPaymentCalls = 0;
+
+    /** @var list<string> */
+    private array $sessionReferences = [];
+
+    public function __construct(private readonly \Modules\Payment\Infrastructure\Adapters\FakePaymentGateway $inner = new \Modules\Payment\Infrastructure\Adapters\FakePaymentGateway())
+    {
+    }
+
+    /** @return list<string> the distinct session references createPayment returned */
+    public function distinctSessionReferences(): array
+    {
+        return array_values(array_unique($this->sessionReferences));
+    }
+
+    public function provider(): string
+    {
+        return 'fake';
+    }
+
+    public function createPayment(\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult
+    {
+        $this->createPaymentCalls++;
+
+        if ($this->createFailure !== null) {
+            throw $this->createFailure;
+        }
+
+        $result = $this->inner->createPayment($request);
+
+        $this->sessionReferences[] = $result->reference;
+
+        return $result;
+    }
+
+    public function capture(string $providerReference, string $idempotencyKey): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        return $this->inner->capture($providerReference, $idempotencyKey);
+    }
+
+    public function verifyWebhook(\Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook $webhook): \Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent
+    {
+        return $this->inner->verifyWebhook($webhook);
+    }
+
+    public function refund(\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult
+    {
+        return $this->inner->refund($request);
+    }
+
+    public function statusFor(string $providerReference): ?\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        return $this->inner->statusFor($providerReference);
+    }
+}
+
+/**
+ * F-01 lane double: a scriptable SQLite3 connection — begin result and a
+ * PER-COMMIT script (true / false / Throwable) so the command's phase
+ * boundaries can deterministically hit the typed AtomicTransaction arms
+ * (the AtomicTransactionTest StubConnection pattern, with call-order
+ * scripting).
+ */
+final class CommitScriptConnection extends \CodeIgniter\Database\SQLite3\Connection
+{
+    public int $commits = 0;
+
+    public function __construct(
+        private readonly bool $beginResult = true,
+        private readonly array $commitScript = [],
+    ) {
+        parent::__construct([
+            'database' => 'file::memory:?cache=shared',
+            'DBDriver' => 'SQLite3',
+            'DBPrefix' => 'db_',
+        ]);
+    }
+
+    public static function make(bool $beginResult = true, array $commitScript = []): self
+    {
+        return new self($beginResult, $commitScript);
+    }
+
+    public function transBegin(bool $testMode = false): bool
+    {
+        return $this->beginResult;
+    }
+
+    public function transCommit(): bool
+    {
+        $index = $this->commits++;
+        $step  = $this->commitScript[$index] ?? true;
+
+        if ($step instanceof \Throwable) {
+            throw $step;
+        }
+
+        return (bool) $step;
+    }
+
+    public function transRollback(): bool
+    {
+        return true;
+    }
+
+    public function transStatus(): bool
+    {
+        return true;
     }
 }

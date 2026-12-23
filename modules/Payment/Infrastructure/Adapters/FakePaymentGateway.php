@@ -61,8 +61,22 @@ final class FakePaymentGateway implements PaymentGatewayInterface
         'order_reference', 'amount_minor', 'currency',
     ];
 
-    /** @var array<string, PaymentGatewayRequest> provider session reference => request */
+    /**
+     * @var array<string, PaymentGatewayRequest> provider session reference => request
+     */
     private array $sessions = [];
+
+    /**
+     * F-01 idempotency-key dedup map (mirror of PayPal's PayPal-Request-Id
+     * dedup on order creation): idempotency key => the session reference
+     * that key already opened. A retry of the SAME initiation operation
+     * must reuse the provider's session, never mint a second provider
+     * payment — the fake (the default adapter posture) now enforces the
+     * same contract the real adapter carries.
+     *
+     * @var array<string, string> idempotency key => session reference
+     */
+    private array $sessionByKey = [];
 
     public function provider(): string
     {
@@ -71,9 +85,19 @@ final class FakePaymentGateway implements PaymentGatewayInterface
 
     public function createPayment(PaymentGatewayRequest $request): PaymentGatewayResult
     {
-        $reference = 'fakesn-' . OpaqueId::generate();
+        $existing = $this->sessionByKey[$request->idempotencyKey] ?? null;
 
-        $this->sessions[$reference] = $request;
+        if ($existing !== null) {
+            // Same initiation operation retried: the provider answers with
+            // the SAME session (reference + redirect URL) — one provider
+            // payment per idempotency key, ever.
+            $reference = $existing;
+        } else {
+            $reference = 'fakesn-' . OpaqueId::generate();
+
+            $this->sessions[$reference] = $request;
+            $this->sessionByKey[$request->idempotencyKey] = $reference;
+        }
 
         return new PaymentGatewayResult(
             reference: $reference,

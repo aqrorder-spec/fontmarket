@@ -291,6 +291,42 @@ final class ProcessWebhookTest extends TestCase
         $this->assertNotEmpty($this->audit->targetIdsFor('payment.verified_paid'));
     }
 
+    /**
+     * F-01 (financial P0 wave): a payment_succeeded webhook arriving
+     * while the initiation is still in its window (the attempt row is
+     * the durable phase-A intent — provider_reference/redirect_url still
+     * NULL because the provider call or its phase-B commit has not
+     * landed) resolves against the intent row and settles — it is NOT
+     * irreversibly consumed as a processed no-op.
+     */
+    public function testSucceededWebhookDuringTheInitiationWindowSettlesAgainstTheIntentRow(): void
+    {
+        $attemptId = $this->attempts->insert(PaymentAttempt::initiate(
+            attemptRef: 'PA-' . str_pad((string) ++$this->eventSequence, 22, '0'),
+            orderId: self::ORDER_ID,
+            provider: 'fake',
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            redirectUrl: null,
+            returnUrl: '/account/orders',
+            cancelUrl: null,
+            idempotencyKey: 'pay-hook-key-' . $this->eventSequence,
+            expiresAt: '2026-12-19 12:00:00',
+            providerReference: null,
+        ));
+
+        $webhook = $this->webhook(['transaction_id' => 'ftxn-mid-init-1']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed, 'The webhook settled against the durable intent row, not consumed as a no-op.');
+        $this->assertFalse($outcome->duplicate);
+
+        $this->assertSame([self::ORDER_ID], $this->orderStatus->paidOrderIds());
+        $this->assertSame(PaymentAttemptStatus::SUCCEEDED, $this->attempts->find($attemptId)?->status);
+        $this->assertSame('ftxn-mid-init-1', $this->transactions->findForAttempt($attemptId)?->providerTxnId);
+    }
+
     // ----------------------------------------------------------------
     // payment_failed
     // ----------------------------------------------------------------

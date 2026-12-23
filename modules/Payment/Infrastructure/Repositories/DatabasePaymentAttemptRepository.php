@@ -96,6 +96,35 @@ final class DatabasePaymentAttemptRepository implements PaymentAttemptRepository
     }
 
     /**
+     * F-01 session-record write (conditional single-writer): the UPDATE
+     * carries `provider_reference IS NULL` in its WHERE clause, so the
+     * FIRST writer of the provider session wins and every later
+     * re-open/recovery retry re-reads the winner's row instead of
+     * duplicating the write. affectedRows === 1 identifies the winner
+     * (the caller then appends the outbox event + audit row in the same
+     * transaction; the loser must not).
+     *
+     * MUST run inside the caller's open transaction.
+     */
+    public function recordSession(
+        int $attemptId,
+        string $providerReference,
+        string $redirectUrl,
+        string $expiresAt,
+    ): bool {
+        $this->builder()
+            ->where('id', $attemptId)
+            ->where('provider_reference IS NULL')
+            ->set('provider_reference', $providerReference)
+            ->set('redirect_url', $redirectUrl)
+            ->set('expires_at', $expiresAt)
+            ->set('updated_at', date('Y-m-d H:i:s'))
+            ->update();
+
+        return $this->model->db()->affectedRows() === 1;
+    }
+
+    /**
      * Settlement serialization point (session-19, F-10): MySQL/InnoDB
      * executes the projection SELECT with FOR UPDATE — the attempt row
      * stays locked until the caller's transaction ends, and every other

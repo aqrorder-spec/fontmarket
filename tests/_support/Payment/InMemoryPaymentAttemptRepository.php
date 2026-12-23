@@ -24,6 +24,14 @@ final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepository
     /** Session-19 failure-injection seam: throw on updateStatus (F-09 lane). */
     public bool $failOnUpdateStatus = false;
 
+    /**
+     * F-01 lane support: when true, recordSession() answers FALSE without
+     * writing — simulating a database whose transaction rolled back the
+     * effects (the in-memory fake cannot roll back, so the lane scripts
+     * the post-rollback shape instead).
+     */
+    public bool $suppressRecordSession = false;
+
     private int $nextId = 1;
 
     public function insert(PaymentAttempt $attempt): int
@@ -107,6 +115,43 @@ final class InMemoryPaymentAttemptRepository implements PaymentAttemptRepository
         }
 
         $this->rows[$attemptId] = $attempt->withStatus($to);
+    }
+
+    /**
+     * F-01 conditional single-writer session record: only a row whose
+     * provider_reference is still NULL is written; the return reports
+     * whether THIS call was the writer. In-memory mirror of the
+     * Database repository's affected-rows discipline.
+     */
+    public function recordSession(
+        int $attemptId,
+        string $providerReference,
+        string $redirectUrl,
+        string $expiresAt,
+    ): bool {
+        $attempt = $this->rows[$attemptId] ?? null;
+
+        if ($attempt === null || $attempt->providerReference !== null) {
+            return false;
+        }
+
+        if ($this->suppressRecordSession) {
+            return false;
+        }
+
+        $row = $attempt->toInsertRow();
+
+        $row['provider_reference'] = $providerReference;
+        $row['redirect_url']        = $redirectUrl;
+        $row['expires_at']          = $expiresAt;
+
+        $this->rows[$attemptId] = PaymentAttempt::fromRow($row + [
+            'id'         => $attemptId,
+            'created_at' => $attempt->createdAt,
+            'updated_at' => '2026-12-18 12:00:00',
+        ]);
+
+        return true;
     }
 
     /**

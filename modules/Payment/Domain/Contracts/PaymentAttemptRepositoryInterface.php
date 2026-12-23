@@ -49,6 +49,31 @@ interface PaymentAttemptRepositoryInterface
     public function updateStatus(int $attemptId, PaymentAttemptStatus $to): void;
 
     /**
+     * Session-record write for the two-phase initiation (F-01, financial
+     * P0 wave): stores the provider session reference + redirect URL +
+     * refreshed expiry on the durable phase-A intent row.
+     *
+     * CONDITIONAL single-writer write: implementations update ONLY when
+     * provider_reference IS still NULL and return TRUE when THIS call
+     * recorded the session (affected-rows discipline — a parallel
+     * recovery/retry that lost the race re-reads the winner's row and
+     * gets FALSE). MUST be called inside the caller's open transaction;
+     * the winner appends the payment.initiated outbox event + audit row
+     * in the SAME transaction (the loser must not).
+     *
+     * This is the deliberate second post-insert mutation (reference
+     * columns only; money/identity columns stay immutable) — the
+     * pre-call intent row exists precisely so this write is a bounded,
+     * idempotent, single-writer session recording.
+     */
+    public function recordSession(
+        int $attemptId,
+        string $providerReference,
+        string $redirectUrl,
+        string $expiresAt,
+    ): bool;
+
+    /**
      * Settlement serialization point (session-19, F-10): re-read the
      * attempt row LOCKED FOR UPDATE inside the CALLER'S open database
      * transaction. On MySQL/InnoDB this takes a row lock that every
