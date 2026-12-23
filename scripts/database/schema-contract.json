@@ -1,0 +1,2441 @@
+{
+  "contract_version": 3,
+  "migration_source": "all 29 files under modules/*/Database/Migrations (57 module-owned tables; 539 columns)",
+  "expected_tables": [
+    "auth_groups_users",
+    "auth_identities",
+    "auth_logins",
+    "auth_permissions_users",
+    "auth_remember_tokens",
+    "auth_token_logins",
+    "users",
+    "settings",
+    "queue_jobs",
+    "queue_jobs_failed",
+    "migrations",
+    "user_profiles",
+    "identity_tokens",
+    "creator_applications",
+    "creator_stores",
+    "creator_payout_profiles",
+    "creator_profiles",
+    "font_families",
+    "font_styles",
+    "font_metadata",
+    "categories",
+    "tags",
+    "products",
+    "product_versions",
+    "product_category_map",
+    "product_tag_map",
+    "product_license_options",
+    "license_templates",
+    "collections",
+    "collection_products",
+    "assets",
+    "asset_versions",
+    "asset_upload_sessions",
+    "asset_scan_results",
+    "product_assets",
+    "carts",
+    "cart_items",
+    "checkout_sessions",
+    "orders",
+    "order_items",
+    "order_status_histories",
+    "coupons",
+    "coupon_redemptions",
+    "payment_attempts",
+    "payment_transactions",
+    "payment_webhook_events",
+    "refunds",
+    "license_snapshots",
+    "entitlements",
+    "download_grants",
+    "download_events",
+    "ledger_accounts",
+    "ledger_transactions",
+    "ledger_entries",
+    "commission_rules",
+    "creator_statements",
+    "payout_requests",
+    "payout_transactions",
+    "payout_reconciliation_items",
+    "outbox_events",
+    "notification_templates",
+    "notification_attempts",
+    "analytics_events",
+    "audit_logs",
+    "reviews",
+    "wishlists",
+    "wishlist_items",
+    "review_reports"
+  ],
+  "required_columns": {
+    "audit_logs": [
+      "id",
+      "occurred_at",
+      "actor_id",
+      "actor_groups",
+      "action",
+      "target_type",
+      "target_id",
+      "context",
+      "correlation_id",
+      "created_at"
+    ],
+    "analytics_events": [
+      "id",
+      "event_name",
+      "source_module",
+      "occurred_at",
+      "actor_id",
+      "correlation_id",
+      "payload",
+      "created_at"
+    ],
+    "assets": [
+      "id",
+      "user_id",
+      "asset_class",
+      "kind",
+      "current_version_id",
+      "created_at",
+      "updated_at"
+    ],
+    "asset_versions": [
+      "id",
+      "asset_id",
+      "version_no",
+      "object_key",
+      "status",
+      "checksum_sha256",
+      "size_bytes",
+      "content_type",
+      "storage_bucket",
+      "encryption",
+      "uploaded_by",
+      "created_at",
+      "updated_at"
+    ],
+    "asset_upload_sessions": [
+      "id",
+      "user_id",
+      "asset_id",
+      "asset_class",
+      "kind",
+      "staging_key",
+      "declared_size_bytes",
+      "declared_checksum",
+      "original_filename",
+      "product_id",
+      "status",
+      "outcome_reason",
+      "asset_version_id",
+      "expires_at",
+      "created_at",
+      "updated_at"
+    ],
+    "asset_scan_results": [
+      "id",
+      "asset_version_id",
+      "scanner",
+      "verdict",
+      "findings",
+      "scanned_at",
+      "created_at"
+    ],
+    "product_assets": [
+      "id",
+      "product_id",
+      "asset_id",
+      "asset_version_id",
+      "role",
+      "created_at",
+      "updated_at"
+    ],
+    "carts": [
+      "id",
+      "user_id",
+      "currency",
+      "created_at",
+      "updated_at"
+    ],
+    "cart_items": [
+      "id",
+      "cart_id",
+      "product_id",
+      "license_option_id",
+      "quantity",
+      "created_at",
+      "updated_at"
+    ],
+    "categories": [
+      "id",
+      "slug",
+      "name",
+      "is_active",
+      "created_at",
+      "updated_at"
+    ],
+    "tags": [
+      "id",
+      "slug",
+      "name",
+      "is_active",
+      "created_at",
+      "updated_at"
+    ],
+    "font_families": [
+      "id",
+      "family_name",
+      "foundry",
+      "created_at",
+      "updated_at"
+    ],
+    "font_styles": [
+      "id",
+      "font_family_id",
+      "name",
+      "weight",
+      "width",
+      "slant",
+      "style",
+      "sort_order",
+      "created_at",
+      "updated_at"
+    ],
+    "font_metadata": [
+      "id",
+      "font_family_id",
+      "classification",
+      "variable_axes",
+      "supported_scripts",
+      "supported_languages",
+      "glyph_coverage",
+      "opentype_features",
+      "metadata_source",
+      "created_at",
+      "updated_at"
+    ],
+    "products": [
+      "id",
+      "creator_id",
+      "font_family_id",
+      "slug",
+      "display_name",
+      "short_description",
+      "full_description",
+      "design_story",
+      "usage_notes",
+      "price_amount_minor",
+      "currency",
+      "status",
+      "version",
+      "published_at",
+      "archived_at",
+      "created_at",
+      "updated_at"
+    ],
+    "product_category_map": [
+      "product_id",
+      "category_id"
+    ],
+    "product_tag_map": [
+      "product_id",
+      "tag_id"
+    ],
+    "product_versions": [
+      "id",
+      "product_id",
+      "version",
+      "status",
+      "snapshot",
+      "change_summary",
+      "reason",
+      "changed_by",
+      "created_at"
+    ],
+    "product_license_options": [
+      "id",
+      "product_id",
+      "license_template_id",
+      "price_override",
+      "is_default",
+      "is_active",
+      "created_at",
+      "updated_at"
+    ],
+    "collections": [
+      "id",
+      "slug",
+      "title",
+      "description",
+      "is_visible",
+      "created_at",
+      "updated_at"
+    ],
+    "collection_products": [
+      "id",
+      "collection_id",
+      "product_id",
+      "sort_order",
+      "created_at",
+      "updated_at"
+    ],
+    "checkout_sessions": [
+      "id",
+      "session_ref",
+      "buyer_id",
+      "cart_snapshot",
+      "currency",
+      "subtotal_minor",
+      "discount_minor",
+      "fee_minor",
+      "tax_minor",
+      "total_minor",
+      "status",
+      "idempotency_key",
+      "order_id",
+      "payment_attempt_ref",
+      "created_at",
+      "updated_at",
+      "expires_at",
+      "coupon_code"
+    ],
+    "creator_applications": [
+      "id",
+      "user_id",
+      "display_name",
+      "portfolio_url",
+      "motivation",
+      "status",
+      "submitted_at",
+      "decided_by",
+      "decided_at",
+      "decision_note",
+      "created_at",
+      "updated_at"
+    ],
+    "creator_profiles": [
+      "id",
+      "user_id",
+      "display_name",
+      "created_at",
+      "updated_at"
+    ],
+    "creator_stores": [
+      "id",
+      "user_id",
+      "slug",
+      "display_name",
+      "tagline",
+      "bio",
+      "created_at",
+      "updated_at"
+    ],
+    "creator_payout_profiles": [
+      "id",
+      "user_id",
+      "payout_method",
+      "account_holder_enc",
+      "account_number_enc",
+      "routing_code_enc",
+      "created_at",
+      "updated_at"
+    ],
+    "download_grants": [
+      "id",
+      "grant_ref",
+      "entitlement_id",
+      "buyer_id",
+      "asset_version_id",
+      "object_key",
+      "delivery_mode",
+      "url",
+      "status",
+      "attempts",
+      "expires_at",
+      "created_at",
+      "updated_at"
+    ],
+    "download_events": [
+      "id",
+      "grant_id",
+      "entitlement_id",
+      "buyer_id",
+      "asset_version_id",
+      "result",
+      "reason",
+      "correlation_id",
+      "created_at"
+    ],
+    "reviews": [
+      "id",
+      "product_id",
+      "buyer_id",
+      "rating",
+      "title",
+      "body",
+      "status",
+      "moderation_reason",
+      "moderated_by",
+      "moderated_at",
+      "created_at",
+      "updated_at",
+      "deleted_at"
+    ],
+    "wishlists": [
+      "id",
+      "owner_id",
+      "name",
+      "visibility",
+      "created_at",
+      "updated_at"
+    ],
+    "wishlist_items": [
+      "id",
+      "wishlist_id",
+      "product_id",
+      "created_at"
+    ],
+    "review_reports": [
+      "id",
+      "review_id",
+      "reporter_id",
+      "reason",
+      "details",
+      "status",
+      "moderated_by",
+      "moderation_reason",
+      "moderated_at",
+      "created_at",
+      "updated_at"
+    ],
+    "commission_rules": [
+      "id",
+      "name",
+      "rate_basis_points",
+      "currency",
+      "is_active",
+      "version",
+      "created_at",
+      "updated_at"
+    ],
+    "ledger_accounts": [
+      "id",
+      "owner_type",
+      "creator_id",
+      "currency",
+      "created_at",
+      "updated_at"
+    ],
+    "ledger_transactions": [
+      "id",
+      "txn_ref",
+      "order_id",
+      "refund_ref",
+      "payout_ref",
+      "kind",
+      "currency",
+      "commission_config_snapshot",
+      "created_at"
+    ],
+    "ledger_entries": [
+      "id",
+      "ledger_transaction_id",
+      "ledger_account_id",
+      "direction",
+      "category",
+      "amount_minor",
+      "currency",
+      "created_at"
+    ],
+    "creator_statements": [
+      "id",
+      "creator_id",
+      "period_start",
+      "period_end",
+      "currency",
+      "gross_minor",
+      "fee_minor",
+      "refund_minor",
+      "adjustment_minor",
+      "payable_minor",
+      "generated_at",
+      "created_at",
+      "updated_at"
+    ],
+    "payout_requests": [
+      "id",
+      "payout_ref",
+      "creator_id",
+      "amount_minor",
+      "currency",
+      "status",
+      "requested_by",
+      "approved_by",
+      "reason",
+      "provider_ref",
+      "created_at",
+      "updated_at",
+      "processed_at"
+    ],
+    "payout_transactions": [
+      "id",
+      "payout_request_id",
+      "provider_ref",
+      "amount_minor",
+      "currency",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "payout_reconciliation_items": [
+      "id",
+      "payout_transaction_id",
+      "expected_minor",
+      "observed_minor",
+      "currency",
+      "source",
+      "observed_ref",
+      "status",
+      "created_at"
+    ],
+    "user_profiles": [
+      "id",
+      "user_id",
+      "display_name",
+      "created_at",
+      "updated_at",
+      "email_verified_at"
+    ],
+    "identity_tokens": [
+      "id",
+      "user_id",
+      "purpose",
+      "token_hash",
+      "expires_at",
+      "consumed_at",
+      "created_at",
+      "updated_at"
+    ],
+    "license_templates": [
+      "id",
+      "name",
+      "slug",
+      "description",
+      "desktop_limit",
+      "webfont_limit",
+      "app_limit",
+      "epub_limit",
+      "server_limit",
+      "broadcast_limit",
+      "is_active",
+      "created_at",
+      "updated_at"
+    ],
+    "license_snapshots": [
+      "id",
+      "order_item_id",
+      "license_option_id",
+      "license_template_id",
+      "terms_snapshot",
+      "currency",
+      "price_minor",
+      "template_version",
+      "created_at"
+    ],
+    "entitlements": [
+      "id",
+      "buyer_id",
+      "order_id",
+      "order_item_id",
+      "product_id",
+      "asset_version_id",
+      "license_snapshot_id",
+      "status",
+      "status_reason",
+      "status_changed_at",
+      "created_at",
+      "updated_at"
+    ],
+    "outbox_events": [
+      "id",
+      "event_id",
+      "event_name",
+      "aggregate_id",
+      "occurred_at",
+      "source_module",
+      "schema_version",
+      "payload",
+      "status",
+      "attempts",
+      "next_attempt_at",
+      "last_error",
+      "created_at",
+      "updated_at"
+    ],
+    "notification_templates": [
+      "id",
+      "template_key",
+      "name",
+      "subject",
+      "body_html",
+      "version",
+      "is_active",
+      "locale",
+      "created_at",
+      "updated_at"
+    ],
+    "notification_attempts": [
+      "id",
+      "outbox_event_id",
+      "template_key",
+      "channel",
+      "recipient",
+      "status",
+      "provider_status",
+      "error",
+      "created_at"
+    ],
+    "orders": [
+      "id",
+      "order_number",
+      "buyer_id",
+      "status",
+      "currency",
+      "subtotal_minor",
+      "discount_minor",
+      "fee_minor",
+      "tax_minor",
+      "total_minor",
+      "idempotency_key",
+      "commission_config_snapshot",
+      "placed_at",
+      "paid_at",
+      "created_at",
+      "updated_at",
+      "coupon_snapshot"
+    ],
+    "order_items": [
+      "id",
+      "order_id",
+      "product_id",
+      "product_slug",
+      "product_display_name",
+      "creator_id",
+      "creator_display_name",
+      "license_option_id",
+      "license_snapshot",
+      "asset_version_id",
+      "unit_price_minor",
+      "discount_minor",
+      "fee_minor",
+      "total_minor",
+      "quantity",
+      "created_at"
+    ],
+    "order_status_histories": [
+      "id",
+      "order_id",
+      "from_status",
+      "to_status",
+      "actor_id",
+      "reason",
+      "provider_reference",
+      "created_at"
+    ],
+    "payment_attempts": [
+      "id",
+      "attempt_ref",
+      "order_id",
+      "provider",
+      "amount_minor",
+      "currency",
+      "status",
+      "redirect_url",
+      "return_url",
+      "cancel_url",
+      "idempotency_key",
+      "created_at",
+      "updated_at",
+      "expires_at",
+      "provider_reference"
+    ],
+    "payment_transactions": [
+      "id",
+      "attempt_id",
+      "provider_txn_id",
+      "provider_event_id",
+      "order_id",
+      "amount_minor",
+      "currency",
+      "status",
+      "verified_at",
+      "created_at"
+    ],
+    "payment_webhook_events": [
+      "id",
+      "provider",
+      "provider_event_id",
+      "event_type",
+      "payload_redacted",
+      "signature_valid",
+      "received_at",
+      "processed_at"
+    ],
+    "refunds": [
+      "id",
+      "refund_ref",
+      "payment_transaction_id",
+      "order_id",
+      "amount_minor",
+      "currency",
+      "reason",
+      "status",
+      "provider_refund_id",
+      "actor_id",
+      "created_at",
+      "updated_at",
+      "processed_at"
+    ],
+    "coupons": [
+      "id",
+      "code",
+      "discount_type",
+      "discount_value",
+      "usage_limit_global",
+      "usage_limit_per_user",
+      "min_cart_amount_minor",
+      "eligible_license_templates",
+      "starts_at",
+      "ends_at",
+      "is_active",
+      "created_at",
+      "updated_at"
+    ],
+    "coupon_redemptions": [
+      "id",
+      "coupon_id",
+      "order_id",
+      "buyer_id",
+      "code_snapshot",
+      "discount_minor",
+      "coupon_snapshot",
+      "created_at"
+    ]
+  },
+  "required_unique_indexes": [
+    {
+      "table": "creator_stores",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "creator_stores",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "font_family_id"
+      ]
+    },
+    {
+      "table": "product_category_map",
+      "columns": [
+        "product_id",
+        "category_id"
+      ]
+    },
+    {
+      "table": "product_tag_map",
+      "columns": [
+        "product_id",
+        "tag_id"
+      ]
+    },
+    {
+      "table": "collections",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "collection_products",
+      "columns": [
+        "collection_id",
+        "product_id"
+      ]
+    },
+    {
+      "table": "carts",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "checkout_sessions",
+      "columns": [
+        "session_ref"
+      ]
+    },
+    {
+      "table": "checkout_sessions",
+      "columns": [
+        "idempotency_key"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "order_number"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "idempotency_key"
+      ]
+    },
+    {
+      "table": "payment_attempts",
+      "columns": [
+        "attempt_ref"
+      ]
+    },
+    {
+      "table": "payment_attempts",
+      "columns": [
+        "idempotency_key"
+      ]
+    },
+    {
+      "table": "payment_transactions",
+      "columns": [
+        "attempt_id"
+      ]
+    },
+    {
+      "table": "payment_transactions",
+      "columns": [
+        "provider_txn_id"
+      ]
+    },
+    {
+      "table": "payment_webhook_events",
+      "columns": [
+        "provider_event_id"
+      ]
+    },
+    {
+      "table": "refunds",
+      "columns": [
+        "refund_ref"
+      ]
+    },
+    {
+      "table": "ledger_accounts",
+      "columns": [
+        "owner_type",
+        "creator_id",
+        "currency"
+      ]
+    },
+    {
+      "table": "ledger_transactions",
+      "columns": [
+        "txn_ref"
+      ]
+    },
+    {
+      "table": "creator_statements",
+      "columns": [
+        "creator_id",
+        "period_start",
+        "period_end",
+        "currency"
+      ]
+    },
+    {
+      "table": "payout_requests",
+      "columns": [
+        "payout_ref"
+      ]
+    },
+    {
+      "table": "download_grants",
+      "columns": [
+        "grant_ref"
+      ]
+    },
+    {
+      "table": "notification_templates",
+      "columns": [
+        "template_key",
+        "version"
+      ]
+    },
+    {
+      "table": "coupons",
+      "columns": [
+        "code"
+      ]
+    },
+    {
+      "table": "coupon_redemptions",
+      "columns": [
+        "order_id"
+      ]
+    },
+    {
+      "table": "reviews",
+      "columns": [
+        "buyer_id",
+        "product_id"
+      ]
+    },
+    {
+      "table": "wishlist_items",
+      "columns": [
+        "wishlist_id",
+        "product_id"
+      ]
+    },
+    {
+      "table": "review_reports",
+      "columns": [
+        "review_id",
+        "reporter_id"
+      ]
+    },
+    {
+      "table": "categories",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "tags",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "license_templates",
+      "columns": [
+        "name"
+      ]
+    },
+    {
+      "table": "license_templates",
+      "columns": [
+        "slug"
+      ]
+    },
+    {
+      "table": "user_profiles",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "identity_tokens",
+      "columns": [
+        "token_hash"
+      ]
+    },
+    {
+      "table": "creator_profiles",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "creator_payout_profiles",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "font_metadata",
+      "columns": [
+        "font_family_id"
+      ]
+    },
+    {
+      "table": "product_versions",
+      "columns": [
+        "product_id",
+        "version"
+      ]
+    },
+    {
+      "table": "product_license_options",
+      "columns": [
+        "product_id",
+        "license_template_id"
+      ]
+    },
+    {
+      "table": "asset_versions",
+      "columns": [
+        "object_key"
+      ]
+    },
+    {
+      "table": "asset_versions",
+      "columns": [
+        "asset_id",
+        "version_no"
+      ]
+    },
+    {
+      "table": "asset_upload_sessions",
+      "columns": [
+        "staging_key"
+      ]
+    },
+    {
+      "table": "product_assets",
+      "columns": [
+        "product_id",
+        "asset_id",
+        "role"
+      ]
+    },
+    {
+      "table": "cart_items",
+      "columns": [
+        "cart_id",
+        "product_id",
+        "license_option_id"
+      ]
+    },
+    {
+      "table": "license_snapshots",
+      "columns": [
+        "order_item_id"
+      ]
+    },
+    {
+      "table": "entitlements",
+      "columns": [
+        "order_item_id"
+      ]
+    },
+    {
+      "table": "outbox_events",
+      "columns": [
+        "event_id"
+      ]
+    }
+  ],
+  "required_foreign_keys": [
+    {
+      "table": "asset_scan_results",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_upload_sessions",
+      "column": "asset_id",
+      "referenced_table": "assets",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_upload_sessions",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_upload_sessions",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_versions",
+      "column": "asset_id",
+      "referenced_table": "assets",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_versions",
+      "column": "uploaded_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "assets",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "cart_items",
+      "column": "cart_id",
+      "referenced_table": "carts",
+      "referenced_column": "id"
+    },
+    {
+      "table": "cart_items",
+      "column": "license_option_id",
+      "referenced_table": "product_license_options",
+      "referenced_column": "id"
+    },
+    {
+      "table": "cart_items",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "carts",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "checkout_sessions",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "checkout_sessions",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "collection_products",
+      "column": "collection_id",
+      "referenced_table": "collections",
+      "referenced_column": "id"
+    },
+    {
+      "table": "collection_products",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "coupon_redemptions",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "coupon_redemptions",
+      "column": "coupon_id",
+      "referenced_table": "coupons",
+      "referenced_column": "id"
+    },
+    {
+      "table": "coupon_redemptions",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_applications",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_payout_profiles",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_profiles",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_statements",
+      "column": "creator_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "creator_stores",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "download_events",
+      "column": "grant_id",
+      "referenced_table": "download_grants",
+      "referenced_column": "id"
+    },
+    {
+      "table": "download_grants",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "download_grants",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "download_grants",
+      "column": "entitlement_id",
+      "referenced_table": "entitlements",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "license_snapshot_id",
+      "referenced_table": "license_snapshots",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "order_item_id",
+      "referenced_table": "order_items",
+      "referenced_column": "id"
+    },
+    {
+      "table": "entitlements",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "font_metadata",
+      "column": "font_family_id",
+      "referenced_table": "font_families",
+      "referenced_column": "id"
+    },
+    {
+      "table": "font_styles",
+      "column": "font_family_id",
+      "referenced_table": "font_families",
+      "referenced_column": "id"
+    },
+    {
+      "table": "identity_tokens",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "ledger_accounts",
+      "column": "creator_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "ledger_entries",
+      "column": "ledger_account_id",
+      "referenced_table": "ledger_accounts",
+      "referenced_column": "id"
+    },
+    {
+      "table": "ledger_entries",
+      "column": "ledger_transaction_id",
+      "referenced_table": "ledger_transactions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "ledger_transactions",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "license_snapshots",
+      "column": "license_option_id",
+      "referenced_table": "product_license_options",
+      "referenced_column": "id"
+    },
+    {
+      "table": "license_snapshots",
+      "column": "license_template_id",
+      "referenced_table": "license_templates",
+      "referenced_column": "id"
+    },
+    {
+      "table": "license_snapshots",
+      "column": "order_item_id",
+      "referenced_table": "order_items",
+      "referenced_column": "id"
+    },
+    {
+      "table": "notification_attempts",
+      "column": "outbox_event_id",
+      "referenced_table": "outbox_events",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_items",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_items",
+      "column": "creator_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_items",
+      "column": "license_option_id",
+      "referenced_table": "product_license_options",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_items",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_items",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_status_histories",
+      "column": "actor_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "order_status_histories",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "orders",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payment_attempts",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payment_transactions",
+      "column": "attempt_id",
+      "referenced_table": "payment_attempts",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payment_transactions",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payout_reconciliation_items",
+      "column": "payout_transaction_id",
+      "referenced_table": "payout_transactions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payout_requests",
+      "column": "approved_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payout_requests",
+      "column": "creator_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payout_requests",
+      "column": "requested_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payout_transactions",
+      "column": "payout_request_id",
+      "referenced_table": "payout_requests",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_assets",
+      "column": "asset_id",
+      "referenced_table": "assets",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_assets",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_assets",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_category_map",
+      "column": "category_id",
+      "referenced_table": "categories",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_category_map",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_license_options",
+      "column": "license_template_id",
+      "referenced_table": "license_templates",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_license_options",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_tag_map",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_tag_map",
+      "column": "tag_id",
+      "referenced_table": "tags",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_versions",
+      "column": "changed_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "product_versions",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "products",
+      "column": "creator_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "products",
+      "column": "font_family_id",
+      "referenced_table": "font_families",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refunds",
+      "column": "actor_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refunds",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refunds",
+      "column": "payment_transaction_id",
+      "referenced_table": "payment_transactions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "review_reports",
+      "column": "moderated_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "review_reports",
+      "column": "reporter_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "review_reports",
+      "column": "review_id",
+      "referenced_table": "reviews",
+      "referenced_column": "id"
+    },
+    {
+      "table": "reviews",
+      "column": "buyer_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "reviews",
+      "column": "moderated_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "reviews",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "user_profiles",
+      "column": "user_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "wishlist_items",
+      "column": "product_id",
+      "referenced_table": "products",
+      "referenced_column": "id"
+    },
+    {
+      "table": "wishlist_items",
+      "column": "wishlist_id",
+      "referenced_table": "wishlists",
+      "referenced_column": "id"
+    },
+    {
+      "table": "wishlists",
+      "column": "owner_id",
+      "referenced_table": "users",
+      "referenced_column": "id"
+    }
+  ],
+  "required_indexes": [
+    {
+      "table": "font_styles",
+      "columns": [
+        "font_family_id",
+        "sort_order"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "creator_id",
+        "status"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "status",
+        "published_at"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "display_name",
+        "short_description",
+        "full_description"
+      ],
+      "type": "FULLTEXT"
+    },
+    {
+      "table": "product_category_map",
+      "columns": [
+        "category_id"
+      ]
+    },
+    {
+      "table": "product_tag_map",
+      "columns": [
+        "tag_id"
+      ]
+    },
+    {
+      "table": "product_license_options",
+      "columns": [
+        "product_id",
+        "is_active"
+      ]
+    },
+    {
+      "table": "collections",
+      "columns": [
+        "is_visible"
+      ]
+    },
+    {
+      "table": "collection_products",
+      "columns": [
+        "collection_id",
+        "sort_order"
+      ]
+    },
+    {
+      "table": "asset_versions",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "asset_upload_sessions",
+      "columns": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "asset_upload_sessions",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "asset_upload_sessions",
+      "columns": [
+        "expires_at"
+      ]
+    },
+    {
+      "table": "asset_scan_results",
+      "columns": [
+        "asset_version_id"
+      ]
+    },
+    {
+      "table": "product_assets",
+      "columns": [
+        "asset_id"
+      ]
+    },
+    {
+      "table": "product_assets",
+      "columns": [
+        "asset_version_id"
+      ]
+    },
+    {
+      "table": "cart_items",
+      "columns": [
+        "cart_id"
+      ]
+    },
+    {
+      "table": "checkout_sessions",
+      "columns": [
+        "buyer_id"
+      ]
+    },
+    {
+      "table": "checkout_sessions",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "buyer_id"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "status",
+        "paid_at"
+      ]
+    },
+    {
+      "table": "order_items",
+      "columns": [
+        "order_id"
+      ]
+    },
+    {
+      "table": "order_status_histories",
+      "columns": [
+        "order_id",
+        "created_at"
+      ]
+    },
+    {
+      "table": "payment_attempts",
+      "columns": [
+        "order_id",
+        "status"
+      ]
+    },
+    {
+      "table": "payment_attempts",
+      "columns": [
+        "provider",
+        "status"
+      ]
+    },
+    {
+      "table": "payment_transactions",
+      "columns": [
+        "order_id"
+      ]
+    },
+    {
+      "table": "payment_webhook_events",
+      "columns": [
+        "provider"
+      ]
+    },
+    {
+      "table": "refunds",
+      "columns": [
+        "order_id"
+      ]
+    },
+    {
+      "table": "refunds",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "entitlements",
+      "columns": [
+        "asset_version_id",
+        "status"
+      ]
+    },
+    {
+      "table": "download_grants",
+      "columns": [
+        "entitlement_id"
+      ]
+    },
+    {
+      "table": "download_grants",
+      "columns": [
+        "buyer_id"
+      ]
+    },
+    {
+      "table": "download_grants",
+      "columns": [
+        "asset_version_id"
+      ]
+    },
+    {
+      "table": "outbox_events",
+      "columns": [
+        "status",
+        "next_attempt_at"
+      ]
+    },
+    {
+      "table": "outbox_events",
+      "columns": [
+        "event_name"
+      ]
+    },
+    {
+      "table": "notification_attempts",
+      "columns": [
+        "outbox_event_id"
+      ]
+    },
+    {
+      "table": "creator_applications",
+      "columns": [
+        "status",
+        "decided_at"
+      ]
+    },
+    {
+      "table": "payout_requests",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "payout_transactions",
+      "columns": [
+        "payout_request_id"
+      ]
+    },
+    {
+      "table": "payout_reconciliation_items",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "analytics_events",
+      "columns": [
+        "event_name",
+        "occurred_at"
+      ]
+    },
+    {
+      "table": "analytics_events",
+      "columns": [
+        "occurred_at"
+      ]
+    },
+    {
+      "table": "analytics_events",
+      "columns": [
+        "actor_id"
+      ]
+    },
+    {
+      "table": "audit_logs",
+      "columns": [
+        "actor_id"
+      ]
+    },
+    {
+      "table": "audit_logs",
+      "columns": [
+        "action"
+      ]
+    },
+    {
+      "table": "audit_logs",
+      "columns": [
+        "target_type",
+        "target_id"
+      ]
+    },
+    {
+      "table": "audit_logs",
+      "columns": [
+        "occurred_at"
+      ]
+    }
+  ],
+  "required_primary_keys": [
+    {
+      "table": "user_profiles",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "identity_tokens",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "creator_applications",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "creator_stores",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "creator_payout_profiles",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "creator_profiles",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "font_families",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "font_styles",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "font_metadata",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "categories",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "tags",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "products",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "product_versions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "product_category_map",
+      "columns": [
+        "product_id",
+        "category_id"
+      ]
+    },
+    {
+      "table": "product_tag_map",
+      "columns": [
+        "product_id",
+        "tag_id"
+      ]
+    },
+    {
+      "table": "product_license_options",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "license_templates",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "collections",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "collection_products",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "assets",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "asset_versions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "asset_upload_sessions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "asset_scan_results",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "product_assets",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "carts",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "cart_items",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "checkout_sessions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "order_items",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "order_status_histories",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "coupons",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "coupon_redemptions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payment_attempts",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payment_transactions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payment_webhook_events",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "refunds",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "license_snapshots",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "entitlements",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "download_grants",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "download_events",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "ledger_accounts",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "ledger_transactions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "ledger_entries",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "commission_rules",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "creator_statements",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payout_requests",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payout_transactions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "payout_reconciliation_items",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "outbox_events",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "notification_templates",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "notification_attempts",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "analytics_events",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "audit_logs",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "reviews",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "wishlists",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "wishlist_items",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "review_reports",
+      "columns": [
+        "id"
+      ]
+    }
+  ],
+  "required_column_rules": {
+    "products": {
+      "price_amount_minor": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": true
+      },
+      "currency": {
+        "data_type": "char",
+        "character_maximum_length": 3,
+        "nullable": true
+      },
+      "status": {
+        "data_type": "varchar",
+        "character_maximum_length": 32,
+        "nullable": false,
+        "default": "draft"
+      }
+    },
+    "checkout_sessions": {
+      "status": {
+        "data_type": "varchar",
+        "character_maximum_length": 32,
+        "nullable": false,
+        "default": "initiated"
+      },
+      "order_id": {
+        "data_type": "bigint",
+        "unsigned": true,
+        "nullable": true,
+        "default": null
+      },
+      "payment_attempt_ref": {
+        "data_type": "varchar",
+        "character_maximum_length": 64,
+        "nullable": true,
+        "default": null
+      }
+    },
+    "orders": {
+      "total_minor": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": false
+      },
+      "discount_minor": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": false,
+        "default": "0"
+      },
+      "status": {
+        "data_type": "varchar",
+        "character_maximum_length": 32,
+        "nullable": false,
+        "default": "pending_payment"
+      }
+    },
+    "payment_attempts": {
+      "amount_minor": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": false
+      },
+      "status": {
+        "data_type": "varchar",
+        "character_maximum_length": 32,
+        "nullable": false,
+        "default": "initiated"
+      },
+      "provider_reference": {
+        "data_type": "varchar",
+        "character_maximum_length": 191,
+        "nullable": true,
+        "default": null
+      }
+    },
+    "payment_transactions": {
+      "provider_txn_id": {
+        "data_type": "varchar",
+        "character_maximum_length": 191,
+        "nullable": true,
+        "default": null
+      }
+    },
+    "payment_webhook_events": {
+      "signature_valid": {
+        "data_type": "tinyint",
+        "unsigned": true,
+        "nullable": false
+      }
+    },
+    "ledger_accounts": {
+      "creator_id": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": true,
+        "default": null
+      }
+    },
+    "payout_requests": {
+      "approved_by": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": true,
+        "default": null
+      }
+    },
+    "reviews": {
+      "rating": {
+        "data_type": "int",
+        "unsigned": true,
+        "nullable": false
+      },
+      "deleted_at": {
+        "data_type": "datetime",
+        "nullable": true,
+        "default": null
+      }
+    }
+  },
+  "exact_module_columns": true,
+  "known_gaps": [
+    {
+      "id": "DB-MIG-001",
+      "severity": "P2",
+      "table": "product_category_map + product_tag_map",
+      "description": "AddTaxonomyMapIndexes::down() drops both mapping tables instead of only the reverse-lookup indexes."
+    },
+    {
+      "id": "DB-FK-001",
+      "severity": "P2",
+      "table": "asset_upload_sessions.asset_version_id",
+      "description": "Nullable asset_version_id has no foreign key to asset_versions.id."
+    },
+    {
+      "id": "DB-FK-002",
+      "severity": "P2",
+      "table": "creator_applications.decided_by",
+      "description": "decided_by references users.id conceptually but has no foreign key."
+    },
+    {
+      "id": "FIN-SCHEMA-001",
+      "severity": "P1",
+      "table": "ledger_accounts(owner_type, creator_id, currency)",
+      "description": "creator_id is nullable for platform accounts; a MySQL UNIQUE index permits multiple NULL values, so it does not guarantee one platform account per currency."
+    },
+    {
+      "id": "FIN-SCHEMA-002",
+      "severity": "P1",
+      "table": "ledger_transactions(order_id, refund_ref, payout_ref, kind)",
+      "description": "Business-source idempotency is currently checked with read-before-insert and has no physical unique source-key constraint."
+    },
+    {
+      "id": "FIN-SCHEMA-003",
+      "severity": "P1",
+      "table": "payout_transactions.payout_request_id",
+      "description": "The reference is indexed but not unique; duplicate payout transaction rows can be inserted for one request."
+    },
+    {
+      "id": "PAY-SCHEMA-001",
+      "severity": "P2",
+      "table": "payment_webhook_events(provider, provider_event_id)",
+      "description": "The current unique constraint is provider_event_id alone, not the repository lookup pair (provider, provider_event_id)."
+    }
+  ],
+  "source_commit": "a9d1743c70967cd065efd258f9cf8f01706ac9d9",
+  "module_migration_file_count": 29,
+  "module_owned_table_count": 57,
+  "module_column_count": 539,
+  "migration_files": [
+    "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
+    "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
+    "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php",
+    "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php",
+    "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php",
+    "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php",
+    "modules/Catalog/Database/Migrations/2026-12-20-162000_CreateCollections.php",
+    "modules/Catalog/Database/Migrations/2026-12-20-163000_AddTaxonomyMapIndexes.php",
+    "modules/Checkout/Database/Migrations/2026-12-18-060000_CreateCheckoutSessions.php",
+    "modules/Checkout/Database/Migrations/2026-12-18-140000_AddCheckoutOrderFk.php",
+    "modules/Checkout/Database/Migrations/2026-12-21-164500_AddCouponCodeToCheckoutSessions.php",
+    "modules/Creator/Database/Migrations/2026-12-18-010000_CreateCreatorTables.php",
+    "modules/Delivery/Database/Migrations/2026-12-18-100000_CreateDeliveryTables.php",
+    "modules/Engagement/Database/Migrations/2026-12-23-100000_CreateEngagementReviews.php",
+    "modules/Engagement/Database/Migrations/2026-12-23-100100_CreateEngagementWishlists.php",
+    "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php",
+    "modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php",
+    "modules/Identity/Database/Migrations/2026-12-18-000100_CreateUserProfiles.php",
+    "modules/Identity/Database/Migrations/2026-12-20-160000_CreateIdentityTokens.php",
+    "modules/Identity/Database/Migrations/2026-12-20-161000_AddEmailVerifiedAtToUserProfiles.php",
+    "modules/License/Database/Migrations/2026-12-18-014000_CreateLicenseTemplates.php",
+    "modules/License/Database/Migrations/2026-12-18-090000_CreateLicenseSnapshotsEntitlements.php",
+    "modules/Notification/Database/Migrations/2026-12-18-120000_CreateNotificationTables.php",
+    "modules/Order/Database/Migrations/2026-12-18-070000_CreateOrderTables.php",
+    "modules/Order/Database/Migrations/2026-12-21-165000_AddCouponSnapshotToOrders.php",
+    "modules/Payment/Database/Migrations/2026-12-18-080000_CreatePaymentTables.php",
+    "modules/Payment/Database/Migrations/2026-12-22-050000_AddProviderReferenceToPaymentAttempts.php",
+    "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php",
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
+  ],
+  "migration_blob_sha1": {
+    "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
+    "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php": "9e054ec2ed3acabb00d4d69fa51f6587a61556c1",
+    "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php": "c411f23d30435884897bf5285f360ad6e6fd4999",
+    "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php": "ae8fae8e13beec42c795eea21375a4489c0185dc",
+    "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php": "25ebb342d1f993deb3b55e55569f5e7013286f80",
+    "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php": "d83a4d484cd32b5907462306fa604f4ae0164f22",
+    "modules/Catalog/Database/Migrations/2026-12-20-162000_CreateCollections.php": "23e1117917ce0d57311674c8c27e976f232bcf9c",
+    "modules/Catalog/Database/Migrations/2026-12-20-163000_AddTaxonomyMapIndexes.php": "035b781d53fe20987bbe5f2134af89a5cdd7553c",
+    "modules/Checkout/Database/Migrations/2026-12-18-060000_CreateCheckoutSessions.php": "31035e33cfef5250db9d87b68e24d8d515484776",
+    "modules/Checkout/Database/Migrations/2026-12-18-140000_AddCheckoutOrderFk.php": "005158ec34a7fe61a345b7031824eca2b9525b0c",
+    "modules/Checkout/Database/Migrations/2026-12-21-164500_AddCouponCodeToCheckoutSessions.php": "fcfb291ec3c344a8aded26ecd4f6dcc3f3dc7fba",
+    "modules/Creator/Database/Migrations/2026-12-18-010000_CreateCreatorTables.php": "ac1fc99d0aca1b3c16007ec89f6e10e346f899e5",
+    "modules/Delivery/Database/Migrations/2026-12-18-100000_CreateDeliveryTables.php": "6f5f22f7050519797ad9afabd18ca7ed52566468",
+    "modules/Engagement/Database/Migrations/2026-12-23-100000_CreateEngagementReviews.php": "4df32dd0118c94864a9ef08fc407b431862d0131",
+    "modules/Engagement/Database/Migrations/2026-12-23-100100_CreateEngagementWishlists.php": "30c0372ca6db695e8f807555ed92db6510811129",
+    "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php": "916b00727fa792407dec2383c5b36ccf982d638f",
+    "modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php": "db4c9157755247d3364de8c8c4aaf3b3ee76b694",
+    "modules/Identity/Database/Migrations/2026-12-18-000100_CreateUserProfiles.php": "d5753e1cad1d8a5c42529d9f4c036e5f57b11f20",
+    "modules/Identity/Database/Migrations/2026-12-20-160000_CreateIdentityTokens.php": "9d8d23f5a7de3335ef960be16564321ab3099d24",
+    "modules/Identity/Database/Migrations/2026-12-20-161000_AddEmailVerifiedAtToUserProfiles.php": "707fc8ef35ee2f65e981499d1aafcbe8881540ac",
+    "modules/License/Database/Migrations/2026-12-18-014000_CreateLicenseTemplates.php": "af7be3a3f8a26a0061a0215bdd453a150c819875",
+    "modules/License/Database/Migrations/2026-12-18-090000_CreateLicenseSnapshotsEntitlements.php": "90e9096b75b16e240a7ef42107cdeacfe179b210",
+    "modules/Notification/Database/Migrations/2026-12-18-120000_CreateNotificationTables.php": "2c08571cbd760ecf865870f2b0baea5e7c66cf78",
+    "modules/Order/Database/Migrations/2026-12-18-070000_CreateOrderTables.php": "6adf3a1c453db9ededabf106cd460ea45041f2d5",
+    "modules/Order/Database/Migrations/2026-12-21-165000_AddCouponSnapshotToOrders.php": "318f38af5b76dcfcab25ee69c19ee9e8d0d67f33",
+    "modules/Payment/Database/Migrations/2026-12-18-080000_CreatePaymentTables.php": "60cbe2883b1a527d779efbf738da4a2f6eb35850",
+    "modules/Payment/Database/Migrations/2026-12-22-050000_AddProviderReferenceToPaymentAttempts.php": "510029ea317761473abd066bc103529766ac7e4e",
+    "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php": "d55e2d15171af566c3b8afbb0f91a82138236b7d",
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a"
+  }
+}

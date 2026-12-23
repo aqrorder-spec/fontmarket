@@ -1,0 +1,199 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Portable static regression fixtures for the schema contract tools.
+ * Run from any directory: php tests/run-schema-contract-fixtures.php
+ */
+
+function abortTest(string $message): never
+{
+    fwrite(STDERR, "FAIL: {$message}\n");
+    exit(1);
+}
+
+function assertTrue(bool $condition, string $message): void
+{
+    if (! $condition) {
+        abortTest($message);
+    }
+}
+
+function runProcess(array $command, ?string $cwd = null): array
+{
+    $process = proc_open(
+        $command,
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        $cwd,
+    );
+    if (! is_resource($process)) {
+        abortTest('Unable to start: ' . implode(' ', $command));
+    }
+
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $status = proc_close($process);
+
+    return [$status, (string) $stdout, (string) $stderr];
+}
+
+function removeTree(string $directory): void
+{
+    if (! is_dir($directory)) {
+        return;
+    }
+    $items = scandir($directory);
+    if ($items === false) {
+        return;
+    }
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $directory . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($path) && ! is_link($path)) {
+            removeTree($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($directory);
+}
+
+$packageRoot = dirname(__DIR__);
+$exporter = $packageRoot . '/scripts/database/schema-contract.php';
+$comparator = $packageRoot . '/scripts/database/compare-schema-contracts.php';
+$manifestPath = $packageRoot . '/scripts/database/schema-contract.json';
+
+foreach ([$exporter, $comparator, $manifestPath] as $path) {
+    assertTrue(is_file($path), 'Required package file missing: ' . $path);
+}
+
+foreach ([$exporter, $comparator] as $phpFile) {
+    [$status, $stdout, $stderr] = runProcess([PHP_BINARY, '-l', $phpFile]);
+    assertTrue($status === 0, 'PHP syntax check failed: ' . $stderr . $stdout);
+}
+
+$manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
+assertTrue(count($manifest['migration_files'] ?? []) === 29, 'Expected exactly 29 migration files.');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 29, 'Expected 29 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 68, 'Expected exactly 68 production tables.');
+assertTrue(count($manifest['required_columns'] ?? []) === 57, 'Expected 57 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 539, 'Expected exactly 539 module columns.');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 57, 'Expected 57 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 49, 'Expected 49 unique-index assertions.');
+assertTrue(count($manifest['required_indexes'] ?? []) === 47, 'Expected 47 query-index assertions.');
+assertTrue(count($manifest['required_foreign_keys'] ?? []) === 86, 'Expected 86 foreign-key assertions.');
+assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
+assertTrue(
+    array_diff($manifest['migration_files'], array_keys($manifest['migration_blob_sha1'])) === [],
+    'At least one migration file has no fingerprint.',
+);
+
+$tempRoot = sys_get_temp_dir() . '/fontmarket-schema-contract-' . bin2hex(random_bytes(6));
+$fixtureScriptDir = $tempRoot . '/scripts/database';
+$fixtureMigration = $tempRoot . '/modules/Fixture/Database/Migrations/2026-01-01-000001_CreateFixture.php';
+if (! mkdir($fixtureScriptDir, 0775, true) && ! is_dir($fixtureScriptDir)) {
+    abortTest('Unable to create temporary script directory.');
+}
+if (! mkdir(dirname($fixtureMigration), 0775, true) && ! is_dir(dirname($fixtureMigration))) {
+    abortTest('Unable to create temporary migration directory.');
+}
+
+try {
+    copy($exporter, $fixtureScriptDir . '/schema-contract.php');
+    $migrationSource = "<?php\n// fixture migration\n";
+    file_put_contents($fixtureMigration, $migrationSource);
+    $gitBlobSha = sha1('blob ' . strlen($migrationSource) . "\0" . $migrationSource);
+    $relativeMigration = 'modules/Fixture/Database/Migrations/2026-01-01-000001_CreateFixture.php';
+
+    $fixtureContract = [
+        'contract_version' => 3,
+        'source_commit' => 'fixture',
+        'module_migration_file_count' => 1,
+        'module_owned_table_count' => 1,
+        'module_column_count' => 1,
+        'migration_files' => [$relativeMigration],
+        'migration_blob_sha1' => [$relativeMigration => $gitBlobSha],
+        'required_columns' => ['fixture_table' => ['id']],
+        'required_primary_keys' => [['table' => 'fixture_table', 'columns' => ['id']]],
+        'required_unique_indexes' => [],
+        'required_indexes' => [],
+        'required_foreign_keys' => [],
+    ];
+    $fixtureContractPath = $fixtureScriptDir . '/fixture-contract.json';
+    file_put_contents($fixtureContractPath, json_encode($fixtureContract, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+
+    [$status, $stdout, $stderr] = runProcess([
+        PHP_BINARY,
+        $fixtureScriptDir . '/schema-contract.php',
+        '--contract',
+        $fixtureContractPath,
+        '--output',
+        $tempRoot . '/ignored-separated.json',
+        '--check-only',
+    ], $tempRoot);
+    assertTrue($status === 0, 'Valid migration fingerprint should pass with separated CLI options: ' . $stderr . $stdout);
+    assertTrue(str_contains($stdout, 'MIGRATION CONTRACT PASSED'), 'Static fixture success message missing.');
+
+    [$status, $stdout, $stderr] = runProcess([
+        PHP_BINARY,
+        $fixtureScriptDir . '/schema-contract.php',
+        '--contract=' . $fixtureContractPath,
+        '--output=' . $tempRoot . '/ignored-equals.json',
+        '--check-only',
+    ], $tempRoot);
+    assertTrue($status === 0, 'Valid migration fingerprint should pass with equals CLI options: ' . $stderr . $stdout);
+
+    file_put_contents($fixtureMigration, $migrationSource . "// changed after review\n");
+    [$status, $stdout, $stderr] = runProcess([
+        PHP_BINARY,
+        $fixtureScriptDir . '/schema-contract.php',
+        '--contract=' . $fixtureContractPath,
+        '--check-only',
+    ], $tempRoot);
+    assertTrue($status !== 0, 'Modified migration must fail the fingerprint gate.');
+    assertTrue(str_contains(strtolower($stderr), 'source changed'), 'Fingerprint mismatch diagnostic missing.');
+
+    copy($comparator, $fixtureScriptDir . '/compare-schema-contracts.php');
+    $mysqlSnapshot = [
+        'contract_version' => 3,
+        'server_version' => '8.4-fixture',
+        'sha256' => 'fixture-sha',
+        'tables' => ['fixture_table' => ['columns' => [['name' => 'id', 'column_type' => 'bigint unsigned']]]],
+    ];
+    $mariaSnapshot = $mysqlSnapshot;
+    $mariaSnapshot['server_version'] = '11.4-fixture';
+    $mysqlPath = $tempRoot . '/mysql.json';
+    $mariaPath = $tempRoot . '/mariadb.json';
+    file_put_contents($mysqlPath, json_encode($mysqlSnapshot, JSON_THROW_ON_ERROR));
+    file_put_contents($mariaPath, json_encode($mariaSnapshot, JSON_THROW_ON_ERROR));
+
+    [$status, $stdout, $stderr] = runProcess([
+        PHP_BINARY,
+        $fixtureScriptDir . '/compare-schema-contracts.php',
+        $mysqlPath,
+        $mariaPath,
+    ]);
+    assertTrue($status === 0, 'Equivalent snapshots should pass parity: ' . $stderr . $stdout);
+
+    $mariaSnapshot['tables']['fixture_table']['columns'][0]['column_type'] = 'int unsigned';
+    file_put_contents($mariaPath, json_encode($mariaSnapshot, JSON_THROW_ON_ERROR));
+    [$status, $stdout, $stderr] = runProcess([
+        PHP_BINARY,
+        $fixtureScriptDir . '/compare-schema-contracts.php',
+        $mysqlPath,
+        $mariaPath,
+    ]);
+    assertTrue($status !== 0, 'Different column types must fail parity.');
+    assertTrue(str_contains(strtolower($stderr), 'schema difference'), 'Parity mismatch diagnostic missing.');
+
+    fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, and comparator positive/negative fixtures.\n");
+} finally {
+    removeTree($tempRoot);
+}

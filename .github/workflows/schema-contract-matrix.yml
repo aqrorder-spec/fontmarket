@@ -1,0 +1,207 @@
+name: Schema Contract Matrix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/**/Database/Migrations/**'
+      - 'modules/**/Infrastructure/Repositories/**'
+      - 'modules/**/Application/Queries/**'
+      - 'app/Commands/MigrationsGateCommand.php'
+      - 'scripts/database/**'
+      - '.github/workflows/schema-contract-matrix.yml'
+      - 'composer.json'
+      - 'composer.lock'
+  pull_request:
+    paths:
+      - 'modules/**/Database/Migrations/**'
+      - 'modules/**/Infrastructure/Repositories/**'
+      - 'modules/**/Application/Queries/**'
+      - 'app/Commands/MigrationsGateCommand.php'
+      - 'scripts/database/**'
+      - '.github/workflows/schema-contract-matrix.yml'
+      - 'composer.json'
+      - 'composer.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema-contract:
+    name: Contract on PHP 8.4 / ${{ matrix.engine_label }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine_key: mysql
+            engine_label: MySQL 8.4
+            db_port: '3306'
+            schema_output: build/schema-contract-mysql.json
+          - engine_key: mariadb
+            engine_label: MariaDB 11.4
+            db_port: '3307'
+            schema_output: build/schema-contract-mariadb.json
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: fontmarket_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: fontmarket_ci
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, mysqli
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Verify migration inventory and source fingerprints
+        run: php scripts/database/schema-contract.php --check-only
+
+      - name: Recreate database with deterministic UTF-8 collation
+        env:
+          DB_PORT: ${{ matrix.db_port }}
+        run: |
+          set -euo pipefail
+          php -r '
+            $db = new mysqli("127.0.0.1", "root", "root", "", (int) getenv("DB_PORT"));
+            $db->query("DROP DATABASE IF EXISTS fontmarket_ci");
+            $db->query("CREATE DATABASE fontmarket_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            echo "Created fontmarket_ci with utf8mb4_unicode_ci on port ".getenv("DB_PORT").PHP_EOL;
+          '
+
+      - name: Configure CodeIgniter database
+        env:
+          DB_PORT: ${{ matrix.db_port }}
+        run: |
+          set -euo pipefail
+          printf 'CI_ENVIRONMENT=development\n' > .env
+          printf 'database.default.hostname=127.0.0.1\n' >> .env
+          printf 'database.default.port=%s\n' "$DB_PORT" >> .env
+          printf 'database.default.database=fontmarket_ci\n' >> .env
+          printf 'database.default.username=root\n' >> .env
+          printf 'database.default.password=root\n' >> .env
+
+      - name: Migration gate — inventory
+        run: |
+          set -o pipefail
+          php spark migrations:gate inventory | tee "build-${{ matrix.engine_key }}-inventory.log"
+
+      - name: Migration gate — clean database preflight
+        run: |
+          set -o pipefail
+          php spark migrations:gate pre | tee "build-${{ matrix.engine_key }}-pre.log"
+
+      - name: Apply all production migrations
+        run: |
+          set -o pipefail
+          php spark migrate --all | tee "build-${{ matrix.engine_key }}-migrate.log"
+
+      - name: Migration gate — post-migration assertions
+        run: |
+          set -o pipefail
+          php spark migrations:gate post | tee "build-${{ matrix.engine_key }}-post.log"
+
+      - name: Assert migration history has no pending rows
+        run: |
+          set -euo pipefail
+          php spark migrate:status | tee "build-${{ matrix.engine_key }}-migrate-status.log"
+          if grep -qE '[|][[:space:]]+---[[:space:]]+[|]' "build-${{ matrix.engine_key }}-migrate-status.log"; then
+            echo '::error::migrate:status still shows pending migrations'
+            exit 1
+          fi
+
+      - name: Export and verify schema contract
+        env:
+          DB_PORT: ${{ matrix.db_port }}
+          SCHEMA_OUTPUT: ${{ matrix.schema_output }}
+        run: |
+          set -euo pipefail
+          FONTMARKET_DB_HOST=127.0.0.1 \
+          FONTMARKET_DB_PORT="$DB_PORT" \
+          FONTMARKET_DB_NAME=fontmarket_ci \
+          FONTMARKET_DB_USER=root \
+          FONTMARKET_DB_PASSWORD=root \
+            php scripts/database/schema-contract.php --output "$SCHEMA_OUTPUT"
+
+      - name: Upload migration and schema diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema-contract-diagnostics-${{ matrix.engine_key }}
+          path: |
+            build-${{ matrix.engine_key }}-inventory.log
+            build-${{ matrix.engine_key }}-pre.log
+            build-${{ matrix.engine_key }}-migrate.log
+            build-${{ matrix.engine_key }}-post.log
+            build-${{ matrix.engine_key }}-migrate-status.log
+            ${{ matrix.schema_output }}
+          if-no-files-found: ignore
+
+      - name: Upload canonical schema snapshot
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema-contract-${{ matrix.engine_key }}
+          path: ${{ matrix.schema_output }}
+          if-no-files-found: error
+
+  schema-parity:
+    name: MySQL 8.4 vs MariaDB 11.4 parity
+    runs-on: ubuntu-latest
+    needs: schema-contract
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Download MySQL snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: schema-contract-mysql
+          path: build/mysql
+
+      - name: Download MariaDB snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: schema-contract-mariadb
+          path: build/mariadb
+
+      - name: Compare canonical schema snapshots
+        run: |
+          set -euo pipefail
+          php scripts/database/compare-schema-contracts.php \
+            build/mysql/schema-contract-mysql.json \
+            build/mariadb/schema-contract-mariadb.json

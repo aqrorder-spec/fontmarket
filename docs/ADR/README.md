@@ -27,3 +27,4 @@
 | [ADR-24](ADR-0024-supported-currencies-idr-usd.md) | Supported currency set IDR + USD (DEC-009) | ACCEPTED (2026-12-22, session 15) |
 | [ADR-25](ADR-0025-pre-order-payment-route-capability-preflight.md) | Pre-order payment-route capability preflight (provider x currency, fail-closed) | ACCEPTED (2026-12-22, session 17) |
 | [ADR-26](ADR-0026-engagement-reviews-wishlist-activation.md) | Engagement activation: verified-purchase reviews (pre-moderation, 1..5 stars, unique buyer/product), reports, private-default wishlists, computed rating summary | ACCEPTED (2026-12-23, owner post-MVP instruction) |
+| [ADR-27](ADR-0027-production-posture-fake-payment-fail-closed.md) | Production posture: fake payment fails closed (non-acknowledgable); sandbox routes env-gated; CI pipefail + gate manifest | ACCEPTED (2026-12-23, audit a9d1743c remediation wave 1) |

@@ -48,21 +48,18 @@ final class MigrationsGateCommand extends BaseCommand
      * The full table manifest of the production `migrate --all` build
      * (MIG-CLEAN-02 evidence). Source: REA-MAP.md table ownership + vendor
      * tables (Shield auth tables and users, settings, queue) — mirrors the
-     * once-migrated reference schema (64 tables incl. the `migrations`
-     * history table itself; +`identity_tokens` since the AUTH-002 batch;
-     * +`collections`/`collection_products` since the CAT-009 batch;
-     * +`coupons`/`coupon_redemptions` since the MKT coupon batch).
+     * once-migrated reference schema (68 tables incl. the `migrations`
+     * history table itself; +`identity_tokens` since AUTH-002;
+     * +`collections`/`collection_products` since CAT-009;
+     * +`coupons`/`coupon_redemptions` since the MKT coupon batch;
+     * +`reviews`/`wishlists`/`wishlist_items`/`review_reports` since ADR-0026).
      * The `factories` table of the stock framework example migration is
      * deliberately absent: it exists only on the testing lane
      * (Tests\Support namespace), never in production discovery.
      *
-     * Reference counts for the constraint floors (same schema): 81
-     * foreign keys; 109 unique indexes through session-18, 111 since the
-     * session-19 settlement invariants (+2 UNIQUE keys on
-     * payment_transactions: attempt_id + provider_txn_id, migration
-     * 2026-12-22-080000) on MySQL 8.4; the SQLite lane reports 80 FK /
-     * 49 unique (driver-specific unique counting); floors keep a safety
-     * margin.
+     * FK/unique counts are safety floors only (70 foreign keys / 40
+     * unique indexes), not a per-table schema contract. The schema-contract
+     * matrix checks module-owned columns and declared keys on both engines.
      */
     private const EXPECTED_TABLES = [
         // vendor: Shield auth
@@ -102,6 +99,8 @@ final class MigrationsGateCommand extends BaseCommand
         'payout_transactions', 'payout_reconciliation_items',
         // Notification
         'outbox_events', 'notification_templates', 'notification_attempts',
+        // Engagement (ADR-0026)
+        'reviews', 'wishlists', 'wishlist_items', 'review_reports',
         // Analytics / Admin
         'analytics_events', 'audit_logs',
     ];

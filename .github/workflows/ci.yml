@@ -60,19 +60,28 @@ jobs:
         run: php spark list
 
       - name: "Migration gate — inventory validation (ERN-3, PRD §29.3)"
-        run: php spark migrations:gate inventory | tee build-gate-inventory.log
+        run: |
+          set -o pipefail
+          php spark migrations:gate inventory | tee build-gate-inventory.log
 
       - name: "Migration gate — clean-DB pre-check (ERN-3, PRD §29.4 MIG-CLEAN-01)"
-        run: php spark migrations:gate pre | tee build-gate-pre.log
+        run: |
+          set -o pipefail
+          php spark migrations:gate pre | tee build-gate-pre.log
 
       - name: "Run migrations --all (modules + Shield/Settings/Queue)"
-        run: php spark migrate --all | tee build-migrate.log
+        run: |
+          set -o pipefail
+          php spark migrate --all | tee build-migrate.log
 
       - name: "Migration gate — post checks: schema manifest, FK/unique floors, history equals inventory, no pending (ERN-3, PRD §29.4 MIG-CLEAN-02/03)"
-        run: php spark migrations:gate post | tee build-gate-post.log
+        run: |
+          set -o pipefail
+          php spark migrations:gate post | tee build-gate-post.log
 
       - name: "migrate:status evidence + no-pending assertion (PRD §29.4 MIG-CLEAN-03)"
         run: |
+          set -o pipefail
           php spark migrate:status | tee build-migrate-status.log
           # A PENDING row renders Group/Migrated-On/Batch as bare '---' CELLS;
           # table borders (+----+) also contain dash runs, so the match must be
