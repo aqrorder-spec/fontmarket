@@ -222,6 +222,25 @@ final class ConfirmCheckout
 
             $discount        = $couponEvaluation->discountMinor;
             $couponSnapshot  = $couponEvaluation->snapshot;
+
+            // F-03 (financial P0 wave): the funding policy must be
+            // EXPLICIT on the immutable snapshot the order row will
+            // carry — 'platform' (ADR-0019, the only supported policy;
+            // CheckoutRules::COUPON_FUNDING_SOURCE is the configured
+            // boundary). A snapshot carrying any other/unknown funding
+            // source is REFUSED here — never settled later under a
+            // silently-wrong policy.
+            $fundingSource = (string) ($couponSnapshot['funding_source'] ?? '');
+
+            if ($fundingSource !== CheckoutRules::COUPON_FUNDING_SOURCE) {
+                log_message(
+                    'error',
+                    '[checkout] coupon "{code}" carries unsupported funding source "{funding}"; confirm refused.',
+                    ['code' => $session->couponCode, 'funding' => $fundingSource !== '' ? $fundingSource : '(absent)'],
+                );
+
+                throw CouponNoLongerValid::forFundingSource($session->couponCode, $fundingSource);
+            }
         }
 
         $fee      = CheckoutRules::FEE_MINOR_DEFAULT;

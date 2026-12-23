@@ -33,6 +33,20 @@ use Modules\Order\Application\DTO\OrderWithItems;
  * commission snapshot) plus its entries appended in ONE database
  * transaction (LedgerTransactionRepositoryInterface::appendTransaction).
  *
+ * F-03 (financial P0 wave) — the PLATFORM-FUNDED COUPON subsidy leg
+ * (ADR-0019 'platform' is the accepted policy): when the order carries a
+ * coupon discount D (order-level discount_minor > 0) funded by the
+ * platform, the creator basis stays the UNDISCOUNTED item gross (the
+ * seller is whole by design) and the settlement books the platform's
+ * funding cost EXPLICITLY: platform account DEBIT promotion_expense D.
+ * The reconciliation equation (fee=0, the current DEC-010 TBD posture):
+ *   creator_payable credits (G) - promotion_expense debits (D) == captured total (T)
+ * — the ledger reconciles to the money the buyer actually paid, and the
+ * discount never disappears between Checkout and Finance. An order
+ * carrying a coupon snapshot with an UNSUPPORTED funding source is HELD
+ * from settlement (error log + audit row, return 0) — never silently
+ * settled as a zero discount.
+ *
  * Fee basis: the committed ITEM-level fee_minor values from the Order
  * snapshot (order.fee_minor is the order-level roll-up — FIN-001 requires
  * per-creator splits, so item fees are summed per creator). The commission
@@ -99,6 +113,49 @@ final class RecordOrderSettlement
             return 0;
         }
 
+        // F-03: the coupon funding decision — read from the IMMUTABLE
+        // order snapshot, never from live coupon configuration.
+        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
+        $couponSnapshot = $snapshot->order['coupon_snapshot'] ?? null;
+        $couponSnapshot = is_array($couponSnapshot) ? $couponSnapshot : null;
+
+        if ($discountMinor > 0) {
+            $fundingSource = (string) ($couponSnapshot['funding_source'] ?? '');
+
+            if ($fundingSource === '') {
+                // Legacy pre-F-03 snapshots carry no funding_source field —
+                // ADR-0019's ACCEPTED policy ('platform') governed every
+                // couponed order this ledger ever settled, so the posture
+                // is DOCUMENTED, not guessed. Logged for observability.
+                log_message(
+                    'info',
+                    '[finance] order #{id} discount {discount} carries a legacy coupon snapshot without funding_source; settling under the ADR-0019 platform-funded policy.',
+                    ['id' => $orderId, 'discount' => $discountMinor],
+                );
+            } elseif ($fundingSource !== FinanceRules::COUPON_FUNDING_PLATFORM) {
+                // Unknown/unsupported policy: HOLD the settlement for
+                // review — never silently treat the discount as zero.
+                log_message(
+                    'error',
+                    '[finance] settlement HELD for order #{id}: coupon funding source "{funding}" is not the accepted platform policy.',
+                    ['id' => $orderId, 'funding' => $fundingSource],
+                );
+
+                $this->audit->record(
+                    'finance.settlement_held_unknown_funding',
+                    'order',
+                    $orderId,
+                    [
+                        'order_id'        => $orderId,
+                        'discount_minor'  => $discountMinor,
+                        'funding_source'  => $fundingSource,
+                    ],
+                );
+
+                return 0;
+            }
+        }
+
         $ruleSnapshot = $this->commissionSnapshot($currency);
         $platform     = $this->accounts->findOrCreatePlatformAccount($currency);
         $createdAt    = $this->clock->now();
@@ -120,6 +177,23 @@ final class RecordOrderSettlement
             $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::GROSS_SALES, $grossMinor, $currency, $createdAt);
             $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PLATFORM_FEE, $feeMinor, $currency, $createdAt);
             $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, $payable->minor, $currency, $createdAt);
+        }
+
+        // F-03 — the platform-funded subsidy leg: the platform absorbed
+        // the buyer discount D; its cost books EXPLICITLY (platform
+        // account only — never on creator accounts, never in the creator
+        // payable computation). The reconciliation equation:
+        //   creator_payable credits - promotion_expense debits == captured total
+        // holds under the fee=0 DEC-010 TBD posture the ledger documents.
+        if ($discountMinor > 0) {
+            $entries[] = LedgerEntry::new(
+                $platform->id,
+                LedgerEntry::DIRECTION_DEBIT,
+                LedgerEntryCategory::PROMOTION_EXPENSE,
+                $discountMinor,
+                $currency,
+                $createdAt,
+            );
         }
 
         $transaction = LedgerTransaction::new(
@@ -144,6 +218,8 @@ final class RecordOrderSettlement
                 'creators'      => count($perCreatorGross),
                 'currency'      => $currency,
                 'rate_bps'      => $ruleSnapshot['rate_bps'] ?? 0,
+                'discount_minor' => $discountMinor,
+                'funding_source' => $discountMinor > 0 ? FinanceRules::COUPON_FUNDING_PLATFORM : null,
                 'correlation'   => 'finance.settlement',
             ],
         );

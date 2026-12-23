@@ -34,6 +34,17 @@ final class CheckoutRules
     public const DISCOUNT_MINOR_DEFAULT = 0;
 
     /**
+     * F-03 (financial P0 wave): the ACTIVE coupon funding policy —
+     * 'platform' (ADR-0019, ACCEPTED 2026-12-21: the platform absorbs
+     * the buyer discount; item-level creator payables stay on the
+     * UNDISCOUNTED basis and the Finance settlement books the subsidy
+     * as an explicit promotion_expense leg). A coupon evaluation whose
+     * snapshot carries any OTHER funding source is REFUSED at confirm —
+     * never silently treated as a different policy.
+     */
+    public const COUPON_FUNDING_SOURCE = 'platform';
+
+    /**
      * Order-level platform fee share default (minor units). TBD DEC-010:
      * the FIN-001 commission policy records its snapshot basis later.
      */

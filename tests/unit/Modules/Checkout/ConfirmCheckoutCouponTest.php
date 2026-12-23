@@ -80,6 +80,9 @@ final class ConfirmCheckoutCouponTest extends TestCase
                 'code'          => 'SAVE10',
                 'discount_type' => 'percentage',
                 'discount_value' => 10,
+                // F-03: the funding policy rides every evaluation snapshot
+                // (Coupon::snapshot() stamps it; the fakes mirror the contract).
+                'funding_source' => 'platform',
             ], 'percentage', 10),
         ]);
 
@@ -97,6 +100,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
         self::assertSame('SAVE10', $request->couponSnapshot['code']);
         self::assertSame('percentage', $request->couponSnapshot['discount_type']);
         self::assertSame(10, $request->couponSnapshot['discount_value']);
+        self::assertSame('platform', $request->couponSnapshot['funding_source'], 'F-03: the funding policy rides the immutable order snapshot.');
 
         // The payment initiation amount is the DISCOUNTED total (PAY-001
         // cross-checks the same number against the order row).
@@ -115,7 +119,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
         $this->attachCoupon($view->sessionRef);
 
         $promotion = new FakeCartPromotion([
-            new CouponEvaluation(5, 'SAVE10', 450, [], 'percentage', 10),
+            new CouponEvaluation(5, 'SAVE10', 450, ['funding_source' => 'platform'], 'percentage', 10),
         ]);
 
         $this->confirm($promotion)->handle(self::BUYER, $view->sessionRef);
@@ -124,6 +128,25 @@ final class ConfirmCheckoutCouponTest extends TestCase
         // LIVE license template ids from the revalidated order lines.
         self::assertSame(4500, $promotion->calls[0]['subtotal']);
         self::assertSame([1, 2], $promotion->calls[0]['templates']);
+    }
+
+    // ----------------------------------------------------------------
+    // F-03 (financial P0 wave): the funding policy must be explicit
+    // ----------------------------------------------------------------
+
+    public function testAnUnknownCouponFundingSourceRefusesTheConfirmLoudly(): void
+    {
+        $view = $this->initiate();
+        $this->attachCoupon($view->sessionRef);
+
+        $promotion = new FakeCartPromotion([
+            new CouponEvaluation(5, 'SAVE10', 450, ['funding_source' => 'shared-fund'], 'percentage', 10),
+        ]);
+
+        $this->expectException(CouponNoLongerValid::class);
+        $this->expectExceptionMessage('unsupported funding source');
+
+        $this->confirm($promotion)->handle(self::BUYER, $view->sessionRef);
     }
 
     // ----------------------------------------------------------------
@@ -238,7 +261,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
         $apply = new \Modules\Checkout\Application\Commands\ApplyCouponToCheckout(
             $this->sessions,
             new FakeCartPromotion([
-                new CouponEvaluation(5, 'SAVE10', 450, [], 'percentage', 10),
+                new CouponEvaluation(5, 'SAVE10', 450, ['funding_source' => 'platform'], 'percentage', 10),
             ]),
             $this->authorizer(),
             new \Modules\Checkout\Application\Queries\CheckoutSessionQuery(
@@ -274,7 +297,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
         $this->attachCoupon($view->sessionRef);
 
         $promotion = new FakeCartPromotion([
-            new CouponEvaluation(5, 'SAVE10', 450, [], 'percentage', 10),
+            new CouponEvaluation(5, 'SAVE10', 450, ['funding_source' => 'platform'], 'percentage', 10),
         ]);
 
         // The recorder double that plays the CLAIM's refusal (MKT-001, wave

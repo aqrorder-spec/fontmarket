@@ -39,4 +39,19 @@ final class CouponNoLongerValid extends DomainException
             $exhausted->reason,
         ));
     }
+
+    /**
+     * F-03 (financial P0 wave): the evaluation snapshot carried an
+     * unsupported/absent coupon funding source — the order is NEVER
+     * placed under an unknown discount-funding policy (ADR-0019 'platform'
+     * is the only accepted posture).
+     */
+    public static function forFundingSource(string $couponCode, string $fundingSource): self
+    {
+        return new self(sprintf(
+            'Coupon "%s" carries an unsupported funding source ("%s") — remove it and confirm again.',
+            $couponCode,
+            $fundingSource !== '' ? $fundingSource : '(absent)',
+        ));
+    }
 }

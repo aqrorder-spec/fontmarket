@@ -18,6 +18,10 @@ namespace Modules\Finance\Domain\Enums;
  *   payout        debit   (- paid out)
  *   creator_payable credit (platform-side liability mirror only — never
  *                          booked on creator accounts)
+ *   promotion_expense debit (PLATFORM-ONLY — F-03: the platform's cost of
+ *                          funding a platform-funded coupon discount; never
+ *                          booked on creator accounts, never in the creator
+ *                          payable computation)
  *
  * @covers FIN-001 FIN-002 FIN-003
  */
@@ -30,6 +34,9 @@ final class LedgerEntryCategory
     public const ADJUSTMENT     = 'adjustment';
     public const PAYOUT         = 'payout';
 
+    /** F-03 (financial P0 wave): platform-funded coupon subsidy expense (platform accounts only). */
+    public const PROMOTION_EXPENSE = 'promotion_expense';
+
     /** @return list<string> */
     public const ALL = [
         self::GROSS_SALES,
@@ -38,6 +45,7 @@ final class LedgerEntryCategory
         self::REFUND,
         self::ADJUSTMENT,
         self::PAYOUT,
+        self::PROMOTION_EXPENSE,
     ];
 
     /** Categories that increase a creator's payable balance (credits). */

@@ -98,6 +98,89 @@ final class RecordRefundAdjustmentTest extends TestCase
         self::assertContains('finance.refund_adjustment_recorded', $this->audit->actions());
     }
 
+    // ----------------------------------------------------------------
+    // F-03 (financial P0 wave): couponed refund reversals on the
+    // UNDISCOUNTED basis + the proportional subsidy reversal
+    // ----------------------------------------------------------------
+
+    /**
+     * Couponed paid snapshot: subtotal 4500, discount 450 (platform-funded),
+     * captured total 4050, single creator (fee 0 — DEC-010 TBD posture).
+     */
+    private function couponedSnapshot(): OrderWithItems
+    {
+        return new OrderWithItems(77, 'FM-CouponedOrder00000001', [
+            'id'             => 77,
+            'status'         => 'paid',
+            'currency'       => 'USD',
+            'subtotal_minor' => 4500,
+            'discount_minor' => 450,
+            'fee_minor'      => 0,
+            'total_minor'    => 4050,
+            'coupon_snapshot' => ['coupon_id' => 5, 'code' => 'SAVE10', 'funding_source' => 'platform'],
+        ], [
+            ['creator_id' => self::CREATOR_A, 'total_minor' => 4500, 'fee_minor' => 0],
+        ]);
+    }
+
+    public function testFullRefundOfACouponedOrderReversesTheEntirePayableAndSubsidyExactly(): void
+    {
+        $this->orders->setSnapshot($this->couponedSnapshot());
+
+        // FULL refund: the buyer's entire captured total (4050) returns.
+        self::assertSame(1, $this->command->handle('RF-FullCoupon00000001', 77, 4050, 'USD'));
+
+        $creator = $this->ledger->findOrCreateCreatorAccount(self::CREATOR_A, 'USD');
+        $platform = $this->ledger->findOrCreatePlatformAccount('USD');
+
+        // The creator's ENTIRE payable (the UNDISCOUNTED 4500 basis) is
+        // reversed — the seller is never left holding a couponed slice.
+        self::assertSame(4500, $this->refundDebit($creator->id));
+
+        // The platform's subsidy is reversed exactly (the promotion
+        // expense disappears with the refunded transaction).
+        $subsidyReversed = 0;
+
+        foreach ($this->ledger->entriesForAccount($platform->id) as $entry) {
+            if ($entry->category === LedgerEntryCategory::PROMOTION_EXPENSE && $entry->isCredit()) {
+                $subsidyReversed += $entry->amountMinor;
+            }
+        }
+
+        self::assertSame(450, $subsidyReversed);
+
+        // The refund equation: creator reversal (4500) - subsidy reversal
+        // (450) == the buyer money returned (4050).
+        self::assertSame(4050, $this->refundDebit($creator->id) - $subsidyReversed);
+    }
+
+    public function testPartialRefundOfACouponedOrderReversesTheProportionalAllocation(): void
+    {
+        $this->orders->setSnapshot($this->couponedSnapshot());
+
+        // PARTIAL refund: half the captured total (2025).
+        self::assertSame(1, $this->command->handle('RF-HalfCoupon00000001', 77, 2025, 'USD'));
+
+        $creator = $this->ledger->findOrCreateCreatorAccount(self::CREATOR_A, 'USD');
+        $platform = $this->ledger->findOrCreatePlatformAccount('USD');
+
+        // Half the creator's payable (2250) + half the subsidy (225).
+        self::assertSame(2250, $this->refundDebit($creator->id));
+
+        $subsidyReversed = 0;
+
+        foreach ($this->ledger->entriesForAccount($platform->id) as $entry) {
+            if ($entry->category === LedgerEntryCategory::PROMOTION_EXPENSE && $entry->isCredit()) {
+                $subsidyReversed += $entry->amountMinor;
+            }
+        }
+
+        self::assertSame(225, $subsidyReversed);
+
+        // The refund equation holds for the partial slice too.
+        self::assertSame(2025, $this->refundDebit($creator->id) - $subsidyReversed);
+    }
+
     public function testIdempotentPerRefundRefAndKind(): void
     {
         $this->orders->setSnapshot($this->paidSnapshot());

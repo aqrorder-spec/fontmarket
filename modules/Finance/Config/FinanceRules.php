@@ -25,6 +25,17 @@ final class FinanceRules
     public const DEFAULT_COMMISSION_BPS = 0; // TBD DEC-010
 
     /**
+     * F-03 (financial P0 wave): the coupon funding policy the Finance
+     * settlement/refund lanes recognize — 'platform' (ADR-0019: the
+     * platform absorbs the discount; creator payable computes from the
+     * UNDISCOUNTED item basis; the subsidy books as promotion_expense).
+     * An order carrying a coupon snapshot with any OTHER funding source
+     * is HELD from settlement (error log + audit row) — never silently
+     * settled as a zero discount.
+     */
+    public const COUPON_FUNDING_PLATFORM = 'platform';
+
+    /**
      * Minimum payout amount in minor units. 0 = no minimum enforced (TBD
      * DEC-011); RequestPayout only enforces the floor when this is > 0.
      */

@@ -86,7 +86,7 @@ final class ExpiryConcurrencyTest extends MysqlConcurrencyTestCase
 
         $paidHistory = db()->table('order_status_histories')
             ->where('order_id', $orderId)
-            ->where('to', 'paid')
+            ->where('to_status', 'paid')
             ->countAllResults();
         $this->assertSame(0, $paidHistory, 'An expired order never gains a paid history row.');
 
@@ -128,7 +128,7 @@ final class ExpiryConcurrencyTest extends MysqlConcurrencyTestCase
 
             $paidHistory = db()->table('order_status_histories')
                 ->where('order_id', $orderId)
-                ->where('to', 'paid')
+                ->where('to_status', 'paid')
                 ->countAllResults();
             $this->assertSame(1, $paidHistory, 'Exactly one paid transition.');
             $this->assertSame(0, db()->table('payment_late_recoveries')->where('order_id', $orderId)->countAllResults());
@@ -142,7 +142,7 @@ final class ExpiryConcurrencyTest extends MysqlConcurrencyTestCase
 
             $paidHistory = db()->table('order_status_histories')
                 ->where('order_id', $orderId)
-                ->where('to', 'paid')
+                ->where('to_status', 'paid')
                 ->countAllResults();
             $this->assertSame(0, $paidHistory, 'An expired order never gains a paid history row.');
         }
@@ -188,7 +188,7 @@ final class ExpiryConcurrencyTest extends MysqlConcurrencyTestCase
 
         $paidHistory = db()->table('order_status_histories')
             ->where('order_id', $orderId)
-            ->where('to', 'paid')
+            ->where('to_status', 'paid')
             ->countAllResults();
         $this->assertSame(1, $paidHistory);
     }

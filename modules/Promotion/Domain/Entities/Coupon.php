@@ -28,6 +28,16 @@ use Modules\Promotion\Domain\Enums\DiscountType;
 final class Coupon
 {
     /**
+     * F-03 (financial P0 wave): the coupon's funding source —
+     * 'platform' is the ONLY supported policy (ADR-0019, ACCEPTED
+     * 2026-12-21: the platform absorbs the discount; per-item creator
+     * payables are untouched and the Finance settlement books the
+     * subsidy as an explicit promotion_expense leg). Any other value on
+     * a coupon row is REJECTED at evaluation time — never silently
+     * treated as another policy.
+     */
+    public const FUNDING_SOURCE_PLATFORM = 'platform';
+    /**
      * @param int               $id                       row id (null pre-insert)
      * @param string            $code                     normalized uppercase code (UNIQUE)
      * @param DiscountType      $discountType             percentage | fixed
@@ -220,6 +230,10 @@ final class Coupon
         return [
             'coupon_id'     => $this->id,
             'code'          => $this->code,
+            // F-03: the funding policy rides the immutable snapshot —
+            // settlement/refund read it from the ORDER row, never from
+            // mutable coupon configuration.
+            'funding_source' => self::FUNDING_SOURCE_PLATFORM,
             'discount_type' => $this->discountType->value,
             'discount_value' => $this->discountValue,
             'usage_limit_global' => $this->usageLimitGlobal,

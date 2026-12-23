@@ -7,6 +7,7 @@ namespace Modules\Finance\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
 use Common\Time\Clock;
+use Modules\Finance\Config\FinanceRules;
 use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
 use Modules\Finance\Domain\Contracts\LedgerTransactionRepositoryInterface;
 use Modules\Finance\Domain\Entities\LedgerEntry;
@@ -30,6 +31,18 @@ use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
  * refund_ref) with entries (category refund):
  *   creator account:  debit refund R_i   (payable shrinks)
  *   platform account: credit refund R_i  (mirrored)
+ *
+ * F-03 (financial P0 wave) — the reversal basis for COUPONED orders:
+ * the refund amount R is buyer money out of the CAPTURED total T; the
+ * creator's payable was booked on the UNDISCOUNTED basis (ADR-0019:
+ * platform-funded), so each refund reverses the creator's payable
+ * PRO-RATA TO THE CAPTURED TOTAL — a FULL refund (R == T) reverses the
+ * creator's ENTIRE payable (and the platform's promotion_expense
+ * subsidy leg exactly); a partial refund reverses the proportional
+ * slice. The platform's subsidy reversal books as platform account
+ * CREDIT promotion_expense (proportional; exact on full refund). The
+ * per-creator split is deterministic (intdiv + remainder to the LAST
+ * creator; the subsidy leg floors — exact when R == T).
  *
  * Idempotent per (refund_ref, 'refund_adjustment') (invariant 6). Audited:
  * 'finance.refund_adjustment_recorded'.
@@ -96,6 +109,37 @@ final class RecordRefundAdjustment
             $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $shareMinor, $currency, $createdAt);
         }
 
+        // F-03: reverse the platform-funded subsidy PROPORTIONALLY to the
+        // refund — a full refund (R == T) reverses the ENTIRE
+        // promotion_expense leg (the discount returned to the platform with
+        // the buyer money); a partial refund reverses the proportional slice
+        // (floor rounding — exact on the full refund).
+        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
+        $capturedTotal = (int) ($snapshot->order['total_minor'] ?? 0);
+
+        if ($discountMinor > 0 && $capturedTotal > 0) {
+            $couponSnapshot = $snapshot->order['coupon_snapshot'] ?? null;
+            $couponSnapshot = is_array($couponSnapshot) ? $couponSnapshot : null;
+            $fundingSource  = (string) ($couponSnapshot['funding_source'] ?? FinanceRules::COUPON_FUNDING_PLATFORM);
+
+            if ($fundingSource === FinanceRules::COUPON_FUNDING_PLATFORM) {
+                $subsidyReversal = $amountMinor >= $capturedTotal
+                    ? $discountMinor
+                    : intdiv($amountMinor * $discountMinor, $capturedTotal);
+
+                if ($subsidyReversal > 0) {
+                    $entries[] = LedgerEntry::new(
+                        $platform->id,
+                        LedgerEntry::DIRECTION_CREDIT,
+                        LedgerEntryCategory::PROMOTION_EXPENSE,
+                        $subsidyReversal,
+                        $currency,
+                        $createdAt,
+                    );
+                }
+            }
+        }
+
         if ($entries === []) {
             return 0;
         }
@@ -130,8 +174,17 @@ final class RecordRefundAdjustment
     }
 
     /**
-     * Pro-rata split of the aggregate refund by per-creator gross share of
-     * the order; remainder goes to the last creator (deterministic).
+     * F-03 reversal basis:
+     *   - NON-COUPONED orders (discount 0): the ORIGINAL gross-share split
+     *     (R * G_i / G_total; remainder to the last creator) — unchanged
+     *     behavior, the dormant-fee asymmetry keeps its existing
+     *     NEEDS_REVIEW posture.
+     *   - COUPONED orders (discount D > 0, platform-funded per ADR-0019):
+     *     the refund R is buyer money out of the CAPTURED total T; each
+     *     creator's payable (undiscounted basis G_i - F_i) reverses
+     *     PRO-RATA TO T — a FULL refund (R == T) reverses each creator's
+     *     ENTIRE payable exactly, and the platform's subsidy reverses
+     *     exactly (see the promotion_expense leg above).
      *
      * @param \Modules\Order\Application\DTO\OrderWithItems $snapshot
      *
@@ -139,7 +192,8 @@ final class RecordRefundAdjustment
      */
     private function splitPerCreator(\Modules\Order\Application\DTO\OrderWithItems $snapshot, int $amountMinor): array
     {
-        $gross = [];
+        $gross    = [];
+        $payable  = [];
 
         foreach ($snapshot->items as $item) {
             $creatorId = (int) ($item['creator_id'] ?? 0);
@@ -148,7 +202,11 @@ final class RecordRefundAdjustment
                 continue;
             }
 
-            $gross[$creatorId] = ($gross[$creatorId] ?? 0) + (int) ($item['total_minor'] ?? 0);
+            $itemGross = (int) ($item['total_minor'] ?? 0);
+            $itemFee   = (int) ($item['fee_minor'] ?? 0);
+
+            $gross[$creatorId]   = ($gross[$creatorId] ?? 0) + $itemGross;
+            $payable[$creatorId] = ($payable[$creatorId] ?? 0) + max(0, $itemGross - $itemFee);
         }
 
         $totalGross = array_sum($gross);
@@ -157,12 +215,42 @@ final class RecordRefundAdjustment
             return [];
         }
 
+        $discountMinor = (int) ($snapshot->order['discount_minor'] ?? 0);
+        $capturedTotal = (int) ($snapshot->order['total_minor'] ?? 0);
+
+        // NON-COUPONED: the original gross-share basis, unchanged.
+        if ($discountMinor <= 0 || $capturedTotal <= 0) {
+            return $this->shares($gross, $totalGross, $amountMinor);
+        }
+
+        // COUPONED (F-03): the payable basis normalized by the captured
+        // total — a full refund reverses each creator's entire payable.
+        return $this->shares($payable, $capturedTotal, $amountMinor);
+    }
+
+    /**
+     * Deterministic pro-rata split of the aggregate refund amount over a
+     * per-creator basis; remainder to the LAST creator (the sum of shares
+     * always equals the aggregate refund amount).
+     *
+     * @param array<int, int> $basis      creatorId => basis value
+     * @param int             $denominator the normalizing total
+     * @param int             $amountMinor the aggregate refund amount
+     *
+     * @return array<int, int>
+     */
+    private function shares(array $basis, int $denominator, int $amountMinor): array
+    {
+        if ($denominator <= 0) {
+            return [];
+        }
+
         $shares = [];
         $lastCreator = null;
 
-        foreach ($gross as $creatorId => $grossMinor) {
+        foreach ($basis as $creatorId => $basisMinor) {
             $lastCreator = $creatorId;
-            $shares[$creatorId] = intdiv($amountMinor * $grossMinor, $totalGross);
+            $shares[$creatorId] = intdiv($amountMinor * $basisMinor, $denominator);
         }
 
         // Rounding remainder to the last creator (deterministic split; the
