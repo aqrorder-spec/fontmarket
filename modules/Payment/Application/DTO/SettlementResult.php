@@ -25,4 +25,14 @@ final class SettlementResult
     {
         return new self(SettlementStatus::ALREADY_SETTLED, $transactionId);
     }
+
+    /**
+     * F-02 (financial P0 wave): the capture landed against an ineligible
+     * order — the verified transaction row + the durable recovery case
+     * are committed, and the recovery workflow owns the disposition.
+     */
+    public static function lateRecovery(int $transactionId): self
+    {
+        return new self(SettlementStatus::LATE_RECOVERY, $transactionId);
+    }
 }

@@ -15,6 +15,7 @@ use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
 use Tests\Support\Payment\InMemoryPaymentAttemptRepository;
+use Tests\Support\Payment\InMemoryPaymentLateRecoveryRepository;
 use Tests\Support\Payment\InMemoryPaymentTransactionRepository;
 use Tests\Support\Payment\ScriptedStatusGateway;
 use Tests\Support\Payment\SpyAuditWriter;
@@ -63,6 +64,8 @@ final class CapturePendingPaymentTest extends TestCase
 
     private SpyAuditWriter $audit;
 
+    private InMemoryPaymentLateRecoveryRepository $lateRecoveries;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -76,6 +79,7 @@ final class CapturePendingPaymentTest extends TestCase
         $this->orderStatus = new SpyOrderStatusMutation();
         $this->outbox      = new SpyOutbox();
         $this->audit       = new SpyAuditWriter();
+        $this->lateRecoveries = new InMemoryPaymentLateRecoveryRepository();
     }
 
     private function command(): CapturePendingPayment
@@ -87,12 +91,14 @@ final class CapturePendingPaymentTest extends TestCase
                 $this->orderStatus,
                 $this->attempts,
                 $this->transactions,
+                $this->lateRecoveries,
                 $this->outbox,
                 $this->audit,
                 new FixedClock(),
             ),
             $this->attempts,
             $this->transactions,
+            $this->orders,
         );
     }
 
@@ -264,6 +270,49 @@ final class CapturePendingPaymentTest extends TestCase
         $this->assertSame('amount-mismatch', $outcome->reason);
         $this->assertNull($this->transactions->findForAttempt($attemptId));
         $this->assertSame([], $this->orderStatus->paidOrderIds());
+    }
+
+    // ----------------------------------------------------------------
+    // F-02 (financial P0 wave): order eligibility on the capture path
+    // ----------------------------------------------------------------
+
+    public function testExpiredOrderIsNotACaptureCandidate(): void
+    {
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $this->seedAttempt();
+
+        $outcome = $this->command()->captureForOrder(self::ORDER_ID);
+
+        $this->assertSame('no_effect', $outcome->status);
+        $this->assertSame('order-expired', $outcome->reason);
+        $this->assertSame([], $this->gateway->captureCalls, 'An expired order never triggers a provider capture call.');
+    }
+
+    public function testCaptureRacingTheExpirySweepLandsInTheRecoveryCase(): void
+    {
+        // The sweep's expiry commit lands between the capture's
+        // eligibility read and markPaid: the capture SUCCEEDED provider
+        // side, markPaid loses the window, the re-read shows expired ->
+        // the durable recovery case, never a normal 'captured' answer.
+        $attemptId = $this->seedAttempt();
+        $this->gateway->captureScript['PAYID-CAP-9'] = $this->scriptedCapture('succeeded');
+
+        $this->orderStatus->failingMethods['markPaid'] = true;
+        $this->orderStatus->onMarkPaidHook = function (): void {
+            $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+        };
+
+        $outcome = $this->command()->captureForOrder(self::ORDER_ID);
+
+        $this->assertSame('late_recovery', $outcome->status);
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+
+        $recovery = $this->lateRecoveries->findForAttempt($attemptId);
+
+        $this->assertNotNull($recovery, 'The mid-race capture lands in the durable recovery case.');
+        $this->assertSame('CAPTURE-SCRIPTED', $recovery->providerTxnId);
+        $this->assertSame('expired', $this->orders->orderWithItems(self::ORDER_ID)?->order['status']);
     }
 
     public function testGatewayRefusalPropagatesToTheCaller(): void

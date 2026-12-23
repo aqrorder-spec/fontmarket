@@ -8,6 +8,7 @@ use Modules\Payment\Database\Migrations\AddProviderReferenceToPaymentAttempts;
 use Modules\Payment\Database\Migrations\AddSettlementInvariantsToPaymentTables;
 use Modules\Payment\Database\Migrations\RefundProviderNamespacing;
 use Modules\Payment\Database\Migrations\CreatePaymentTables;
+use Modules\Payment\Database\Migrations\CreatePaymentLateRecoveries;
 use Tests\Support\Order\OrderTestDatabase;
 
 /**
@@ -68,6 +69,20 @@ final class PaymentTestDatabase
         self::ensureProviderReferenceColumn();
         self::ensureSettlementInvariants();
         self::ensureRefundProviderNamespacing();
+        self::ensureLateRecoveries();
+    }
+
+    /**
+     * The late-payment recovery cases (2026-12-24-150000, F-02 financial
+     * P0 wave): the durable recovery landing rows. Applied when the
+     * staging path created a bare payment schema; the shared
+     * once-migration chain already carries it.
+     */
+    private static function ensureLateRecoveries(): void
+    {
+        if (! \Tests\Support\Table::exists('payment_late_recoveries')) {
+            (new CreatePaymentLateRecoveries())->up();
+        }
     }
 
     /**

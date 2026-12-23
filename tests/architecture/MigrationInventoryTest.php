@@ -42,7 +42,7 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 33 module migrations across 16 module
+        // Settings 3 + Queue 3) and 34 module migrations across 16 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
@@ -65,7 +65,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(33, $moduleFiles, 'The 33 module migrations must all be discovered.');
+        self::assertSame(34, $moduleFiles, 'The 34 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

@@ -7,8 +7,10 @@ namespace Modules\Payment\Infrastructure;
 use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\CapturePendingPayment;
+use Modules\Payment\Application\Commands\ExpireAttempts;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Commands\ResolveLateRecovery;
 use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
@@ -18,6 +20,7 @@ use Modules\Payment\Application\Queries\PaymentStatusQuery;
 use Modules\Payment\Application\Queries\ProviderCapabilityQuery;
 use Modules\Payment\Config\PaymentRules;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
+use Modules\Payment\Domain\Contracts\PaymentLateRecoveryRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
@@ -26,10 +29,12 @@ use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
 use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
 use Modules\Payment\Infrastructure\Models\PaymentAttemptModel;
+use Modules\Payment\Infrastructure\Models\PaymentLateRecoveryModel;
 use Modules\Payment\Infrastructure\Models\PaymentTransactionModel;
 use Modules\Payment\Infrastructure\Models\PaymentWebhookEventModel;
 use Modules\Payment\Infrastructure\Models\RefundModel;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentAttemptRepository;
+use Modules\Payment\Infrastructure\Repositories\DatabasePaymentLateRecoveryRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentTransactionRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentWebhookEventRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabaseRefundRepository;
@@ -151,6 +156,18 @@ final class DatabaseProvider
         return new DatabaseRefundRepository(self::refundModel());
     }
 
+    /**
+     * F-02 (financial P0 wave): the late-payment recovery case
+     * repository backing the settlement recovery outcome + the
+     * payment:late-recovery workflow.
+     */
+    public static function paymentLateRecoveryRepository(): PaymentLateRecoveryRepositoryInterface
+    {
+        return new DatabasePaymentLateRecoveryRepository(
+            new PaymentLateRecoveryModel(),
+        );
+    }
+
     // ----------------------------------------------------------------
     // Application commands + queries
     // ----------------------------------------------------------------
@@ -248,6 +265,34 @@ final class DatabaseProvider
             self::settlePaymentSucceeded(),
             self::paymentAttemptRepository(),
             self::paymentTransactionRepository(),
+            OrderSeamProvider::orderSnapshotQuery(),
+        );
+    }
+
+    /**
+     * F-02 (financial P0 wave): payment-attempt expiry for the order
+     * expiry sweep — the capture window closes on both sides of the
+     * order/payment boundary.
+     */
+    public static function expireAttempts(): ExpireAttempts
+    {
+        return new ExpireAttempts(
+            self::paymentAttemptRepository(),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * F-02 (financial P0 wave): the recovery-case disposition write
+     * behind `spark payment:late-recovery <id> --note ... --by ...`.
+     */
+    public static function resolveLateRecovery(): ResolveLateRecovery
+    {
+        return new ResolveLateRecovery(
+            self::paymentLateRecoveryRepository(),
+            service('auditWriter'),
+            service('clock'),
         );
     }
 
@@ -264,6 +309,7 @@ final class DatabaseProvider
             OrderSeamProvider::orderStatusMutation(),
             self::paymentAttemptRepository(),
             self::paymentTransactionRepository(),
+            self::paymentLateRecoveryRepository(),
             service('outbox'),
             service('auditWriter'),
             service('clock'),

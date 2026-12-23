@@ -75,6 +75,7 @@ final class Table
                 'ledger_entries', 'payout_reconciliation_items',
                 // payment children
                 'refunds', 'payment_webhook_events', 'payment_transactions', 'payment_attempts',
+                'payment_late_recoveries',
                 'payout_transactions', 'payout_requests',
                 // finance parents
                 'ledger_transactions', 'ledger_accounts', 'creator_statements', 'commission_rules',

@@ -83,6 +83,25 @@ final class ExpireOrdersCommand extends BaseCommand
                 $expired++;
 
                 CLI::write(sprintf('  expired %s (#%d)', $order->orderNumber, (int) $order->id));
+
+                // F-02 (financial P0 wave): the expiry sweep closes the
+                // payment window on BOTH sides — the order's still-open
+                // attempt is expired too (guard-legal edges only, own
+                // single-row transaction AFTER the order's commit; a
+                // failure here is logged and non-fatal — the attempt is
+                // still guarded by the eligibility re-checks and the
+                // settlement's order-eligibility protocol).
+                try {
+                    if (\Modules\Payment\Config\Services::expireAttempts()->expireForOrder((int) $order->id)) {
+                        CLI::write(sprintf('    attempt expired (#%d)', (int) $order->id), 'dark_gray');
+                    }
+                } catch (Throwable $attemptFailure) {
+                    log_message(
+                        'error',
+                        '[payment] attempt expiry failed for order #{id}: {msg}',
+                        ['id' => $order->id, 'msg' => $attemptFailure->getMessage()],
+                    );
+                }
             } catch (InvalidTransitionException) {
                 // Lost the race (paid/cancelled between selection and this
                 // run): the guard rejects the move — skip, never crash.

@@ -313,6 +313,45 @@ try {
                 'intakeDuplicateKeys' => $webhookEvents->intakeDuplicateKeys,
             ], 0);
         })(),
+        'expire' => (static function () use ($args): void {
+            // F-02 (financial P0 wave): the order-expiry sweep's two
+            // halves in ONE child — markExpired (order row, own
+            // transaction) then ExpireAttempts (attempt row, own
+            // transaction) — racing a concurrent settlement on the
+            // same order/attempt.
+            $orderId = (int) ($args['orderId'] ?? 0);
+
+            $expired = false;
+
+            try {
+                OrderSeamProvider::orderStatusMutation()->markExpired($orderId);
+                $expired = true;
+            } catch (\Common\State\InvalidTransitionException) {
+                // The sweep lost the pending_payment window to a
+                // concurrent settlement/payment — the guard rejects the
+                // move; skip, never crash.
+            }
+
+            $attemptExpired = false;
+
+            try {
+                $attemptExpired = DatabaseProvider::expireAttempts()->expireForOrder($orderId);
+            } catch (Throwable $attemptFailure) {
+                emit([
+                    'ok'             => false,
+                    'mode'           => 'expire',
+                    'error'          => $attemptFailure->getMessage(),
+                    'class'          => $attemptFailure::class,
+                ], 1);
+            }
+
+            emit([
+                'ok'             => true,
+                'mode'           => 'expire',
+                'expired'        => $expired,
+                'attemptExpired' => $attemptExpired,
+            ], 0);
+        })(),
         'settle' => (static function () use ($args): void {
             $holder = isset($args['holdMarker']) ? (string) $args['holdMarker'] : null;
             $holdMs = (int) ($args['holdMs'] ?? 0);

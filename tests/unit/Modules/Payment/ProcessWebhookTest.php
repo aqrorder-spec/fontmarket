@@ -17,6 +17,7 @@ use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
 use Tests\Support\Payment\InMemoryPaymentAttemptRepository;
+use Tests\Support\Payment\InMemoryPaymentLateRecoveryRepository;
 use Tests\Support\Payment\InMemoryPaymentTransactionRepository;
 use Tests\Support\Payment\InMemoryPaymentWebhookEventRepository;
 use Tests\Support\Payment\InMemoryRefundRepository;
@@ -62,6 +63,8 @@ final class ProcessWebhookTest extends TestCase
 
     private SpyAuditWriter $audit;
 
+    private InMemoryPaymentLateRecoveryRepository $lateRecoveries;
+
     private int $eventSequence = 0;
 
     protected function setUp(): void
@@ -79,6 +82,7 @@ final class ProcessWebhookTest extends TestCase
         $this->refunds         = new InMemoryRefundRepository();
         $this->outbox          = new SpyOutbox();
         $this->audit           = new SpyAuditWriter();
+        $this->lateRecoveries  = new InMemoryPaymentLateRecoveryRepository();
     }
 
     private function command(): ProcessWebhook
@@ -90,6 +94,7 @@ final class ProcessWebhookTest extends TestCase
                 $this->orderStatus,
                 $this->attempts,
                 $this->transactions,
+                $this->lateRecoveries,
                 $this->outbox,
                 $this->audit,
                 new FixedClock(),
@@ -325,6 +330,121 @@ final class ProcessWebhookTest extends TestCase
         $this->assertSame([self::ORDER_ID], $this->orderStatus->paidOrderIds());
         $this->assertSame(PaymentAttemptStatus::SUCCEEDED, $this->attempts->find($attemptId)?->status);
         $this->assertSame('ftxn-mid-init-1', $this->transactions->findForAttempt($attemptId)?->providerTxnId);
+    }
+
+    // ----------------------------------------------------------------
+    // F-02 (financial P0 wave): late captures against EXPIRED orders
+    // ----------------------------------------------------------------
+
+    public function testSucceededWebhookAfterExpiryCreatesTheRecoveryCaseNotANormalSettlement(): void
+    {
+        // The order expired (sweep won before the capture landed).
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $attemptId = $this->openAttempt();
+
+        $webhook = $this->webhook(['transaction_id' => 'ftxn-late-1']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed, 'The late-capture webhook IS dispositioned — with the recovery effect.');
+
+        // NEVER a normal settlement: no markPaid, no payment.succeeded.
+        $this->assertSame([], $this->orderStatus->paidOrderIds(), 'An expired order is never marked paid.');
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+
+        // The captured reality IS recorded: verified transaction + succeeded
+        // attempt + the DURABLE recovery case.
+        $transaction = $this->transactions->findForAttempt($attemptId);
+
+        $this->assertNotNull($transaction);
+        $this->assertSame(PaymentTransactionStatus::VERIFIED, $transaction->status);
+        $this->assertSame(PaymentAttemptStatus::SUCCEEDED, $this->attempts->find($attemptId)?->status);
+
+        $recovery = $this->lateRecoveries->findForAttempt($attemptId);
+
+        $this->assertNotNull($recovery, 'The durable late-payment recovery case exists.');
+        $this->assertSame('open', $recovery->status);
+        $this->assertSame('ftxn-late-1', $recovery->providerTxnId);
+        $this->assertSame(self::TOTAL_MINOR, $recovery->amountMinor);
+
+        $this->assertNotEmpty($this->audit->targetIdsFor('payment.late_capture_detected'));
+    }
+
+    public function testRepeatedLateCaptureWebhookNeverDuplicatesTheRecoveryCase(): void
+    {
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $this->openAttempt();
+
+        $webhook = $this->webhook(['event_id' => 'evt-late-2', 'transaction_id' => 'ftxn-late-2']);
+
+        $first = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+        $second = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($first->processed);
+        $this->assertTrue($second->duplicate, 'A re-delivery is the duplicate close, never a re-run.');
+
+        $this->assertCount(1, $this->lateRecoveries->rows, 'Exactly ONE recovery case for the provider movement.');
+    }
+
+    public function testMidSettlementExpiryRaceRoutesTheCaptureToRecovery(): void
+    {
+        // The sweep's expiry commit lands EXACTLY between the settlement's
+        // eligibility read and markPaid's conditional update: markPaid loses
+        // the window, the re-read shows 'expired' -> recovery, not a normal
+        // commit with a skipped order transition.
+        $attemptId = $this->openAttempt();
+
+        $this->orderStatus->failingMethods['markPaid'] = true;
+        $this->orderStatus->onMarkPaidHook = function (): void {
+            $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+        };
+
+        $webhook = $this->webhook(['transaction_id' => 'ftxn-race-1']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed);
+
+        // The markPaid ATTEMPT is recorded by the spy and its
+        // InvalidTransitionException means the transition was REFUSED —
+        // the spy records the attempted call, the order state itself is
+        // carried by the snapshot fake (expired).
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+        $this->assertSame('expired', $this->orders->orderWithItems(self::ORDER_ID)?->order['status'], 'The expiry race winner keeps the order expired.');
+
+        $recovery = $this->lateRecoveries->findForAttempt($attemptId);
+
+        $this->assertNotNull($recovery, 'The mid-settlement expiry race lands in the durable recovery case.');
+        $this->assertSame('ftxn-race-1', $recovery->providerTxnId);
+    }
+
+    public function testLateCaptureOnASweepExpiredAttemptRecordsRecoveryWithoutRelabellingTheAttempt(): void
+    {
+        // The sweep ALSO closed the attempt (ExpireAttempts) before the late
+        // webhook arrives: the attempt keeps its terminal 'expired' state —
+        // the anomaly rides the recovery case, the attempt is never
+        // re-labelled.
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $attemptId = $this->openAttempt();
+        $this->attempts->updateStatus($attemptId, PaymentAttemptStatus::EXPIRED);
+
+        $webhook = $this->webhook(['transaction_id' => 'ftxn-terminal-1']);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertTrue($outcome->processed);
+
+        $this->assertSame(PaymentAttemptStatus::EXPIRED, $this->attempts->find($attemptId)?->status, 'The sweep-expired attempt KEEPS its terminal state.');
+        $this->assertNotNull($this->transactions->findForAttempt($attemptId), 'The captured reality is still recorded (verified transaction row).');
+
+        $recovery = $this->lateRecoveries->findForAttempt($attemptId);
+
+        $this->assertNotNull($recovery, 'The recovery case carries the anomaly.');
+        $this->assertSame('open', $recovery->status);
+        $this->assertSame([], $this->orderStatus->paidOrderIds());
     }
 
     // ----------------------------------------------------------------

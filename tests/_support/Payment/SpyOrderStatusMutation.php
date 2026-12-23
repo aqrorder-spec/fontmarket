@@ -29,6 +29,14 @@ final class SpyOrderStatusMutation implements OrderStatusMutationInterface
     public array $failingMethods = [];
 
     /**
+     * F-02 race-lane hook: closure fired at markPaid ENTRY — before the
+     * scripted failure — so a test can mutate the order-snapshot fake to
+     * the post-race state (e.g. 'expired') exactly when the concurrent
+     * expiry sweep's commit is simulated to land. @var Closure|null
+     */
+    public $onMarkPaidHook = null;
+
+    /**
      * Session-19 failure-injection seam: method name => throw a HARD
      * RuntimeException (a storage outage behind the frozen seam — the
      * NOT-swallowed failure class; InvalidTransitionException stays the
@@ -96,6 +104,10 @@ final class SpyOrderStatusMutation implements OrderStatusMutationInterface
 
     public function markPaid(int $orderId, string $providerReference, ?DateTimeImmutable $paidAt = null): void
     {
+        if ($this->onMarkPaidHook !== null) {
+            ($this->onMarkPaidHook)();
+        }
+
         $this->record('markPaid', $orderId, [
             'providerReference' => $providerReference,
             'paidAt'            => $paidAt?->format('Y-m-d H:i:s'),

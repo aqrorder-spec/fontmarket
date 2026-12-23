@@ -236,6 +236,7 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'outbox_events',
             'order_status_histories',
             'refunds',
+            'payment_late_recoveries',
             'payment_transactions',
             'payment_webhook_events',
             'payment_attempts',

@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace Modules\Payment\Config;
 
 use Modules\Payment\Application\Commands\CapturePendingPayment;
+use Modules\Payment\Application\Commands\ExpireAttempts;
 use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
+use Modules\Payment\Application\Commands\ResolveLateRecovery;
 use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
 use Modules\Payment\Application\Contracts\PaymentStatusQueryInterface;
 use Modules\Payment\Application\Contracts\ProviderCapabilityQueryInterface;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
+use Modules\Payment\Domain\Contracts\PaymentLateRecoveryRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
@@ -67,6 +70,12 @@ final class Services
         );
 
         self::factory(
+            'paymentLateRecoveryRepository',
+            static fn (): PaymentLateRecoveryRepositoryInterface
+                => DatabaseProvider::paymentLateRecoveryRepository(),
+        );
+
+        self::factory(
             'paymentWebhookEventRepository',
             static fn (): PaymentWebhookEventRepositoryInterface
                 => DatabaseProvider::paymentWebhookEventRepository(),
@@ -115,6 +124,18 @@ final class Services
         );
 
         self::factory(
+            'expireAttempts',
+            static fn (): ExpireAttempts
+                => DatabaseProvider::expireAttempts(),
+        );
+
+        self::factory(
+            'resolveLateRecovery',
+            static fn (): ResolveLateRecovery
+                => DatabaseProvider::resolveLateRecovery(),
+        );
+
+        self::factory(
             'capturePendingPayment',
             static fn (): CapturePendingPaymentInterface
                 => DatabaseProvider::capturePendingPayment(),
@@ -146,6 +167,21 @@ final class Services
     public static function paymentTransactionRepository(bool $fresh = false): PaymentTransactionRepositoryInterface
     {
         return self::resolve('paymentTransactionRepository', PaymentTransactionRepositoryInterface::class, $fresh);
+    }
+
+    public static function expireAttempts(bool $fresh = false): ExpireAttempts
+    {
+        return self::resolve('expireAttempts', ExpireAttempts::class, $fresh);
+    }
+
+    public static function resolveLateRecovery(bool $fresh = false): ResolveLateRecovery
+    {
+        return self::resolve('resolveLateRecovery', ResolveLateRecovery::class, $fresh);
+    }
+
+    public static function paymentLateRecoveryRepository(bool $fresh = false): PaymentLateRecoveryRepositoryInterface
+    {
+        return self::resolve('paymentLateRecoveryRepository', PaymentLateRecoveryRepositoryInterface::class, $fresh);
     }
 
     public static function paymentWebhookEventRepository(bool $fresh = false): PaymentWebhookEventRepositoryInterface

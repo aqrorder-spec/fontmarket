@@ -30,6 +30,7 @@ final class ReconciliationResult
         public readonly int $alreadySettled,
         public readonly int $unresolved,
         public readonly int $failed,
+        public readonly int $recovered = 0,
     ) {
     }
 

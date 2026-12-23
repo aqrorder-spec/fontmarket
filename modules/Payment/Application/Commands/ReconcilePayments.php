@@ -84,6 +84,7 @@ final class ReconcilePayments
         $alreadySettled = 0;
         $unresolved     = 0;
         $failed         = 0;
+        $recovered      = 0;
 
         foreach ($attemptRows as $attempt) {
             $scanned++;
@@ -195,10 +196,19 @@ final class ReconcilePayments
                 continue;
             }
 
+            if ($result->status === SettlementStatus::LATE_RECOVERY) {
+                // F-02: the provider captured against an ineligible
+                // (expired) order — the durable recovery case committed;
+                // NEVER counted as a normal synchronized settlement.
+                $recovered++;
+
+                continue;
+            }
+
             $committed++;
         }
 
-        return new ReconciliationResult($scanned, $committed, $alreadySettled, $unresolved, $failed);
+        return new ReconciliationResult($scanned, $committed, $alreadySettled, $unresolved, $failed, $recovered);
     }
 
     // ------------------------------------------------------------------

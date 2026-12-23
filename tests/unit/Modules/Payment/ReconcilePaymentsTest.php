@@ -11,6 +11,7 @@ use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
 use Tests\Support\Payment\InMemoryPaymentAttemptRepository;
+use Tests\Support\Payment\InMemoryPaymentLateRecoveryRepository;
 use Tests\Support\Payment\InMemoryPaymentTransactionRepository;
 use Tests\Support\Payment\ScriptedStatusGateway;
 use Tests\Support\Payment\SpyAuditWriter;
@@ -62,6 +63,8 @@ final class ReconcilePaymentsTest extends TestCase
 
     private SpyAuditWriter $audit;
 
+    private InMemoryPaymentLateRecoveryRepository $lateRecoveries;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -75,6 +78,7 @@ final class ReconcilePaymentsTest extends TestCase
         $this->orderStatus = new SpyOrderStatusMutation();
         $this->outbox      = new SpyOutbox();
         $this->audit       = new SpyAuditWriter();
+        $this->lateRecoveries = new InMemoryPaymentLateRecoveryRepository();
     }
 
     private function command(): ReconcilePayments
@@ -86,6 +90,7 @@ final class ReconcilePaymentsTest extends TestCase
                 $this->orderStatus,
                 $this->attempts,
                 $this->transactions,
+                $this->lateRecoveries,
                 $this->outbox,
                 $this->audit,
                 new FixedClock(),
@@ -211,6 +216,55 @@ final class ReconcilePaymentsTest extends TestCase
     // ----------------------------------------------------------------
     // Legacy fallback: fake-adapter rows written before the column
     // ----------------------------------------------------------------
+
+    // ----------------------------------------------------------------
+    // F-02 (financial P0 wave): expired orders never 'synchronize'
+    // ----------------------------------------------------------------
+
+    public function testExpiredOrderCaptureRoutesToRecoveryNeverNormalSettlement(): void
+    {
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $attemptId = $this->seedAttempt(['providerReference' => 'PAYID-EXP-1']);
+        $this->scriptSucceeded('PAYID-EXP-1', 'CAPTURE-EXP-1');
+
+        $result = $this->command()->reconcile();
+
+        // The recovery outcome has its OWN counter — an expired order is
+        // never counted as synchronized/committed.
+        $this->assertSame(1, $result->scanned);
+        $this->assertSame(0, $result->committed);
+        $this->assertSame(1, $result->recovered);
+
+        // Never a normal settlement.
+        $this->assertSame([], $this->orderStatus->paidOrderIds());
+        $this->assertNotContains('payment.succeeded', $this->outbox->eventNames());
+
+        $recovery = $this->lateRecoveries->findForAttempt($attemptId);
+
+        $this->assertNotNull($recovery, 'The durable recovery case exists for the late capture.');
+        $this->assertSame('CAPTURE-EXP-1', $recovery->providerTxnId);
+    }
+
+    public function testRecoveryOutcomeIsIdempotentAcrossReconciliationRuns(): void
+    {
+        $this->orders->add(self::ORDER_ID, self::ORDER_NUMBER, 'expired', 7, 'USD', self::TOTAL_MINOR);
+
+        $attemptId = $this->seedAttempt(['providerReference' => 'PAYID-EXP-2']);
+        $this->scriptSucceeded('PAYID-EXP-2', 'CAPTURE-EXP-2');
+
+        $first  = $this->command()->reconcile();
+        $second = $this->command()->reconcile();
+
+        $this->assertSame(1, $first->recovered);
+
+        // The second run: the verified transaction's cheap pre-check skips
+        // the attempt entirely — still exactly ONE recovery case.
+        $this->assertSame(0, $second->recovered);
+        $this->assertSame(1, $second->alreadySettled, 'The already-verified attempt is skipped idempotently.');
+        $this->assertCount(1, $this->lateRecoveries->rows);
+        $this->assertSame([], $this->orderStatus->paidOrderIds());
+    }
 
     public function testLegacyAttemptWithoutStoredReferenceStillParsesTheFakeRedirect(): void
     {

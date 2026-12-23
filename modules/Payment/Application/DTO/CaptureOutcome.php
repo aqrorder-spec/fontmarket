@@ -16,6 +16,11 @@ namespace Modules\Payment\Application\DTO;
  *                        (no attempt, terminal attempt status, declined
  *                        capture — the webhook lanes own failure state
  *                        transitions — or an amount mismatch);
+ *   - 'late_recovery'  — F-02: the capture money landed against an
+ *                        ineligible (expired/cancelled) order: the durable
+ *                        recovery case is committed, the payment is NEVER
+ *                        treated as normally settled (resolve via
+ *                        payment:late-recovery);
  *   - 'unresolved'     — the attempt carries no provider reference.
  */
 final class CaptureOutcome
@@ -27,6 +32,8 @@ final class CaptureOutcome
     public const NO_EFFECT = 'no_effect';
 
     public const UNRESOLVED = 'unresolved';
+
+    public const LATE_RECOVERY = 'late_recovery';
 
     public function __construct(
         public readonly string $status,
@@ -53,6 +60,12 @@ final class CaptureOutcome
     public static function unresolved(string $reason): self
     {
         return new self(self::UNRESOLVED, $reason);
+    }
+
+    /** F-02: the capture landed against an ineligible order — recovery case committed. */
+    public static function lateRecovery(): self
+    {
+        return new self(self::LATE_RECOVERY, 'late-payment recovery case committed');
     }
 
     /** @return array<string, mixed> */

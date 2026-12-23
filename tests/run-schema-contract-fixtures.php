@@ -80,15 +80,15 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 33, 'Expected exactly 33 migration files.');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 33, 'Expected 33 migration fingerprints.');
-assertTrue(count($manifest['expected_tables'] ?? []) === 68, 'Expected exactly 68 production tables.');
-assertTrue(count($manifest['required_columns'] ?? []) === 57, 'Expected 57 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 543, 'Expected exactly 543 module columns.');
-assertTrue(count($manifest['required_primary_keys'] ?? []) === 57, 'Expected 57 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 53, 'Expected 53 unique-index assertions.');
-assertTrue(count($manifest['required_indexes'] ?? []) === 47, 'Expected 47 query-index assertions.');
-assertTrue(count($manifest['required_foreign_keys'] ?? []) === 88, 'Expected 88 foreign-key assertions.');
+assertTrue(count($manifest['migration_files'] ?? []) === 34, 'Expected exactly 34 migration files.');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 34, 'Expected 34 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 69, 'Expected exactly 69 production tables.');
+assertTrue(count($manifest['required_columns'] ?? []) === 58, 'Expected 58 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 557, 'Expected exactly 557 module columns.');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 58, 'Expected 58 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 55, 'Expected 55 unique-index assertions.');
+assertTrue(count($manifest['required_indexes'] ?? []) === 48, 'Expected 48 query-index assertions.');
+assertTrue(count($manifest['required_foreign_keys'] ?? []) === 90, 'Expected 90 foreign-key assertions.');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
 assertTrue(
     array_diff($manifest['migration_files'], array_keys($manifest['migration_blob_sha1'])) === [],

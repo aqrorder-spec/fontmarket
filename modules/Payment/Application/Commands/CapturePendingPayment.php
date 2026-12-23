@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Application\Commands;
 
+use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
 use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\DTO\CaptureOutcome;
 use Modules\Payment\Domain\Contracts\PaymentAttemptRepositoryInterface;
@@ -24,6 +25,10 @@ use Throwable;
  *
  * Protocol (mirrors ReconcilePayments, the closest peer):
  *   1. resolve the order's LATEST attempt (null -> no-effect);
+ *   1b. F-02 ORDER ELIGIBILITY: the capture decision reads the CANONICAL
+ *      ORDER state too — an expired/cancelled order is NOT a capture
+ *      candidate (no provider capture call; the authoritative re-check
+ *      rides the settlement's order-eligibility protocol);
  *   2. cheap idempotency pre-check OUTSIDE any lock: a verified
  *      transaction means the webhook lane (or an earlier landing) already
  *      closed the payment — already-settled, zero provider calls;
@@ -67,6 +72,7 @@ final class CapturePendingPayment implements CapturePendingPaymentInterface
         private readonly SettlePaymentSucceeded $settlement,
         private readonly PaymentAttemptRepositoryInterface $attempts,
         private readonly PaymentTransactionRepositoryInterface $transactions,
+        private readonly OrderSnapshotQueryInterface $orderSnapshot,
     ) {
     }
 
@@ -79,6 +85,16 @@ final class CapturePendingPayment implements CapturePendingPaymentInterface
         }
 
         $attemptId = (int) $attempt->id;
+
+        // (1b) F-02 order eligibility: capture is ONLY for orders still
+        // payable — an expired/cancelled order's captured-later money is
+        // the webhook/reconciliation recovery lane's business, never a
+        // fresh provider capture from this entry point.
+        $orderStatus = (string) ($this->orderSnapshot->orderWithItems($orderId)?->order['status'] ?? '');
+
+        if ($orderStatus !== 'pending_payment') {
+            return CaptureOutcome::noEffect('order-' . ($orderStatus !== '' ? $orderStatus : 'missing'));
+        }
 
         // (2) Cheap already-settled pre-check OUTSIDE the lock (the
         // locked re-read inside the settlement is the race-proof
@@ -157,6 +173,14 @@ final class CapturePendingPayment implements CapturePendingPaymentInterface
             // Raced the webhook/reconciliation between the pre-check and
             // the lock: the canonical state carries the effect.
             return CaptureOutcome::alreadySettled();
+        }
+
+        if ($settlement->status === \Modules\Payment\Application\DTO\SettlementStatus::LATE_RECOVERY) {
+            // F-02: the capture (or the already-captured payment this
+            // landing triggered) landed against an ineligible order —
+            // the durable recovery case is committed; never a normal
+            // capture answer.
+            return CaptureOutcome::lateRecovery();
         }
 
         return CaptureOutcome::captured($result->providerTxnId);

@@ -88,7 +88,7 @@ final class MigrationsGateCommand extends BaseCommand
         'coupons', 'coupon_redemptions',
         // Payment / refunds
         'payment_attempts', 'payment_transactions', 'payment_webhook_events',
-        'refunds',
+        'refunds', 'payment_late_recoveries',
         // License snapshots / entitlements
         'license_snapshots', 'entitlements',
         // Delivery
@@ -105,7 +105,7 @@ final class MigrationsGateCommand extends BaseCommand
         'analytics_events', 'audit_logs',
     ];
 
-    private const MIN_FOREIGN_KEYS = 70;
+    private const MIN_FOREIGN_KEYS = 72;
     private const MIN_UNIQUE_INDEXES = 40;
 
     /**

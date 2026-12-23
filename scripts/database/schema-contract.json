@@ -2,74 +2,75 @@
   "contract_version": 3,
   "migration_source": "all 33 files under modules/*/Database/Migrations (57 module-owned tables; 543 columns)",
   "expected_tables": [
+    "analytics_events",
+    "asset_scan_results",
+    "asset_upload_sessions",
+    "asset_versions",
+    "assets",
+    "audit_logs",
     "auth_groups_users",
     "auth_identities",
     "auth_logins",
     "auth_permissions_users",
     "auth_remember_tokens",
     "auth_token_logins",
-    "users",
-    "settings",
-    "queue_jobs",
-    "queue_jobs_failed",
-    "migrations",
-    "user_profiles",
-    "identity_tokens",
+    "cart_items",
+    "carts",
+    "categories",
+    "checkout_sessions",
+    "collection_products",
+    "collections",
+    "commission_rules",
+    "coupon_redemptions",
+    "coupons",
     "creator_applications",
-    "creator_stores",
     "creator_payout_profiles",
     "creator_profiles",
+    "creator_statements",
+    "creator_stores",
+    "download_events",
+    "download_grants",
+    "entitlements",
     "font_families",
-    "font_styles",
     "font_metadata",
-    "categories",
-    "tags",
-    "products",
-    "product_versions",
-    "product_category_map",
-    "product_tag_map",
-    "product_license_options",
+    "font_styles",
+    "identity_tokens",
+    "ledger_accounts",
+    "ledger_entries",
+    "ledger_transactions",
+    "license_snapshots",
     "license_templates",
-    "collections",
-    "collection_products",
-    "assets",
-    "asset_versions",
-    "asset_upload_sessions",
-    "asset_scan_results",
-    "product_assets",
-    "carts",
-    "cart_items",
-    "checkout_sessions",
-    "orders",
+    "migrations",
+    "notification_attempts",
+    "notification_templates",
     "order_items",
     "order_status_histories",
-    "coupons",
-    "coupon_redemptions",
+    "orders",
+    "outbox_events",
     "payment_attempts",
+    "payment_late_recoveries",
     "payment_transactions",
     "payment_webhook_events",
-    "refunds",
-    "license_snapshots",
-    "entitlements",
-    "download_grants",
-    "download_events",
-    "ledger_accounts",
-    "ledger_transactions",
-    "ledger_entries",
-    "commission_rules",
-    "creator_statements",
+    "payout_reconciliation_items",
     "payout_requests",
     "payout_transactions",
-    "payout_reconciliation_items",
-    "outbox_events",
-    "notification_templates",
-    "notification_attempts",
-    "analytics_events",
-    "audit_logs",
+    "product_assets",
+    "product_category_map",
+    "product_license_options",
+    "product_tag_map",
+    "product_versions",
+    "products",
+    "queue_jobs",
+    "queue_jobs_failed",
+    "refunds",
+    "review_reports",
     "reviews",
-    "wishlists",
+    "settings",
+    "tags",
+    "user_profiles",
+    "users",
     "wishlist_items",
-    "review_reports"
+    "wishlists"
   ],
   "required_columns": {
     "audit_logs": [
@@ -728,6 +729,22 @@
       "discount_minor",
       "coupon_snapshot",
       "created_at"
+    ],
+    "payment_late_recoveries": [
+      "id",
+      "order_id",
+      "attempt_id",
+      "provider",
+      "provider_txn_id",
+      "amount_minor",
+      "currency",
+      "status",
+      "resolution_note",
+      "resolved_by",
+      "detected_at",
+      "resolved_at",
+      "created_at",
+      "updated_at"
     ]
   },
   "required_unique_indexes": [
@@ -1069,6 +1086,19 @@
       "columns": [
         "wishlist_id",
         "product_id"
+      ]
+    },
+    {
+      "table": "payment_late_recoveries",
+      "columns": [
+        "provider",
+        "provider_txn_id"
+      ]
+    },
+    {
+      "table": "payment_late_recoveries",
+      "columns": [
+        "attempt_id"
       ]
     }
   ],
@@ -1600,6 +1630,18 @@
       "column": "decided_by",
       "referenced_table": "users",
       "referenced_column": "id"
+    },
+    {
+      "table": "payment_late_recoveries",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "payment_late_recoveries",
+      "column": "attempt_id",
+      "referenced_table": "payment_attempts",
+      "referenced_column": "id"
     }
   ],
   "required_indexes": [
@@ -1900,6 +1942,12 @@
       "table": "audit_logs",
       "columns": [
         "occurred_at"
+      ]
+    },
+    {
+      "table": "payment_late_recoveries",
+      "columns": [
+        "status"
       ]
     }
   ],
@@ -2247,6 +2295,12 @@
       "columns": [
         "id"
       ]
+    },
+    {
+      "table": "payment_late_recoveries",
+      "columns": [
+        "id"
+      ]
     }
   ],
   "required_column_rules": {
@@ -2393,9 +2447,9 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "a9d1743c70967cd065efd258f9cf8f01706ac9d9",
-  "module_migration_file_count": 33,
-  "module_owned_table_count": 57,
-  "module_column_count": 543,
+  "module_migration_file_count": 34,
+  "module_owned_table_count": 58,
+  "module_column_count": 557,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2429,12 +2483,14 @@
     "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php",
     "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php",
+    "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php",
     "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
   ],
   "migration_blob_sha1": {
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php": "9e054ec2ed3acabb00d4d69fa51f6587a61556c1",
     "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php": "c411f23d30435884897bf5285f360ad6e6fd4999",
+    "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php": "a983040b40e2fcefcf49bec0f7989ebda40d748f",
     "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php": "ae8fae8e13beec42c795eea21375a4489c0185dc",
     "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php": "25ebb342d1f993deb3b55e55569f5e7013286f80",
     "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php": "d83a4d484cd32b5907462306fa604f4ae0164f22",
@@ -2449,6 +2505,7 @@
     "modules/Engagement/Database/Migrations/2026-12-23-100100_CreateEngagementWishlists.php": "30c0372ca6db695e8f807555ed92db6510811129",
     "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php": "916b00727fa792407dec2383c5b36ccf982d638f",
     "modules/Finance/Database/Migrations/2026-12-18-110000_CreateFinanceTables.php": "db4c9157755247d3364de8c8c4aaf3b3ee76b694",
+    "modules/Finance/Database/Migrations/2026-12-23-090000_AddFinanceIdempotencyAnchors.php": "ff510f1b344132e21185042ea6a728c5c0ac51b6",
     "modules/Identity/Database/Migrations/2026-12-18-000100_CreateUserProfiles.php": "d5753e1cad1d8a5c42529d9f4c036e5f57b11f20",
     "modules/Identity/Database/Migrations/2026-12-20-160000_CreateIdentityTokens.php": "9d8d23f5a7de3335ef960be16564321ab3099d24",
     "modules/Identity/Database/Migrations/2026-12-20-161000_AddEmailVerifiedAtToUserProfiles.php": "707fc8ef35ee2f65e981499d1aafcbe8881540ac",
@@ -2460,10 +2517,9 @@
     "modules/Payment/Database/Migrations/2026-12-18-080000_CreatePaymentTables.php": "60cbe2883b1a527d779efbf738da4a2f6eb35850",
     "modules/Payment/Database/Migrations/2026-12-22-050000_AddProviderReferenceToPaymentAttempts.php": "510029ea317761473abd066bc103529766ac7e4e",
     "modules/Payment/Database/Migrations/2026-12-22-080000_AddSettlementInvariantsToPaymentTables.php": "d55e2d15171af566c3b8afbb0f91a82138236b7d",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
-    "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php": "a983040b40e2fcefcf49bec0f7989ebda40d748f",
-    "modules/Finance/Database/Migrations/2026-12-23-090000_AddFinanceIdempotencyAnchors.php": "ff510f1b344132e21185042ea6a728c5c0ac51b6",
     "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php": "5ffaf51938e4dac08d659d76a6e9562c2b0bce54",
-    "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php": "7f9b0286d6690a6edb59129a1b734d5a8a77b3e1"
+    "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php": "7f9b0286d6690a6edb59129a1b734d5a8a77b3e1",
+    "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php": "42fa288a3e50b0e33bc9c8ed4b5ab80efb084d70",
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a"
   }
 }
