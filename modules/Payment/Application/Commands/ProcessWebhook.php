@@ -504,13 +504,40 @@ final class ProcessWebhook
         }
 
         // The refund is a SEPARATE movement (PAY-007): own row, own
-        // reference; the verified transaction is never rewritten.
+        // reference; the verified transaction is never rewritten. The
+        // provider is the transaction's (PAY-002 wave 3 namespacing) and
+        // the CUMULATIVE bound mirrors the manual-refund command's.
+        $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+
+        if ($event->amountMinor + $refundedMinor > $paidTotalMinor) {
+            // Over-refund webhook (a provider-side anomaly or a replay
+            // racing a manual refund): recorded only, NO state change —
+            // over-refunding stays impossible by construction (PAY-002).
+            log_message(
+                'error',
+                '[payment] refund_processed webhook for order #{id} exceeds the unrefunded remainder '
+                . '(reported {amount}, already refunded {refunded}, paid {paid}); event {eventId} recorded only.',
+                [
+                    'id'       => $orderId,
+                    'amount'   => $event->amountMinor,
+                    'refunded' => $refundedMinor,
+                    'paid'     => $paidTotalMinor,
+                    'eventId'  => $event->providerEventId,
+                ],
+            );
+
+            $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+            return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
+        }
+
         $refund = Refund::request(
             refundRef: 'RF-' . OpaqueId::generate(),
             paymentTransactionId: (int) $transaction->id,
             orderId: $orderId,
             amountMinor: $event->amountMinor,
             currency: $event->currency,
+            provider: $transaction->provider,
             reason: self::REFUND_REASON,
             actorId: null,
         );

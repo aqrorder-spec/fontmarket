@@ -6,6 +6,7 @@ namespace Tests\Support\Payment;
 
 use Modules\Payment\Database\Migrations\AddProviderReferenceToPaymentAttempts;
 use Modules\Payment\Database\Migrations\AddSettlementInvariantsToPaymentTables;
+use Modules\Payment\Database\Migrations\RefundProviderNamespacing;
 use Modules\Payment\Database\Migrations\CreatePaymentTables;
 use Tests\Support\Order\OrderTestDatabase;
 
@@ -66,6 +67,25 @@ final class PaymentTestDatabase
 
         self::ensureProviderReferenceColumn();
         self::ensureSettlementInvariants();
+        self::ensureRefundProviderNamespacing();
+    }
+
+    /**
+     * The refunds provider namespacing (2026-12-23-131000, wave-3 PAY-002):
+     * the provider column + composite UNIQUE (provider, provider_refund_id).
+     * Applied when the staging path created a bare table; the shared
+     * once-migration chain already carries it.
+     */
+    private static function ensureRefundProviderNamespacing(): void
+    {
+        $columns = array_column(
+            db()->query('PRAGMA table_info(' . db()->protectIdentifiers(db()->DBPrefix . 'refunds') . ')')->getResultArray(),
+            'name',
+        );
+
+        if (! in_array('provider', $columns, true)) {
+            (new RefundProviderNamespacing())->up();
+        }
     }
 
     /**
@@ -216,6 +236,7 @@ final class PaymentTestDatabase
             'order_id'               => $orderId,
             'amount_minor'           => 1000,
             'currency'               => 'USD',
+            'provider'               => 'fake',
             'reason'                 => 'test refund',
             'status'                 => 'requested',
             'provider_refund_id'    => null,

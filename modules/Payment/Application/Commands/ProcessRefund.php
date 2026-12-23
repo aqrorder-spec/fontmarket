@@ -37,8 +37,10 @@ use Common\Tx\AtomicTransaction;
  *   2. require the order's VERIFIED payment transaction (the refund
  *      moves money the provider actually captured — the original row
  *      is never rewritten or deleted);
- *   3. bound the amount: 1..paid total — over-refunds throw
- *      RefundNotPossible;
+ *   3. bound the amount: 1..paid total AND cumulative — the sum of
+ *      every non-rejected refund of this transaction plus the new
+ *      amount may not exceed the paid total (over-refunds throw
+ *      RefundNotPossible — audit PAY-002, wave 3);
  *   4. insert the refunds row (status 'requested', 'RF-'+OpaqueId) in
  *      its own three-valued-commit transaction with the
  *      'finance.refund_requested' audit row;
@@ -114,20 +116,35 @@ final class ProcessRefund
             throw RefundNotPossible::forMissingTransaction($orderId);
         }
 
-        // (3) Amount bounds.
+        // (3) Amount bounds + CUMULATIVE-refund bound (audit PAY-002,
+        //     wave 3): every non-rejected refund of this transaction
+        //     reserves the money; the new refund must fit in the REMAINING
+        //     unrefunded slice of the paid total — two parallel partial
+        //     refunds can never jointly exceed what was paid.
+        $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+
         if ($amountMinor <= 0 || $amountMinor > $paidTotalMinor) {
             throw RefundNotPossible::forAmount($amountMinor, $paidTotalMinor);
         }
 
+        if ($amountMinor + $refundedMinor > $paidTotalMinor) {
+            throw RefundNotPossible::forCumulativeOverRefund($amountMinor, $refundedMinor, $paidTotalMinor);
+        }
+
         $reason = $reason === '' ? null : substr($reason, 0, 191);
 
-        // (4) Refund row as a SEPARATE movement (own boundary).
+        // (4) Refund row as a SEPARATE movement (own boundary); the
+        // provider is the parent transaction's — the refund moves money
+        // through the SAME provider the settlement used (PAY-002 wave 3:
+        // the composite UNIQUE (provider, provider_refund_id) backs
+        // provider-side refund idempotency).
         $refund = Refund::request(
             refundRef: 'RF-' . OpaqueId::generate(),
             paymentTransactionId: (int) $transaction->id,
             orderId: $orderId,
             amountMinor: $amountMinor,
             currency: $transaction->currency,
+            provider: $transaction->provider,
             reason: $reason,
             actorId: $actorUserId,
         );

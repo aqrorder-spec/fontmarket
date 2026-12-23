@@ -307,6 +307,7 @@ final class PaymentTablesMigrationTest extends TestCase
             orderId: $this->orderId,
             amountMinor: 1000,
             currency: 'USD',
+            provider: 'fake',
             reason: 'integration refund',
             actorId: self::BUYER,
         );
@@ -365,5 +366,75 @@ final class PaymentTablesMigrationTest extends TestCase
             ->limit(1)
             ->get()
             ->getRowArray();
+    }
+
+    // ----------------------------------------------------------------
+    // Refund provider namespacing (PAY-002, wave 3)
+    // ----------------------------------------------------------------
+
+    public function testRefundProviderRefundIdIsPhysicallyUniquePerProvider(): void
+    {
+        $attemptId = PaymentTestDatabase::attempt($this->orderId, 'pay-int-refund-uq');
+        $transactionId = PaymentTestDatabase::transaction($attemptId, $this->orderId);
+
+        $first = PaymentTestDatabase::refund($transactionId, $this->orderId, [
+            'provider'             => 'fake',
+            'provider_refund_id'  => 'RFK-SAME-REFUND-1',
+        ]);
+
+        $this->assertGreaterThan(0, $first);
+
+        // The composite UNIQUE (provider, provider_refund_id): a second
+        // refund row under the same provider + provider refund id is a
+        // physical double-refund — rejected by the schema (the
+        // duplicate-refund-webhook race backstop, PAY-006's physical twin).
+        try {
+            PaymentTestDatabase::refund($transactionId, $this->orderId, [
+                'provider'             => 'fake',
+                'provider_refund_id'  => 'RFK-SAME-REFUND-1',
+            ]);
+
+            $this->fail('A duplicate (provider, provider_refund_id) refund must be rejected physically.');
+        } catch (DatabaseException) {
+            // expected: the unique constraint surfaced as a database
+            // exception on the test lane (transException semantics)
+        }
+
+        // A DIFFERENT provider may legitimately reuse the refund id —
+        // provider ids are namespaced, never global (ADR-0028 pattern).
+        $crossProvider = PaymentTestDatabase::refund($transactionId, $this->orderId, [
+            'provider'             => 'paypal',
+            'provider_refund_id'  => 'RFK-SAME-REFUND-1',
+        ]);
+
+        $this->assertGreaterThan(0, $crossProvider);
+    }
+
+    public function testRefundedTotalCountsOnlyNonRejectedRefunds(): void
+    {
+        $attemptId = PaymentTestDatabase::attempt($this->orderId, 'pay-int-refund-sum');
+        $transactionId = PaymentTestDatabase::transaction($attemptId, $this->orderId);
+
+        PaymentTestDatabase::refund($transactionId, $this->orderId, [
+            'provider'     => 'fake',
+            'amount_minor' => 1500,
+            'status'       => 'processed',
+        ]);
+        PaymentTestDatabase::refund($transactionId, $this->orderId, [
+            'provider'     => 'fake',
+            'amount_minor' => 500,
+            'status'       => 'approved',
+        ]);
+        PaymentTestDatabase::refund($transactionId, $this->orderId, [
+            'provider'     => 'fake',
+            'amount_minor' => 900,
+            'status'       => 'rejected',
+        ]);
+
+        $repository = new DatabaseRefundRepository(model(\Modules\Payment\Infrastructure\Models\RefundModel::class));
+
+        // Reservation model: requested/approved/processed reserve the
+        // money; a rejection releases its slice.
+        $this->assertSame(2000, $repository->refundedTotalMinorFor($transactionId));
     }
 }

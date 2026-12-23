@@ -80,13 +80,13 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 32, 'Expected exactly 32 migration files.');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 32, 'Expected 32 migration fingerprints.');
+assertTrue(count($manifest['migration_files'] ?? []) === 33, 'Expected exactly 33 migration files.');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 33, 'Expected 33 migration fingerprints.');
 assertTrue(count($manifest['expected_tables'] ?? []) === 68, 'Expected exactly 68 production tables.');
 assertTrue(count($manifest['required_columns'] ?? []) === 57, 'Expected 57 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 542, 'Expected exactly 542 module columns.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 543, 'Expected exactly 543 module columns.');
 assertTrue(count($manifest['required_primary_keys'] ?? []) === 57, 'Expected 57 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 52, 'Expected 52 unique-index assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 53, 'Expected 53 unique-index assertions.');
 assertTrue(count($manifest['required_indexes'] ?? []) === 47, 'Expected 47 query-index assertions.');
 assertTrue(count($manifest['required_foreign_keys'] ?? []) === 88, 'Expected 88 foreign-key assertions.');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');

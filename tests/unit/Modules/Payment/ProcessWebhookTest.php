@@ -378,4 +378,50 @@ final class ProcessWebhookTest extends TestCase
         $this->assertSame([self::ORDER_ID], $this->orderStatus->partiallyRefundedOrderIds());
         $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds());
     }
+
+    // ----------------------------------------------------------------
+    // Cumulative refund bound on the webhook lane (PAY-002, wave 3)
+    // ----------------------------------------------------------------
+
+    public function testAnOverRefundWebhookPastTheCumulativeBoundIsRecordedOnly(): void
+    {
+        $attemptId = $this->openAttempt();
+
+        $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'fake',
+            providerTxnId: 'ftxn-paid-or',
+            providerEventId: 'evt-paid-or',
+            orderId: self::ORDER_ID,
+            amountMinor: self::TOTAL_MINOR,
+            currency: 'USD',
+            verifiedAt: '2026-12-18 12:00:00',
+        ));
+
+        // A prior refund of 3500 already reserves the money: the
+        // remaining unrefunded slice is 1000.
+        $this->refunds->insert(\Modules\Payment\Domain\Entities\Refund::request(
+            refundRef: 'RF-000000000000000000orb1',
+            paymentTransactionId: 1,
+            orderId: self::ORDER_ID,
+            amountMinor: 3500,
+            currency: 'USD',
+            provider: 'fake',
+            reason: 'prior refund',
+            actorId: null,
+        ));
+
+        $webhook = $this->webhook([
+            'event_kind'   => 'refund_processed',
+            'transaction_id' => 'ftxn-refund-or',
+            'amount_minor' => 1001,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed);
+        $this->assertCount(1, $this->refunds->rows, 'The over-bound refund webhook books NO refund row.');
+        $this->assertSame([], $this->orderStatus->partiallyRefundedOrderIds());
+        $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds());
+    }
 }

@@ -15,7 +15,13 @@ use Modules\Payment\Domain\Enums\RefundStatus;
  * (requested -> approved|processed|rejected) is guarded upstream by the
  * application command through TransitionGuard.
  *
- * @covers PAY-007
+ * Cumulative bound (audit PAY-002, wave 3): refundedTotalMinorFor()
+ * answers the reserved-money total — every refund row that is not
+ * rejected (a requested refund RESERVES the money until explicitly
+ * rejected); the command layer bounds a new refund against the paid
+ * total minus this reservation.
+ *
+ * @covers PAY-002 PAY-007
  */
 interface RefundRepositoryInterface
 {
@@ -29,6 +35,14 @@ interface RefundRepositoryInterface
 
     /** @return list<Refund> refund history for one order */
     public function listForOrder(int $orderId): array;
+
+    /**
+     * Cumulative-refund reservation total for one verified payment
+     * transaction: SUM(amount_minor) over every refund row whose status
+     * is NOT 'rejected' (requested/approved/processed rows reserve the
+     * money; a rejection releases its reservation).
+     */
+    public function refundedTotalMinorFor(int $paymentTransactionId): int;
 
     /**
      * The ONLY post-insert mutation: status (+ provider refund id and

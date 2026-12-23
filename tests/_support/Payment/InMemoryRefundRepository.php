@@ -11,6 +11,7 @@ use Modules\Payment\Domain\Enums\RefundStatus;
 /**
  * In-memory refund repository (Payment module test lanes): array
  * storage satisfying the domain repository contract (unit lane).
+ * The cumulative reservation SUM mirrors the database aggregate.
  */
 final class InMemoryRefundRepository implements RefundRepositoryInterface
 {
@@ -50,6 +51,7 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         return null;
     }
 
+    /** @return list<Refund> */
     public function listForOrder(int $orderId): array
     {
         $scoped = [];
@@ -61,6 +63,21 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         }
 
         return array_reverse($scoped);
+    }
+
+    public function refundedTotalMinorFor(int $paymentTransactionId): int
+    {
+        $reserved = 0;
+
+        foreach ($this->rows as $refund) {
+            if ($refund->paymentTransactionId === $paymentTransactionId
+                && $refund->status !== RefundStatus::REJECTED
+            ) {
+                $reserved += $refund->amountMinor;
+            }
+        }
+
+        return $reserved;
     }
 
     public function updateStatus(

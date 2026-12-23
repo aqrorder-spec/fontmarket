@@ -18,13 +18,18 @@ use Modules\Payment\Infrastructure\Models\RefundModel;
  * TransitionGuard in the calling application command. Refund rows are
  * never deleted and never touch the original payment transaction row.
  *
- * @covers PAY-007
+ * refundedTotalMinorFor (audit PAY-002, wave 3): the cumulative-refund
+ * reservation SUM backing the command-layer bound; the composite
+ * UNIQUE (provider, provider_refund_id) backs provider-side refund
+ * idempotency under webhook replay races.
+ *
+ * @covers PAY-002 PAY-007
  */
 final class DatabaseRefundRepository implements RefundRepositoryInterface
 {
     /** Entity-hydration projection (full row). */
     private const PROJECTION = 'id, refund_ref, payment_transaction_id, order_id, amount_minor, currency, '
-        . 'reason, status, provider_refund_id, actor_id, created_at, updated_at, processed_at';
+        . 'provider, reason, status, provider_refund_id, actor_id, created_at, updated_at, processed_at';
 
     public function __construct(
         private readonly RefundModel $model,
@@ -63,6 +68,25 @@ final class DatabaseRefundRepository implements RefundRepositoryInterface
             ->getResultArray();
 
         return array_map(static fn (array $row): Refund => Refund::fromRow($row), $rows);
+    }
+
+    /**
+     * Cumulative-refund reservation total (audit PAY-002, wave 3): SUM
+     * over every non-rejected refund row of the verified transaction.
+     * A single aggregate statement over the (payment_transaction_id)
+     * lookup — runs inside the caller's open transaction so the MySQL
+     * locking reads around it serialize the bound.
+     */
+    public function refundedTotalMinorFor(int $paymentTransactionId): int
+    {
+        $row = $this->builder()
+            ->select('COALESCE(SUM(amount_minor), 0) AS reserved')
+            ->where('payment_transaction_id', $paymentTransactionId)
+            ->where('status !=', RefundStatus::REJECTED->value)
+            ->get()
+            ->getRowArray();
+
+        return (int) ($row['reserved'] ?? 0);
     }
 
     public function updateStatus(

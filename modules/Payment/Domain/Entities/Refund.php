@@ -31,6 +31,7 @@ final class Refund
         public readonly int $orderId,
         public readonly int $amountMinor,
         public readonly string $currency,
+        public readonly string $provider,
         public readonly ?string $reason,
         public readonly RefundStatus $status,
         public readonly ?string $providerRefundId,
@@ -47,13 +48,19 @@ final class Refund
             throw new InvalidArgumentException('Refund amount_minor must be positive.');
         }
 
+        if ($provider === '') {
+            throw new InvalidArgumentException('Refund provider must be the parent transaction\'s provider id.');
+        }
+
         if (preg_match(self::REFERENCE_PATTERN, $refundRef) !== 1) {
             throw new InvalidArgumentException('Refund refund_ref must be "RF-" + 22 base62 chars.');
         }
     }
 
     /**
-     * New refund row at request time (status 'requested').
+     * New refund row at request time (status 'requested'; provider = the
+     * parent transaction's provider — the refund moves money through the
+     * SAME provider the original settlement used, audit PAY-002 wave 3).
      */
     public static function request(
         string $refundRef,
@@ -61,6 +68,7 @@ final class Refund
         int $orderId,
         int $amountMinor,
         string $currency,
+        string $provider,
         ?string $reason,
         ?int $actorId,
     ): self {
@@ -71,6 +79,7 @@ final class Refund
             orderId: $orderId,
             amountMinor: $amountMinor,
             currency: $currency,
+            provider: $provider,
             reason: $reason,
             status: RefundStatus::REQUESTED,
             providerRefundId: null,
@@ -93,6 +102,7 @@ final class Refund
             orderId: (int) ($row['order_id'] ?? 0),
             amountMinor: (int) ($row['amount_minor'] ?? 0),
             currency: (string) ($row['currency'] ?? ''),
+            provider: (string) ($row['provider'] ?? ''),
             reason: isset($row['reason']) && $row['reason'] !== null ? (string) $row['reason'] : null,
             status: RefundStatus::from((string) ($row['status'] ?? RefundStatus::REQUESTED->value)),
             providerRefundId: isset($row['provider_refund_id']) && $row['provider_refund_id'] !== null ? (string) $row['provider_refund_id'] : null,
@@ -116,6 +126,7 @@ final class Refund
             $this->orderId,
             $this->amountMinor,
             $this->currency,
+            $this->provider,
             $this->reason,
             $to,
             $providerRefundId ?? $this->providerRefundId,
@@ -135,6 +146,7 @@ final class Refund
             'order_id'               => $this->orderId,
             'amount_minor'           => $this->amountMinor,
             'currency'               => $this->currency,
+            'provider'               => $this->provider,
             'reason'                 => $this->reason,
             'status'                 => $this->status->value,
             'provider_refund_id'    => $this->providerRefundId,
@@ -152,6 +164,7 @@ final class Refund
             'order_id'               => $this->orderId,
             'amount_minor'           => $this->amountMinor,
             'currency'               => $this->currency,
+            'provider'               => $this->provider,
             'reason'                 => $this->reason,
             'status'                 => $this->status->value,
             'provider_refund_id'    => $this->providerRefundId,

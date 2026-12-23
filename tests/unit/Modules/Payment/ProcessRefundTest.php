@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Modules\Payment;
 
 use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Domain\Entities\Refund;
 use Modules\Payment\Domain\Entities\PaymentAttempt;
 use Modules\Payment\Domain\Entities\PaymentTransaction;
 use Modules\Payment\Domain\Enums\RefundStatus;
@@ -47,6 +48,8 @@ final class ProcessRefundTest extends TestCase
 
     private SpyAuditWriter $audit;
 
+    private int $verifiedTransactionId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -75,7 +78,7 @@ final class ProcessRefundTest extends TestCase
             expiresAt: '2026-12-19 12:00:00',
         ));
 
-        $this->transactions->insert(PaymentTransaction::recordVerified(
+        $this->verifiedTransactionId = $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
             provider: 'fake',
             providerTxnId: 'ftxn-refund-basis',
@@ -180,5 +183,59 @@ final class ProcessRefundTest extends TestCase
         $this->assertNotNull($transaction, 'The original verified transaction row is never deleted.');
         $this->assertSame('ftxn-refund-basis', $transaction->providerTxnId);
         $this->assertSame(self::TOTAL_MINOR, $transaction->amountMinor, 'The original money row is never rewritten.');
+    }
+
+    // ----------------------------------------------------------------
+    // Cumulative-refund bound (PAY-002, wave 3)
+    // ----------------------------------------------------------------
+
+    public function testASecondPartialRefundPastTheCumulativeBoundIsRefused(): void
+    {
+        // First partial refund of 2500 of the 4500 paid total succeeds.
+        $first = $this->command()->handle(9, self::ORDER_ID, 2500, 'first partial');
+
+        $this->assertSame('processed', $first->status);
+        $this->assertSame(2500, $this->refunds->refundedTotalMinorFor($this->verifiedTransactionId));
+
+        // The remaining unrefunded slice is 2000 — a second refund of
+        // 2001 would push the cumulative total past the paid amount.
+        $this->expectException(RefundNotPossible::class);
+        $this->expectExceptionMessage('already-refunded 2500');
+
+        $this->command()->handle(9, self::ORDER_ID, 2001, 'over the remainder');
+    }
+
+    public function testARejectedRefundReleasesItsReservation(): void
+    {
+        // A rejected refund row reserves nothing (audit PAY-002 wave 3:
+        // the reservation model — rejection releases the money).
+        $this->refunds->insert(Refund::request(
+            refundRef: 'RF-000000000000000000rrj1',
+            paymentTransactionId: $this->verifiedTransactionId,
+            orderId: self::ORDER_ID,
+            amountMinor: 2500,
+            currency: 'USD',
+            provider: 'fake',
+            reason: 'stale request',
+            actorId: 9,
+        ));
+        $rejectedId = $this->refunds->insert(Refund::request(
+            refundRef: 'RF-000000000000000000rrj2',
+            paymentTransactionId: $this->verifiedTransactionId,
+            orderId: self::ORDER_ID,
+            amountMinor: 2500,
+            currency: 'USD',
+            provider: 'fake',
+            reason: 'stale request',
+            actorId: 9,
+        ));
+        $this->refunds->updateStatus($rejectedId, RefundStatus::REJECTED, null, null);
+
+        $this->assertSame(2500, $this->refunds->refundedTotalMinorFor($this->verifiedTransactionId));
+
+        // The full remaining slice (4500 - 2500 reserved) is refundable.
+        $second = $this->command()->handle(9, self::ORDER_ID, 2000, 'the remainder');
+
+        $this->assertSame('processed', $second->status);
     }
 }

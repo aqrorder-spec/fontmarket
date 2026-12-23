@@ -37,6 +37,7 @@ final class RefundModel extends Model
         'order_id',
         'amount_minor',
         'currency',
+        'provider',
         'reason',
         'status',
         'provider_refund_id',
