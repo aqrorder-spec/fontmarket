@@ -16,7 +16,7 @@ $nav         = $nav ?? null;
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= esc($title) ?> — <?= esc(env('app.siteName', 'FontMarket')) ?></title>
+    <title><?= esc($title) ?> — <?= esc(site_name()) ?></title>
     <?php if ($metaDescription !== null): ?>
     <meta name="description" content="<?= esc($metaDescription) ?>">
     <?php endif; ?>
@@ -26,7 +26,7 @@ $nav         = $nav ?? null;
 <body>
 <header class="fm-header">
     <div class="fm-container">
-        <a class="fm-logo" href="/">FontMarket</a>
+        <a class="fm-logo" href="/"><?= esc(site_name()) ?></a>
         <nav class="fm-nav" aria-label="Primary">
             <a href="/catalog/products">Browse</a>
             <a href="/catalog/categories">Categories</a>
@@ -51,7 +51,7 @@ $nav         = $nav ?? null;
 
 <footer class="fm-footer">
     <div class="fm-container">
-        <span>© <?= esc(date('Y')) ?> FontMarket — license terms TBD (DEC-001/DEC-013).</span>
+        <span>© <?= esc(date('Y')) ?> <?= esc(site_name()) ?> — license terms TBD (DEC-001/DEC-013).</span>
     </div>
 </footer>
 

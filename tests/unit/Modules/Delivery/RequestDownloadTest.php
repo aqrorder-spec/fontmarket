@@ -12,6 +12,7 @@ use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Delivery\Application\Commands\RequestDownload;
 use Modules\Delivery\Application\Queries\EntitlementAuthorizationQuery;
 use Modules\Delivery\Domain\Exceptions\DownloadNotAuthorized;
+use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Tests\Support\Delivery\FakeAssetVersionRepository;
 use Tests\Support\Delivery\FakeLicenseEntitlementQuery;
 use Tests\Support\Delivery\FakeStorageAdapter;
@@ -188,6 +189,25 @@ final class RequestDownloadTest extends TestCase
         self::assertStringNotContainsString('storage.example.test', $this->audit->serializedContext());
     }
 
+    public function testTheGrantTtlFollowsTheLivePolicySetting(): void
+    {
+        $this->stageActiveEntitlement();
+        $this->stageReadyVersion();
+
+        // SET-001 (wave 4): Marketplace.downloadUrlTtlSeconds = 90 drives
+        // BOTH the grant window and the presigned-URL TTL (the pre-wave-4
+        // posture was the frozen 300s constant).
+        $access = $this->commandWithPolicy(new FakeStorageAdapter(true), new \Tests\Support\Delivery\FixedDeliveryPolicy(0, 90))
+            ->handle($this->actor(), self::ENTITLEMENT);
+
+        self::assertSame('2026-12-18 10:01:30', $access->expiresAt, 'The grant window is policy-driven (90s).');
+        self::assertStringContainsString('ttl=90', (string) $access->url, 'The presigned URL window is policy-driven (90s).');
+
+        $grantRow = array_values($this->grants->rows())[0];
+
+        self::assertSame('2026-12-18 10:01:30', $grantRow['expires_at']);
+    }
+
     public function testGrantedProxiedPathWhenTheAdapterCannotPresign(): void
     {
         $this->stageActiveEntitlement();
@@ -210,12 +230,23 @@ final class RequestDownloadTest extends TestCase
 
     private function command(FakeStorageAdapter $storage): RequestDownload
     {
+        return $this->commandWithPolicy($storage, new \Tests\Support\Delivery\FixedDeliveryPolicy(0, 300));
+    }
+
+    /**
+     * SET-001 (wave 4): the policy-parameterized construction — the live
+     * settings-backed policy drives the TTL/limit; fixed doubles pin
+     * values for the lanes.
+     */
+    private function commandWithPolicy(FakeStorageAdapter $storage, DeliveryPolicyInterface $policy): RequestDownload
+    {
         $clock = new FixedClock();
 
         $authorization = new EntitlementAuthorizationQuery(
             $this->entitlements,
             $this->grants,
             $clock,
+            $policy,
         );
 
         return new RequestDownload(
@@ -228,6 +259,7 @@ final class RequestDownloadTest extends TestCase
             $this->outbox,
             $this->audit,
             $clock,
+            $policy,
         );
     }
 

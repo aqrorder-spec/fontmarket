@@ -8,6 +8,8 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
@@ -104,6 +106,14 @@ final class SuspendProduct
             );
 
             $db->transCommit();
+
+            // CAT-001 residual (wave 4): published → suspended is a public
+            // visibility transition exactly like archive/resolve — the
+            // suspension must bump the public namespaces AFTER the commit
+            // (a rollback never drops a live entry), or the suspended
+            // product keeps serving from cache up to the 300 s TTL
+            // ceiling (the pre-wave-4 miss the audit flagged).
+            CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS, CacheNamespaces::CATALOG_COLLECTIONS);
 
             return $final;
         } catch (\Throwable $exception) {

@@ -239,7 +239,8 @@ final class DownloadAccessTest extends TestCase
      */
     private function requestDownload(FakeLicenseEntitlementQuery $entitlements): RequestDownload
     {
-        $clock = new FixedClock();
+        $clock  = new FixedClock();
+        $policy = new \Tests\Support\Delivery\FixedDeliveryPolicy(0, 300);
 
         return new RequestDownload(
             new DatabaseDownloadGrantRepository(new DownloadGrantModel(), $clock),
@@ -248,6 +249,7 @@ final class DownloadAccessTest extends TestCase
                 $entitlements,
                 new DatabaseDownloadGrantRepository(new DownloadGrantModel(), $clock),
                 $clock,
+                $policy,
             ),
             $entitlements,
             $this->fakeVersions(),
@@ -255,6 +257,7 @@ final class DownloadAccessTest extends TestCase
             new SpyOutbox(),
             new SpyAuditWriter(),
             $clock,
+            $policy,
         );
     }
 

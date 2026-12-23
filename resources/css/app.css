@@ -113,3 +113,10 @@ a:hover { text-decoration: underline; }
 .fm-wishlist-view__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .fm-wishlist-view__items .fm-card { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
 .fm-card--unavailable { opacity: 0.65; }
+
+/* ------------------------------------------------------------------ */
+/* Notification template preview (NOT-002, wave 4) — sandboxed iframe   */
+/* ------------------------------------------------------------------ */
+
+.fm-sample-frame { width: 100%; min-height: 260px; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); background: #fff; display: block; }
+.fm-sample-source { border: 1px dashed var(--fm-line); border-radius: var(--fm-radius); padding: 12px 14px; white-space: pre-wrap; word-break: break-word; background: #fafafa; }

@@ -12,6 +12,7 @@ use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Delivery\Application\Commands\RedeemGrant;
 use Modules\Delivery\Application\Commands\RequestDownload;
+use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Modules\Delivery\Application\Contracts\DownloadGrantQueryInterface;
 use Modules\Delivery\Application\Queries\DeliveryStatsQuery;
 use Modules\Delivery\Application\Queries\DownloadGrantQuery;
@@ -62,7 +63,18 @@ final class DatabaseProvider
             LicenseEntitlementProvider::entitlementQuery(),
             self::downloadGrantRepository(),
             self::clock(),
+            self::deliveryPolicy(),
         );
+    }
+
+    /**
+     * SET-001 (wave 4): the live download policy — the persisted
+     * Marketplace.downloadAttemptLimit/downloadUrlTtlSeconds enforced at
+     * execution time (DeliveryRules constants remain the fallback).
+     */
+    public static function deliveryPolicy(): DeliveryPolicyInterface
+    {
+        return new SettingsBackedDeliveryPolicy();
     }
 
     public static function requestDownload(): RequestDownload
@@ -77,6 +89,7 @@ final class DatabaseProvider
             self::outbox(),
             self::auditWriter(),
             self::clock(),
+            self::deliveryPolicy(),
         );
     }
 

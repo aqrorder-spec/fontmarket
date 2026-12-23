@@ -35,6 +35,7 @@ final class EntitlementAuthorizationQueryTest extends TestCase
             new FakeLicenseEntitlementQuery([]),
             new InMemoryDownloadGrantRepository(),
             new FixedClock(),
+            new \Tests\Support\Delivery\FixedDeliveryPolicy(),
         );
 
         $decision = $query->authorizeDownload(self::BUYER, self::ASSET_VERSION);
@@ -55,7 +56,7 @@ final class EntitlementAuthorizationQueryTest extends TestCase
             $this->entitlements(),
             $grants,
             new FixedClock(),
-            2,
+            new \Tests\Support\Delivery\FixedDeliveryPolicy(2),
         );
 
         $decision = $query->authorizeDownload(self::BUYER, self::ASSET_VERSION);
@@ -74,7 +75,7 @@ final class EntitlementAuthorizationQueryTest extends TestCase
             $this->entitlements(),
             $grants,
             new FixedClock(),
-            3,
+            new \Tests\Support\Delivery\FixedDeliveryPolicy(3),
         );
 
         $decision = $query->authorizeDownload(self::BUYER, self::ASSET_VERSION);
@@ -98,7 +99,7 @@ final class EntitlementAuthorizationQueryTest extends TestCase
             $this->entitlements(),
             $grants,
             new FixedClock(),
-            DeliveryRules::DOWNLOAD_ATTEMPT_LIMIT,
+            new \Tests\Support\Delivery\FixedDeliveryPolicy(0),
         );
 
         $decision = $query->authorizeDownload(self::BUYER, self::ASSET_VERSION);
@@ -119,6 +120,7 @@ final class EntitlementAuthorizationQueryTest extends TestCase
             $this->entitlements(),
             new InMemoryDownloadGrantRepository(),
             new FixedClock(),
+            new \Tests\Support\Delivery\FixedDeliveryPolicy(),
         );
     }
 

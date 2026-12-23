@@ -77,8 +77,16 @@
                 <dd><?= esc($preview['subject']) ?></dd>
             </dl>
 
-            <p>Body (HTML):</p>
-            <div class="fm-sample-body"><?= $preview['bodyHtml'] /* template body_html: admin-authored HTML preview */ ?></div>
+            <p>Body (rendered preview — sandboxed, scripts can never run):</p>
+            <?php /* NOT-002 (wave 4): the body rides a SANDBOXED iframe —
+                   sandbox with NO allow-scripts and NO allow-same-origin
+                   means the visual preview is preserved while script
+                   execution against the admin session is structurally
+                   impossible; the srcdoc value is fully attribute-escaped. */ ?>
+            <iframe class="fm-sample-frame" sandbox srcdoc="<?= esc($preview['bodyHtml']) ?>" title="Template body preview"></iframe>
+
+            <p>Body (HTML source):</p>
+            <pre class="fm-sample-source"><?= esc($preview['bodyHtml']) ?></pre>
         </section>
     <?php endif; ?>
 

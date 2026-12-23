@@ -14,13 +14,13 @@ $title = $title ?? 'Admin';
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title><?= esc($title) ?> — <?= esc(env('app.siteName', 'FontMarket')) ?> admin</title>
+    <title><?= esc($title) ?> — <?= esc(site_name()) ?> admin</title>
     <link rel="stylesheet" href="<?= esc(asset('resources/css/app.css')) ?>">
 </head>
 <body class="fm-admin">
 <header class="fm-admin__header">
     <div class="fm-container">
-        <a class="fm-logo" href="/admin">FontMarket admin</a>
+        <a class="fm-logo" href="/admin"><?= esc(site_name()) ?> admin</a>
         <nav class="fm-admin__nav" aria-label="Admin">
             <a href="/admin/moderation/products">Moderation</a>
             <a href="/admin/creators/applications">Creator applications</a>

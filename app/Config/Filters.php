@@ -15,6 +15,7 @@ use CodeIgniter\Filters\SecureHeaders;
 use CodeIgniter\Shield\Filters\SessionAuth;
 use App\Filters\NoAuth;
 use Common\Filter\ActorContextFilter;
+use Common\Filter\MaintenanceFilter;
 use Common\Filter\RateLimitFilter;
 
 /**
@@ -52,6 +53,9 @@ class Filters extends BaseFilters
         // Route-level rate limiting (PRD §14.1; session-13 security
         // harness) — wired per route as 'ratelimit:capacity,window'.
         'ratelimit'     => RateLimitFilter::class,
+        // Maintenance-mode gate (SET-001 wave 4; PRD §6.14/§13.2
+        // Marketplace.maintenanceMode) — URI-pattern-wired below.
+        'maintenance'   => MaintenanceFilter::class,
     ];
 
     /**
@@ -98,9 +102,34 @@ class Filters extends BaseFilters
 
     /**
      * Route-pattern bindings are declared per module route group
-     * (`'filter' => 'session'` etc.), not globally here.
+     * (`'filter' => 'session'` etc.), not globally here — EXCEPT the
+     * maintenance gate: one pattern wiring covers every shopping surface
+     * without touching each module's route file (SET-001 wave 4).
+     *
+     * Shopping surfaces (the catalog's own switch description: "When
+     * on, the storefront shows the maintenance page instead of shopping
+     * routes"): storefront browsing (catalog/* incl. the public
+     * product-review reads), public search, the cart, checkout, public
+     * creator stores, and the home page. Admin/auth/account stay
+     * reachable so the operator can turn the mode back off.
      *
      * @var array<string, array<string, list<string>>>
      */
-    public array $filters = [];
+    public array $filters = [
+        'maintenance' => [
+            'before' => [
+                '',
+                'catalog',
+                'catalog/*',
+                'search',
+                'search/*',
+                'cart',
+                'cart/*',
+                'checkout',
+                'checkout/*',
+                'creators',
+                'creators/*',
+            ],
+        ],
+    ];
 }

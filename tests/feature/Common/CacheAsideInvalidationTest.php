@@ -197,6 +197,45 @@ final class CacheAsideInvalidationTest extends TestCase
         self::assertNull($after, 'an archived product must not be served from the cache');
     }
 
+    /**
+     * CAT-001 residual (wave 4): published → suspended is a PUBLIC
+     * visibility transition exactly like archive — the moderator's
+     * suspension must invalidate the public projections with the same
+     * post-commit namespace bump (the pre-wave-4 SuspendProduct missed
+     * it, so a suspended product kept serving from cache up to the
+     * 300 s TTL ceiling).
+     */
+    public function testPublicDetailIsCachedAndSuspendedProductLeavesTheProjection(): void
+    {
+        $familyId  = CatalogTestDatabase::family('Phase Six Suspended Family');
+        $productId = CatalogTestDatabase::product(self::OWNER, $familyId, 'phase-six-suspended', 'published');
+        CatalogTestDatabase::metadata($familyId);
+
+        $query = CatalogServices::publicCatalogQuery();
+
+        $this->assertComputedThenServedFromCache(
+            fn (): ?array => $query->findPublishedBySlug('phase-six-suspended')?->toArray(),
+            $query->findPublishedBySlug('phase-six-suspended')?->toArray(),
+            'public product detail',
+        );
+
+        // The write use case: suspend (published → suspended by
+        // moderation — the product must leave the public projection).
+        CatalogCommandsFactory::suspendProduct(new SpyAuditWriter())
+            ->handle(
+                $this->actorContext(self::OWNER, ['moderator'], [Permissions::MODERATION_PRODUCTS_SUSPEND]),
+                $productId,
+                'policy violation (sample)',
+            );
+
+        $this->dbQueries = 0;
+
+        $after = $query->findPublishedBySlug('phase-six-suspended');
+
+        self::assertGreaterThan(0, $this->dbQueries, 'suspension must force a fresh detail read (CAT-001)');
+        self::assertNull($after, 'a suspended product must not be served from the cache (CAT-001)');
+    }
+
     // ----------------------------------------------------------------
     // creator.stores (public creator/store profile)
     // ----------------------------------------------------------------

@@ -103,3 +103,29 @@ if (! function_exists('csrf_input')) {
         return '<input type="hidden" name="' . csrf_token() . '" value="' . csrf_hash() . '">';
     }
 }
+
+if (! function_exists('site_name')) {
+    /**
+     * Marketplace display name (SET-001 wave 4; PRD §13.2
+     * Marketplace.siteName — "used in page titles, emails and the
+     * storefront header") read through the Settings module's typed
+     * service; env key ('app.siteName') remains the bootstrap fallback
+     * (pre-store boot, CLI, or a settings outage degrades to the
+     * documented default instead of failing a page render).
+     * Presentation-only: no business rules, no queries beyond the seam.
+     */
+    function site_name(): string
+    {
+        try {
+            $name = \Modules\Settings\Config\Services::settingsService()->siteName();
+
+            if (is_string($name) && $name !== '') {
+                return $name;
+            }
+        } catch (\Throwable $failure) {
+            // Fall through to the env/default posture.
+        }
+
+        return (string) (env('app.siteName', 'FontMarket'));
+    }
+}

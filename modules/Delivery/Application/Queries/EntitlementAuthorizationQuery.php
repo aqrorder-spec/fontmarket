@@ -7,7 +7,7 @@ namespace Modules\Delivery\Application\Queries;
 use Common\Time\Clock;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\DTO\DownloadDecision;
-use Modules\Delivery\Config\DeliveryRules;
+use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Modules\Delivery\Domain\Contracts\DownloadGrantRepositoryInterface;
 use Modules\License\Application\Contracts\EntitlementQueryInterface as LicenseEntitlementQueryInterface;
 
@@ -30,9 +30,11 @@ use Modules\License\Application\Contracts\EntitlementQueryInterface as LicenseEn
  * the guarded provider — that is not a denial).
  *
  * The License query is injected by Infrastructure (guarded provider —
- * see LicenseEntitlementProvider); the attempt-limit parameter defaults
- * to DeliveryRules::DOWNLOAD_ATTEMPT_LIMIT and exists for tests + TBD
- * policy experimentation (PRD §13.2 Marketplace.downloadAttemptLimit).
+ * see LicenseEntitlementProvider). SET-001 (wave 4): the attempt limit
+ * is now the LIVE policy seam (DeliveryPolicyInterface — the persisted
+ * Marketplace.downloadAttemptLimit, 0 = uncapped per catalog semantics;
+ * unit lanes use fixed-value policy doubles; the pre-wave-4 frozen
+ * constant posture lives on in the default implementation's fallback).
  *
  * @covers STR-008 STR-009
  */
@@ -42,8 +44,17 @@ final class EntitlementAuthorizationQuery implements EntitlementQueryInterface
         private readonly LicenseEntitlementQueryInterface $entitlements,
         private readonly DownloadGrantRepositoryInterface $grants,
         private readonly Clock $clock,
-        private readonly int $attemptLimit = DeliveryRules::DOWNLOAD_ATTEMPT_LIMIT,
+        private readonly DeliveryPolicyInterface $policy,
     ) {
+    }
+
+    /**
+     * The LIVE attempt limit (policy seam read per evaluation — a dynamic
+     * settings change takes effect without a process restart).
+     */
+    private function attemptLimit(): int
+    {
+        return $this->policy->downloadAttemptLimit();
     }
 
     public function authorizeDownload(int $userId, int $assetVersionId): DownloadDecision
@@ -58,16 +69,20 @@ final class EntitlementAuthorizationQuery implements EntitlementQueryInterface
         $entitlementId = (int) $entitlement->id;
 
         // Step 4: evaluate policy — 24h rolling attempt window over the
-        // issued-grant counter (uncapped while the limit is negative).
-        if ($this->attemptLimit > 0) {
+        // issued-grant counter (uncapped while the limit is zero —
+        // Marketplace.downloadAttemptLimit semantics; SET-001 wave 4:
+        // the LIVE policy seam, read at evaluation time).
+        $attemptLimit = $this->attemptLimit();
+
+        if ($attemptLimit > 0) {
             $since  = $this->clock->now()->modify('-24 hours');
             $issued = $this->grants->countIssuedSince($entitlementId, $since);
 
-            if ($issued >= $this->attemptLimit) {
+            if ($issued >= $attemptLimit) {
                 return DownloadDecision::denied('limit_reached');
             }
 
-            return DownloadDecision::granted($entitlementId, max(0, $this->attemptLimit - $issued));
+            return DownloadDecision::granted($entitlementId, max(0, $attemptLimit - $issued));
         }
 
         return DownloadDecision::granted($entitlementId, null);

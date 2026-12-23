@@ -16,6 +16,7 @@ use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\DTO\TemporaryAccess;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Modules\Delivery\Config\DeliveryRules;
 use Modules\Delivery\Domain\Contracts\DownloadEventRepositoryInterface;
 use Modules\Delivery\Domain\Contracts\DownloadGrantRepositoryInterface;
@@ -66,6 +67,7 @@ final class RequestDownload
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly DeliveryPolicyInterface $policy,
     ) {
     }
 
@@ -167,7 +169,7 @@ final class RequestDownload
 
             if ($decision->reason === 'limit_reached') {
                 $this->noteDownloadFailed($actor, $entitlementId, $assetVersionId, 'limit_reached');
-                throw DownloadNotAuthorized::limitReached($entitlementId, DeliveryRules::DOWNLOAD_ATTEMPT_LIMIT);
+                throw DownloadNotAuthorized::limitReached($entitlementId, $this->policy->downloadAttemptLimit());
             }
 
             $this->noteDownloadFailed($actor, $entitlementId, $assetVersionId, $decision->reason ?? 'no_entitlement');
@@ -175,7 +177,9 @@ final class RequestDownload
         }
 
         // -- issue temporary access (short TTL; presigned or proxied) ------
-        $ttl       = DeliveryRules::DOWNLOAD_TTL_SECONDS;
+        // SET-001 (wave 4): the LIVE Marketplace.downloadUrlTtlSeconds
+        // policy (30..3600 catalog bounds) replaces the frozen constant.
+        $ttl       = $this->policy->downloadUrlTtlSeconds();
         $expiresAt = $this->clock->now()->modify(sprintf('+%d seconds', $ttl));
         $url       = $this->storage->presign($version->objectKey->value, 'GET', $ttl);
 
