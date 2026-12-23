@@ -48,11 +48,13 @@ final class MigrationsGateCommand extends BaseCommand
      * The full table manifest of the production `migrate --all` build
      * (MIG-CLEAN-02 evidence). Source: REA-MAP.md table ownership + vendor
      * tables (Shield auth tables and users, settings, queue) — mirrors the
-     * once-migrated reference schema (68 tables incl. the `migrations`
+     * once-migrated reference schema (71 tables incl. the `migrations`
      * history table itself; +`identity_tokens` since AUTH-002;
      * +`collections`/`collection_products` since CAT-009;
      * +`coupons`/`coupon_redemptions` since the MKT coupon batch;
-     * +`reviews`/`wishlists`/`wishlist_items`/`review_reports` since ADR-0026).
+     * +`reviews`/`wishlists`/`wishlist_items`/`review_reports` since ADR-0026;
+     * +`finance_refund_allocations`/`finance_refund_allocation_creators`
+     * since ADR-0032 / P1-RF-01).
      * The `factories` table of the stock framework example migration is
      * deliberately absent: it exists only on the testing lane
      * (Tests\Support namespace), never in production discovery.
@@ -97,6 +99,8 @@ final class MigrationsGateCommand extends BaseCommand
         'ledger_accounts', 'ledger_transactions', 'ledger_entries',
         'commission_rules', 'creator_statements', 'payout_requests',
         'payout_transactions', 'payout_reconciliation_items',
+        // Finance cumulative refund allocation anchor (ADR-0032 / P1-RF-01)
+        'finance_refund_allocations', 'finance_refund_allocation_creators',
         // Notification
         'outbox_events', 'notification_templates', 'notification_attempts',
         // Engagement (ADR-0026)
