@@ -52,6 +52,31 @@ final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
         );
     }
 
+    /**
+     * P1-FIN-RR-03 §C: the identity-locking read — SELECT ... FOR UPDATE
+     * on MySQLi (the manual-resolution boundary re-reads canonical case
+     * state under this lock); the plain read on SQLite (the MySQL
+     * concurrency lane carries the lock proof).
+     */
+    public function lockForUpdate(int $caseId): ?RefundRecoveryCase
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $this->find($caseId);
+        }
+
+        $compiled = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('id', $caseId)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : RefundRecoveryCase::fromRow($row);
+    }
+
     /** @return list<RefundRecoveryCase> */
     public function listOpen(int $limit): array
     {
@@ -81,8 +106,46 @@ final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
             'resolution'  => $resolution,
             'resolved_by' => $resolvedBy,
             'evidence_ref' => $evidenceRef,
-            'resolved_at' => $resolvedAt,
+            'resolved_at'  => $resolvedAt,
         ]);
+    }
+
+    /**
+     * P1-FIN-RR-03 §B: the CONDITIONAL compare-and-set resolution — the
+     * UPDATE carries `AND status = 'open'` so only the FIRST committed
+     * decision can win; zero affected rows re-reads the row and answers
+     * idempotent (same resolution) / conflict (different resolution) /
+     * missing. A committed decision's stamps are never overwritten.
+     */
+    public function resolveIfOpen(
+        int $caseId,
+        string $resolution,
+        ?int $resolvedBy,
+        ?string $evidenceRef,
+        string $resolvedAt,
+    ): string {
+        $this->builder()
+            ->where('id', $caseId)
+            ->where('status', RefundRecoveryCase::STATUS_OPEN)
+            ->update([
+                'status'      => RefundRecoveryCase::STATUS_RESOLVED,
+                'resolution'  => $resolution,
+                'resolved_by' => $resolvedBy,
+                'evidence_ref' => $evidenceRef,
+                'resolved_at'  => $resolvedAt,
+            ]);
+
+        if ($this->model->db()->affectedRows() === 1) {
+            return 'resolved';
+        }
+
+        $case = $this->find($caseId);
+
+        if ($case === null) {
+            return 'missing';
+        }
+
+        return $case->resolution === $resolution ? 'idempotent' : 'conflict';
     }
 
     // ------------------------------------------------------------------

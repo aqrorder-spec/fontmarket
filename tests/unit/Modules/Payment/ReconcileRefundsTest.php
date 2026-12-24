@@ -121,6 +121,7 @@ final class ReconcileRefundsTest extends TestCase
             $this->transactions,
             new InMemoryPaymentWebhookEventRepository(),
             $this->refunds,
+            $this->recoveryCases,
             $this->orderStatus,
             $this->outbox,
             $this->audit,
@@ -342,12 +343,12 @@ final class ReconcileRefundsTest extends TestCase
             new FixedClock(self::NOW),
         );
 
-        // no open case -> refused
+        // no case at all -> refused
         try {
             $resolution->handle($seeded->refundRef, 33, 'processed', 'evidence://x');
-            $this->fail('A resolution without an open case must be refused.');
+            $this->fail('A resolution without a recovery case must be refused.');
         } catch (\RuntimeException $refused) {
-            $this->assertStringContainsString('no OPEN recovery case', $refused->getMessage());
+            $this->assertStringContainsString('carries no recovery case', $refused->getMessage());
         }
 
         // a case + an empty evidence reference -> refused

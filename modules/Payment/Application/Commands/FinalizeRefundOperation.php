@@ -15,8 +15,10 @@ use Modules\Payment\Application\DTO\FinalizeRefund;
 use Modules\Payment\Application\DTO\RefundView;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
+use Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
 use Modules\Payment\Domain\Entities\Refund;
+use Modules\Payment\Domain\Entities\RefundRecoveryCase;
 use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Events\RefundApproved;
 use Modules\Payment\Domain\Events\RefundProcessed;
@@ -60,6 +62,15 @@ use Modules\Payment\Domain\Exceptions\RetryClaimStale;
  *      all committed together (three-valued commit).
  *   7. Finance receives the operation's own refund_ref — ADR-0032's
  *      per-operation ledger source identity preserved.
+ *   8. P1-FIN-RR-03 (case lifecycle): a TERMINAL transition resolves
+ *      the operation's OPEN recovery case in the SAME commit — the
+ *      refund and the case can never diverge (processed→processed,
+ *      rejected→rejected; approved keeps the case open). The
+ *      already-terminal no-op branch refuses a CONTRADICTING verdict
+ *      (typed terminal-conflict) and heals any legacy OPEN case whose
+ *      committed verdict matches. The first committed decision wins
+ *      (conditional resolve-if-open); a late caller never overwrites
+ *      it.
  *
  * anchorUnresolved() is the sibling entry for the UNRESOLVED provider
  * posture (WP-2): an unknown provider status is NOT a verdict — the
@@ -92,6 +103,7 @@ final class FinalizeRefundOperation
         private readonly PaymentTransactionRepositoryInterface $transactions,
         private readonly PaymentWebhookEventRepositoryInterface $webhookEvents,
         private readonly RefundRepositoryInterface $refunds,
+        private readonly RefundRecoveryCaseRepositoryInterface $recoveryCases,
         private readonly OrderStatusMutationInterface $orderStatus,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
@@ -148,6 +160,8 @@ final class FinalizeRefundOperation
                 if ($refund->statusValue() !== RefundStatus::REQUESTED->value
                     && $refund->statusValue() !== RefundStatus::APPROVED->value
                 ) {
+                    $this->assertTerminalVerdictAgreement($refund, $command);
+
                     if ($command->webhookEventId !== null) {
                         $this->webhookEvents->markProcessed($command->webhookEventId, $this->clock->nowString());
                     }
@@ -292,6 +306,20 @@ final class FinalizeRefundOperation
                     null,
                     null,
                 );
+
+                // (10b) P1-FIN-RR-03 — the case lifecycle converges with the
+                // refund: a TERMINAL transition resolves the operation's
+                // OPEN recovery case in THIS commit (processed→processed,
+                // rejected→rejected; approved is non-terminal — the case
+                // stays open). The conditional resolve-if-open keeps the
+                // first committed decision and its stamps.
+                if ($command->to === RefundStatus::PROCESSED || $command->to === RefundStatus::REJECTED) {
+                    $resolution = $command->to === RefundStatus::PROCESSED
+                        ? RefundRecoveryCase::RESOLUTION_PROCESSED
+                        : RefundRecoveryCase::RESOLUTION_REJECTED;
+
+                    $this->resolveOpenCaseFor($refund, $resolution, 'auto:' . $command->origin, null);
+                }
 
                 if ($command->webhookEventId !== null) {
                     $this->webhookEvents->markProcessed($command->webhookEventId, $this->clock->nowString());
@@ -448,5 +476,82 @@ final class FinalizeRefundOperation
             status: $refund->statusValue(),
             processedAt: $refund->processedAt,
         );
+    }
+
+    // ------------------------------------------------------------------
+    // P1-FIN-RR-03 — the recovery-case lifecycle convergence
+    // ------------------------------------------------------------------
+
+    /**
+     * A CONTRADICTING verdict against a committed terminal row is a
+     * typed refusal (never a silent overwrite of the committed state,
+     * never a hidden inconsistency): processed vs rejected only — an
+     * 'approved' convergence onto a terminal row is a lineage
+     * predecessor, not a contradiction, and stays the committed no-op.
+     * A MATCHING verdict heals any legacy OPEN case idempotently (rows
+     * that went terminal before this convergence existed).
+     */
+    private function assertTerminalVerdictAgreement(Refund $refund, FinalizeRefund $command): void
+    {
+        $terminal = $refund->statusValue();
+        $verdict  = $command->to->value;
+
+        $contradicts = ($terminal === RefundStatus::PROCESSED->value && $verdict === RefundStatus::REJECTED->value)
+            || ($terminal === RefundStatus::REJECTED->value && $verdict === RefundStatus::PROCESSED->value);
+
+        if ($contradicts) {
+            throw RefundCorrelationMismatch::forReason('terminal-verdict-conflict', $refund->refundRef);
+        }
+
+        // The matching no-op: heal a legacy OPEN case with the COMMITTED
+        // verdict (the row's own terminal status — the authoritative
+        // answer, regardless of the converging lane's origin).
+        $case = $this->recoveryCases->findForRefund((int) $refund->id);
+
+        if ($case !== null && $case->isOpen()) {
+            $resolution = $terminal === RefundStatus::PROCESSED->value
+                ? RefundRecoveryCase::RESOLUTION_PROCESSED
+                : RefundRecoveryCase::RESOLUTION_REJECTED;
+
+            $this->resolveOpenCaseFor($refund, $resolution, 'auto:' . $command->origin . ' (legacy heal)', null);
+        }
+    }
+
+    /**
+     * Resolve the operation's OPEN case with the committed verdict — the
+     * conditional compare-and-set: only the FIRST committed decision
+     * wins; a same-decision replay is a no-op; a committed decision's
+     * actor/evidence stamps are never overwritten. One honest audit row
+     * fires only when this boundary is the one that resolved the case.
+     */
+    private function resolveOpenCaseFor(Refund $refund, string $resolution, string $evidenceRef, ?int $actorId): void
+    {
+        $case = $this->recoveryCases->findForRefund((int) $refund->id);
+
+        if ($case === null || ! $case->isOpen()) {
+            return;
+        }
+
+        $outcome = $this->recoveryCases->resolveIfOpen(
+            (int) $case->id,
+            $resolution,
+            $actorId,
+            $evidenceRef,
+            $this->clock->nowString(),
+        );
+
+        if ($outcome === 'resolved') {
+            $this->audit->record(
+                'payment.refund_recovery_resolved',
+                'refund',
+                (int) $refund->id,
+                [
+                    'refund_ref'   => $refund->refundRef,
+                    'resolution'   => $resolution,
+                    'evidence_ref'  => $evidenceRef,
+                    'origin'       => 'finalizer',
+                ],
+            );
+        }
     }
 }

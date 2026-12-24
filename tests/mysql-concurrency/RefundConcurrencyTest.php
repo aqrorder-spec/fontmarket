@@ -830,6 +830,114 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
     }
 
     // ----------------------------------------------------------------
+    // R12 (P1-FIN-RR-03) — two operators, conflicting decisions: the
+    // FIRST committed decision wins; the late caller is refused
+    // ----------------------------------------------------------------
+
+    public function testTwoOperatorsWithConflictingDecisionsCommitExactlyOne(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R12-0000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r12');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 86400 * 60),
+        ]);
+
+        // The OPEN recovery case the two operators race to resolve.
+        db()->table('refund_recovery_cases')->insert([
+            'refund_id'               => $refundId,
+            'refund_ref'              => $refundRef,
+            'payment_transaction_id'  => $txnId,
+            'order_id'               => $orderId,
+            'provider'               => 'fake',
+            'provider_capture_id'    => 'ftxn-RX',
+            'amount_minor'           => 2500,
+            'currency'               => 'USD',
+            'reason_code'            => 'retention_expired_unknown_movement',
+            'status'                 => 'open',
+            'created_at'             => date('Y-m-d H:i:s'),
+            'updated_at'             => date('Y-m-d H:i:s'),
+        ]);
+
+        // Operator A decides processed; operator B decides rejected —
+        // CONCURRENTLY, against the SAME case.
+        $a = $this->spawnChild('resolve-manual', [
+            'refundRef' => $refundRef,
+            'actorId'   => 101,
+            'decision'  => 'processed',
+            'evidence'  => 'evidence://operator-a',
+        ]);
+
+        $b = $this->spawnChild('resolve-manual', [
+            'refundRef' => $refundRef,
+            'actorId'   => 202,
+            'decision'  => 'rejected',
+            'evidence'  => 'evidence://operator-b',
+        ]);
+
+        $outA = $this->awaitChild($a, 'R12 operator A (processed)');
+        $outB = $this->awaitChild($b, 'R12 operator B (rejected)');
+
+        $this->assertTrue($outA['ok'] === true && $outB['ok'] === true, 'Both operators stayed healthy: ' . json_encode([$outA, $outB]));
+
+        // Exactly ONE decision committed; the loser received the typed
+        // conflict (never an overwrite, never an error). The winner is
+        // whichever operator serialized FIRST — the assertions stay
+        // winner-agnostic.
+        $statuses = [$outA['status'], $outB['status']];
+        $this->assertContains('conflict', $statuses, 'The late contradicting decision is refused with the typed conflict.');
+
+        $winner = $outA['status'] === 'conflict' ? $outB['status'] : $outA['status'];
+        $this->assertContains($winner, ['processed', 'rejected'], 'Exactly ONE decision committed (the other was refused).');
+
+        $winnerActor   = $winner === 'processed' ? 101 : 202;
+        $winnerEvidence = $winner === 'processed' ? 'evidence://operator-a' : 'evidence://operator-b';
+
+        // The refund and the case CARRY THE SAME verdict, committed by ONE
+        // operator whose stamps stand.
+        $refund = db()->table('refunds')->select('status')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame($winner, $refund['status'], 'The winner converged the refund.');
+
+        $case = db()->table('refund_recovery_cases')->select('status, resolution, resolved_by, evidence_ref')->where('refund_id', $refundId)->get()->getRowArray();
+        $this->assertSame('resolved', $case['status']);
+        $this->assertSame($winner, $case['resolution'], 'The case verdict mirrors the refund verdict.');
+        $this->assertSame($winnerActor, (int) $case['resolved_by'], 'The WINNER operator stands.');
+        $this->assertSame($winnerEvidence, $case['evidence_ref'], 'The WINNER evidence stands.');
+
+        // ONE resolution audit for the refund + case; the losing decision
+        // wrote no resolution of its own. The finance event exists only for
+        // the processed verdict (rejection settles no money movement).
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'payment.refund_recovery_resolved')
+            ->where('entity_id', $refundId)
+            ->countAllResults(), 'ONE resolution audit — the committed decision only.');
+        $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event only for a processed verdict.');
+
+        // A late replay of the SAME decision is the idempotent no-op — the
+        // committed stamps still stand.
+        $replay = $this->spawnChild('resolve-manual', [
+            'refundRef' => $refundRef,
+            'actorId'   => 303,
+            'decision'  => $winner,
+            'evidence'  => 'evidence://late-replay',
+        ]);
+
+        $outReplay = $this->awaitChild($replay, 'R12 late same-decision replay');
+
+        $this->assertTrue($outReplay['ok'] === true, 'R12 replay failed: ' . json_encode($outReplay));
+        $this->assertSame($winner, $outReplay['status'], 'The same-decision replay answers the committed state.');
+
+        $caseAfter = db()->table('refund_recovery_cases')->select('resolved_by, evidence_ref, resolution')->where('refund_id', $refundId)->get()->getRowArray();
+        $this->assertSame($winnerActor, (int) $caseAfter['resolved_by'], 'The replay did not overwrite the committed actor.');
+        $this->assertSame($winnerEvidence, $caseAfter['evidence_ref'], 'The replay did not overwrite the committed evidence.');
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'payment.refund_recovery_resolved')
+            ->where('entity_id', $refundId)
+            ->countAllResults(), 'The replay duplicated no resolution audit.');
+        $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'The replay duplicated no finance event.');
+    }
+
+    // ----------------------------------------------------------------
     // Staging
     // ----------------------------------------------------------------
 

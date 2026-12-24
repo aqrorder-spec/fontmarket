@@ -370,6 +370,7 @@ try {
                     DatabaseProvider::paymentTransactionRepository(),
                     $webhookEvents,
                     DatabaseProvider::refundRepository(),
+                    DatabaseProvider::refundRecoveryCaseRepository(),
                     OrderSeamProvider::orderStatusMutation(),
                     service('outbox'),
                     service('auditWriter'),
@@ -487,6 +488,7 @@ try {
                     DatabaseProvider::paymentTransactionRepository(),
                     DatabaseProvider::paymentWebhookEventRepository(),
                     DatabaseProvider::refundRepository(),
+                    DatabaseProvider::refundRecoveryCaseRepository(),
                     OrderSeamProvider::orderStatusMutation(),
                     service('outbox'),
                     service('auditWriter'),
@@ -591,6 +593,7 @@ try {
                 DatabaseProvider::paymentTransactionRepository(),
                 DatabaseProvider::paymentWebhookEventRepository(),
                 DatabaseProvider::refundRepository(),
+                DatabaseProvider::refundRecoveryCaseRepository(),
                 OrderSeamProvider::orderStatusMutation(),
                 service('outbox'),
                 service('auditWriter'),
@@ -686,6 +689,7 @@ try {
                     DatabaseProvider::paymentTransactionRepository(),
                     DatabaseProvider::paymentWebhookEventRepository(),
                     DatabaseProvider::refundRepository(),
+                    DatabaseProvider::refundRecoveryCaseRepository(),
                     OrderSeamProvider::orderStatusMutation(),
                     service('outbox'),
                     service('auditWriter'),
@@ -733,6 +737,71 @@ try {
                 'mode'  => 'stale-lease-op',
                 'error' => sprintf('unknown op "%s" (release|anchor)', $op),
             ], 2);
+        })(),
+        'resolve-manual' => (static function () use ($args): void {
+            // P1-FIN-RR-03 (financial P1 remediation — case lifecycle): the
+            // REAL manual-resolution command on this child's own MySQL
+            // connection — the lock order (payment transaction -> refund ->
+            // case), the re-read-under-lock, the conditional resolve-if-open
+            // CAS, and the terminal decision policy all run for real. The
+            // R12 lane races two of these with conflicting decisions.
+            $refundRef = (string) ($args['refundRef'] ?? '');
+
+            if ($refundRef === '') {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'resolve-manual',
+                    'error' => 'resolve-manual requires a refundRef.',
+                ], 2);
+            }
+
+            $command = new \Modules\Payment\Application\Commands\ResolveRefundManually(
+                DatabaseProvider::paymentTransactionRepository(),
+                DatabaseProvider::refundRepository(),
+                DatabaseProvider::refundRecoveryCaseRepository(),
+                new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                    DatabaseProvider::paymentTransactionRepository(),
+                    DatabaseProvider::paymentWebhookEventRepository(),
+                    DatabaseProvider::refundRepository(),
+                    DatabaseProvider::refundRecoveryCaseRepository(),
+                    OrderSeamProvider::orderStatusMutation(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            try {
+                $view = $command->handle(
+                    $refundRef,
+                    (int) ($args['actorId'] ?? 0),
+                    (string) ($args['decision'] ?? ''),
+                    (string) ($args['evidence'] ?? ''),
+                );
+
+                emit([
+                    'ok'     => true,
+                    'mode'   => 'resolve-manual',
+                    'status' => $view->status,
+                ], 0);
+            } catch (\Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch $conflict) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'resolve-manual',
+                    'status'  => 'conflict',
+                    'reason'  => $conflict->getMessage(),
+                ], 0);
+            } catch (Throwable $failure) {
+                emit([
+                    'ok'     => false,
+                    'mode'   => 'resolve-manual',
+                    'status' => 'error',
+                    'error'  => $failure->getMessage(),
+                    'class'  => $failure::class,
+                ], 1);
+            }
         })(),
         'finance-refund' => (static function () use ($args): void {
             // P1-RF-01 (financial P1 follow-up): the REAL Finance refund

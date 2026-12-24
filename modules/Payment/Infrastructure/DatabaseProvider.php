@@ -273,6 +273,7 @@ final class DatabaseProvider
             self::paymentTransactionRepository(),
             self::paymentWebhookEventRepository(),
             self::refundRepository(),
+            self::refundRecoveryCaseRepository(),
             OrderSeamProvider::orderStatusMutation(),
             service('outbox'),
             service('auditWriter'),

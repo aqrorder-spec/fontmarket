@@ -83,6 +83,16 @@ final class InMemoryRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
         return $this->rows[$caseId] ?? null;
     }
 
+    /**
+     * P1-FIN-RR-03: unit-lane stand-in for the identity-locking read
+     * (the in-memory lane has no row locks — the MySQL concurrency lane
+     * carries the FOR UPDATE proof).
+     */
+    public function lockForUpdate(int $caseId): ?RefundRecoveryCase
+    {
+        return $this->find($caseId);
+    }
+
     /** @return list<RefundRecoveryCase> */
     public function listOpen(int $limit): array
     {
@@ -116,5 +126,39 @@ final class InMemoryRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
             'evidence_ref' => $evidenceRef,
             'resolved_at'  => $resolvedAt,
         ]));
+    }
+
+    /**
+     * P1-FIN-RR-03: the unit-lane mirror of the conditional
+     * compare-and-set resolution — only an OPEN row resolves; a
+     * same-resolution replay answers 'idempotent', a different one
+     * 'conflict'; committed stamps are never overwritten.
+     */
+    public function resolveIfOpen(
+        int $caseId,
+        string $resolution,
+        ?int $resolvedBy,
+        ?string $evidenceRef,
+        string $resolvedAt,
+    ): string {
+        $case = $this->rows[$caseId] ?? null;
+
+        if ($case === null) {
+            return 'missing';
+        }
+
+        if (! $case->isOpen()) {
+            return $case->resolution === $resolution ? 'idempotent' : 'conflict';
+        }
+
+        $this->rows[$caseId] = RefundRecoveryCase::fromRow(array_merge($case->toArray(), [
+            'status'       => RefundRecoveryCase::STATUS_RESOLVED,
+            'resolution'   => $resolution,
+            'resolved_by'  => $resolvedBy,
+            'evidence_ref' => $evidenceRef,
+            'resolved_at'  => $resolvedAt,
+        ]));
+
+        return 'resolved';
     }
 }

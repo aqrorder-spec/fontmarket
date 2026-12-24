@@ -27,17 +27,32 @@ use RuntimeException;
  * provider call and NEVER creates another refund: the operator's
  * attestation (with evidence) IS the disposition authority.
  *
- * Precondition posture (all validated inside one boundary):
- *   - the refund operation carries an OPEN recovery case;
- *   - the reservation is still OPEN (requested|approved);
- *   - the decision is 'processed' (the operator verified the movement
- *     happened) or 'rejected' (the operator verified it never did).
+ * P1-FIN-RR-03 (financial P1 remediation — case lifecycle):
+ *
+ *   1. LOCK ORDER — payment transaction row FIRST (the F-04 anchor),
+ *      then the refund reservation row, then the recovery-case row;
+ *      every status the decision depends on is RE-READ under those
+ *      locks inside ONE boundary. The pre-transaction reads only
+ *      LOCATE the candidate case id — never the decision basis.
+ *   2. The case resolves through the CONDITIONAL resolve-if-open
+ *      compare-and-set: only the FIRST committed decision can win; a
+ *      same-decision replay is an idempotent no-op (no second audit, no
+ *      re-run of the finalization effects); a DIFFERENT decision from
+ *      a late caller is refused as a typed conflict — the committed
+ *      actor, evidence, resolution, and timestamp are never
+ *      overwritten.
+ *   3. TERMINAL refund decision policy: an operator verdict that
+ *      MATCHES the committed terminal status of an already-closed
+ *      reservation is the idempotent already-resolved result (healing
+ *      any still-open case with the operator's stamps); a CONTRADICTING
+ *      verdict is refused (typed terminal-conflict) — the committed
+ *      terminal refund is never rewritten to follow a late operator.
  *
  * The case resolves in the SAME commit as the refund transition, the
  * order mutation, the outbox event, and the audit row — one
  * three-valued-commit boundary, never a half-resolved case.
  *
- * @covers PAY-007 P1-RF-02
+ * @covers PAY-007 P1-RF-02 P1-FIN-RR-03
  */
 final class ResolveRefundManually
 {
@@ -57,7 +72,8 @@ final class ResolveRefundManually
      * @param string $decision   'processed' | 'rejected'
      * @param string $evidenceRef the operator's evidence reference (opaque, e.g. a provider history id)
      *
-     * @throws RuntimeException no open case / no such operation / the reservation is closed / bad decision
+     * @throws RuntimeException no case / no such operation / bad decision / missing evidence
+     * @throws RefundCorrelationMismatch contradicting a committed verdict (the refund's or the case's)
      */
     public function handle(string $refundRef, int $actorId, string $decision, string $evidenceRef): RefundView
     {
@@ -78,34 +94,37 @@ final class ResolveRefundManually
             throw new RuntimeException('The manual resolution requires an evidence reference (the provider-side verification anchor).');
         }
 
-        // (1) Advisory read: the open case + the reservation.
+        // (1) Advisory reads — CANDIDATES ONLY: locate the operation and
+        // its case id. Never the decision basis (the locked re-reads
+        // below decide; a pre-transaction snapshot cannot).
         $advisory = $this->refunds->findByReference($refundRef);
 
         if ($advisory === null) {
             throw new RuntimeException(sprintf('Refund "%s" does not exist.', $refundRef));
         }
 
-        $case = $this->recoveryCases->findForRefund((int) $advisory->id);
+        $candidate = $this->recoveryCases->findForRefund((int) $advisory->id);
 
-        if ($case === null || ! $case->isOpen()) {
-            throw new RuntimeException(sprintf('Refund "%s" carries no OPEN recovery case to resolve.', $refundRef));
+        if ($candidate === null) {
+            throw new RuntimeException(sprintf('Refund "%s" carries no recovery case to resolve.', $refundRef));
         }
 
-        // (2) The resolution boundary: F-04 anchor order (payment
-        // transaction row FIRST), the refund row by exact reference, the
-        // case, and the canonical finalizer — ONE commit.
         $to = RefundStatus::from($decision);
 
-        $view = AtomicTransaction::run(
+        // (2) The resolution boundary: F-04 lock order — payment
+        // transaction row FIRST, then the refund reservation row, then
+        // the recovery case row — with every decision input re-read
+        // under the locks; the canonical finalizer (nested) joins the
+        // SAME commit.
+        return AtomicTransaction::run(
             'refund_recovery_cases#' . $refundRef,
-            function () use ($refundRef, $actorId, $decision, $evidenceRef, $case, $to): RefundView {
-                // F-04: the payment-transaction anchor FIRST.
-                $transaction = $this->transactions->lockForUpdate((int) $case->paymentTransactionId);
+            function () use ($refundRef, $actorId, $decision, $evidenceRef, $candidate, $to): RefundView {
+                $transaction = $this->transactions->lockForUpdate((int) $candidate->paymentTransactionId);
 
                 if ($transaction === null) {
                     throw new RuntimeException(sprintf(
                         'payment_transactions#%d vanished before the manual resolution.',
-                        $case->paymentTransactionId,
+                        $candidate->paymentTransactionId,
                     ));
                 }
 
@@ -115,32 +134,65 @@ final class ResolveRefundManually
                     throw new RuntimeException(sprintf('Refund "%s" vanished before the manual resolution.', $refundRef));
                 }
 
+                // (3) The case RE-READ under its own lock — the canonical
+                // state (a racing lane may have resolved it already).
+                $case = $this->recoveryCases->lockForUpdate((int) $candidate->id);
+
+                if ($case === null) {
+                    throw new RuntimeException(sprintf('Recovery case #%d vanished before the manual resolution.', $candidate->id));
+                }
+
+                // (4) The TERMINAL refund decision policy: a closed
+                // reservation answers its committed verdict — the late
+                // operator may agree (idempotent) or be refused
+                // (typed conflict), never rewrite it.
                 if ($refund->statusValue() !== RefundStatus::REQUESTED->value
                     && $refund->statusValue() !== RefundStatus::APPROVED->value
                 ) {
-                    // Someone (a webhook, a racing retry) closed the
-                    // reservation while the operator was verifying: the
-                    // canonical state won — only the case closes now.
-                    $this->recoveryCases->resolve(
-                        (int) $case->id,
-                        $decision,
-                        $actorId,
-                        $evidenceRef,
-                        $this->clock->nowString(),
-                    );
+                    $terminal = $refund->statusValue();
 
-                    $this->audit->record(
-                        'payment.refund_recovery_resolved',
-                        'refund',
-                        (int) $refund->id,
-                        [
-                            'refund_ref' => $refund->refundRef,
-                            'resolution' => $decision,
-                            'evidence_ref' => $evidenceRef,
-                            'actor_id'    => $actorId,
-                            'note'        => 'the reservation was already closed by a converging lane; only the case resolved',
-                        ],
-                    );
+                    $contradicts = ($terminal === RefundStatus::PROCESSED->value && $decision === RefundRecoveryCase::RESOLUTION_REJECTED)
+                        || ($terminal === RefundStatus::REJECTED->value && $decision === RefundRecoveryCase::RESOLUTION_PROCESSED);
+
+                    if ($contradicts) {
+                        throw RefundCorrelationMismatch::forReason('manual-resolution-terminal-conflict', $refund->refundRef);
+                    }
+
+                    // Idempotent same-verdict: an OPEN case (a legacy
+                    // inconsistency — the reservation closed before its
+                    // case did) resolves with the OPERATOR's stamps;
+                    // an already-resolved case is the no-op answer.
+                    $resolved = 'idempotent';
+
+                    if ($case->isOpen()) {
+                        $resolved = $this->recoveryCases->resolveIfOpen(
+                            (int) $case->id,
+                            $decision,
+                            $actorId,
+                            $evidenceRef,
+                            $this->clock->nowString(),
+                        );
+                    }
+
+                    if ($resolved === 'conflict') {
+                        // An already-committed DIFFERENT decision stands.
+                        throw RefundCorrelationMismatch::forReason('manual-resolution-case-conflict', $refund->refundRef);
+                    }
+
+                    if ($resolved === 'resolved') {
+                        $this->audit->record(
+                            'payment.refund_recovery_resolved',
+                            'refund',
+                            (int) $refund->id,
+                            [
+                                'refund_ref'   => $refund->refundRef,
+                                'resolution'   => $decision,
+                                'evidence_ref'  => $evidenceRef,
+                                'actor_id'     => $actorId,
+                                'note'         => 'the reservation was already closed by a converging lane; the operator\'s agreeing verdict closed the case',
+                            ],
+                        );
+                    }
 
                     return new RefundView(
                         refundId: (int) $refund->id,
@@ -148,11 +200,13 @@ final class ResolveRefundManually
                         orderId: (int) $refund->orderId,
                         amountMinor: $refund->amountMinor,
                         currency: $refund->currency,
-                        status: $refund->statusValue(),
+                        status: $terminal,
                         processedAt: $refund->processedAt,
                     );
                 }
 
+                // (5) The OPEN reservation: anchor validation against the
+                // LOCKED transaction (unchanged semantics).
                 if ((int) $refund->paymentTransactionId !== (int) $transaction->id
                     || $refund->provider !== $transaction->provider
                     || $transaction->statusValue() !== 'verified'
@@ -160,9 +214,11 @@ final class ResolveRefundManually
                     throw RefundCorrelationMismatch::forReason('manual-resolution-anchor', $refund->refundRef);
                 }
 
-                // (3) The case resolves FIRST inside the boundary (the
-                // finalizer's nested AtomicTransaction joins this commit).
-                $this->recoveryCases->resolve(
+                // (6) The case resolves FIRST — the conditional
+                // compare-and-set with the OPERATOR's stamps (the
+                // finalizer's own convergence below finds it resolved and
+                // never re-stamps it): the first committed decision wins.
+                $resolved = $this->recoveryCases->resolveIfOpen(
                     (int) $case->id,
                     $decision,
                     $actorId,
@@ -170,10 +226,19 @@ final class ResolveRefundManually
                     $this->clock->nowString(),
                 );
 
-                // (4) The SAME reservation converges through the canonical
+                if ($resolved === 'conflict') {
+                    // A racing operator committed a DIFFERENT decision:
+                    // theirs stands — never an overwrite, never a
+                    // half-resolved case.
+                    throw RefundCorrelationMismatch::forReason('manual-resolution-case-conflict', $refund->refundRef);
+                }
+
+                // (7) The SAME reservation converges through the canonical
                 // finalizer — the movement id the row already carries (an
                 // unknown movement stays unknown: the operator's evidence
-                // is the authority, never a guessed provider id).
+                // is the authority, never a guessed provider id). The
+                // same-decision replay lands as the finalizer's terminal
+                // no-op: no second order mutation, no second event.
                 $view = $this->finalizer->finalize(new FinalizeRefund(
                     refundRef: $refund->refundRef,
                     paymentTransactionId: (int) $transaction->id,
@@ -182,22 +247,24 @@ final class ResolveRefundManually
                     origin: 'manual-resolution',
                 ));
 
-                $this->audit->record(
-                    'payment.refund_recovery_resolved',
-                    'refund',
-                    (int) $refund->id,
-                    [
-                        'refund_ref'  => $refund->refundRef,
-                        'resolution'  => $decision,
-                        'evidence_ref' => $evidenceRef,
-                        'actor_id'    => $actorId,
-                    ],
-                );
+                // (8) ONE audit row — only when THIS call resolved the
+                // case (the same-decision replay duplicates nothing).
+                if ($resolved === 'resolved') {
+                    $this->audit->record(
+                        'payment.refund_recovery_resolved',
+                        'refund',
+                        (int) $refund->id,
+                        [
+                            'refund_ref'   => $refund->refundRef,
+                            'resolution'   => $decision,
+                            'evidence_ref'  => $evidenceRef,
+                            'actor_id'     => $actorId,
+                        ],
+                    );
+                }
 
                 return $view;
             },
         );
-
-        return $view;
     }
 }

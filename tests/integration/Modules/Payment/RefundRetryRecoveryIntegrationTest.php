@@ -109,6 +109,7 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
             DatabaseProvider::paymentTransactionRepository(),
             DatabaseProvider::paymentWebhookEventRepository(),
             DatabaseProvider::refundRepository(),
+            DatabaseProvider::refundRecoveryCaseRepository(),
             OrderSeamProvider::orderStatusMutation(),
             service('outbox'),
             $audit ?? service('auditWriter'),
@@ -445,6 +446,48 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
 
         // No refund row was EVER created by a webhook.
         $this->assertSame(0, (int) db()->table('refunds')->where('payment_transaction_id', $this->transactionId)->countAllResults());
+    }
+
+    // ----------------------------------------------------------------
+    // P1-FIN-RR-03 — the case lifecycle converges with the refund on
+    // the real schema: the retry's finalization closes the open case
+    // ----------------------------------------------------------------
+
+    public function testTheRetryFinalizationClosesTheOpenCaseInTheSameCommit(): void
+    {
+        $refundId = $this->seedReservation();
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        // The operation carries an OPEN recovery case (the manual posture).
+        db()->table('refund_recovery_cases')->insert([
+            'refund_id'               => $refundId,
+            'refund_ref'              => $refundRef,
+            'payment_transaction_id'  => $this->transactionId,
+            'order_id'               => self::ORDER_ID,
+            'provider'               => 'fake',
+            'provider_capture_id'    => 'ftxn-retry-int',
+            'amount_minor'           => 1000,
+            'currency'               => 'USD',
+            'reason_code'            => 'retention_expired_unknown_movement',
+            'status'                 => 'open',
+            'created_at'             => '2026-12-24 11:00:00',
+            'updated_at'             => '2026-12-24 11:00:00',
+        ]);
+
+        $outcome = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('retried', $outcome->outcome);
+
+        // The refund went terminal and the case resolved in the SAME
+        // commit — never an open case over a terminal refund.
+        $this->assertSame('processed', $this->refundRow($refundId)['status']);
+
+        $case = db()->table('refund_recovery_cases')->select('status, resolution, resolved_by, evidence_ref')->where('refund_id', $refundId)->get()->getRowArray();
+        $this->assertSame('resolved', $case['status'], 'The case resolved with the refund transition.');
+        $this->assertSame('processed', $case['resolution'], 'The resolution mirrors the terminal verdict.');
+        $this->assertNull($case['resolved_by'], 'An automatic convergence carries no operator stamp.');
+        $this->assertSame('auto:retry', $case['evidence_ref']);
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults(), 'ONE resolution audit in the same commit.');
     }
 
     // ----------------------------------------------------------------
