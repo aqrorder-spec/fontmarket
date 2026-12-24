@@ -67,6 +67,20 @@ use Modules\Payment\Domain\Exceptions\RetryClaimStale;
  * a terminal guess) and a dedicated audit row, so the recovery lane can
  * later GET the exact resource.
  *
+ * P1-FIN-RR-01 (financial P1 remediation — lease fencing): the sibling
+ * entry carries the SAME fencing invariant as finalize(): a retry
+ * worker's leaseToken is verified against the LOCKED row's stored token
+ * BEFORE any write (movement anchor, audit, lease release) — a stale
+ * worker whose lease expired and was reclaimed by a newer token is
+ * refused with the typed RetryClaimStale and mutates NOTHING. A
+ * movement-conflict guard (P1-FIN-RR-01 §C) also refuses a DIFFERENT
+ * provider movement id than the row already carries — the recorded
+ * movement identity is never silently replaced, never left ambiguous;
+ * the conflict routes to manual review through the caller's typed
+ * mismatch handling. Webhook/manual callers pass no leaseToken and skip
+ * the token fence entirely (an empty token is never a fencing
+ * substitute).
+ *
  * Provider I/O NEVER happens inside this boundary (callers pass
  * verified answers in).
  *
@@ -304,6 +318,9 @@ final class FinalizeRefundOperation
      * it without a second POST. No order mutation, no outbox event (the
      * finance events are terminal-state effects), one audit row, and the
      * lease releases (the attempt is over; its outcome is recorded).
+     *
+     * @throws RefundCorrelationMismatch the movement contradicts the row's recorded identity
+     * @throws RetryClaimStale           the row is open but owned by a newer claim
      */
     public function anchorUnresolved(FinalizeRefund $command): RefundView
     {
@@ -338,6 +355,31 @@ final class FinalizeRefundOperation
                     }
 
                     return $this->committedViewFor($refund, $command);
+                }
+
+                // (5a) Movement-conflict guard (P1-FIN-RR-01 §C): the row
+                // already carries a RECORDED movement id — a DIFFERENT
+                // non-empty command movement is an identity conflict, never
+                // a silent overwrite/skip: stop, route to manual review
+                // through the typed mismatch.
+                if ($command->providerRefundId !== ''
+                    && $refund->providerRefundId !== null
+                    && $refund->providerRefundId !== $command->providerRefundId
+                ) {
+                    throw RefundCorrelationMismatch::forReason('movement-conflict', $refund->refundRef);
+                }
+
+                // (5b) Retry fencing (P1-FIN-RR-01 §B): the row is OPEN — a
+                // retry worker may anchor ONLY while its token is still the
+                // stored claim (a null stored token means no active claim
+                // this stale worker ever owned — refuse as well; a webhook
+                // or manual caller carries NO token and never fences).
+                // Verified BEFORE any movement anchor, audit row, or lease
+                // release is written: a stale worker mutates nothing.
+                if ($command->leaseToken !== null
+                    && $refund->retryLeaseToken !== $command->leaseToken
+                ) {
+                    throw RetryClaimStale::forToken($refund->refundRef, $command->leaseToken, $refund->retryLeaseToken);
                 }
 
                 if ($command->providerRefundId !== '' && $refund->providerRefundId === null) {

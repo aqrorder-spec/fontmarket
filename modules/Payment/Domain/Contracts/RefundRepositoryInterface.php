@@ -112,6 +112,22 @@ interface RefundRepositoryInterface
     ): void;
 
     /**
+     * P1-FIN-RR-01 (financial P1 remediation — lease fencing): the
+     * COMPARE-AND-SET lease release. Clears ONLY the two lease columns
+     * and ONLY when the stored token still equals the caller's — a
+     * single atomic conditional UPDATE (never read-then-write), so a
+     * STALE worker (its lease expired and was reclaimed with a fresh
+     * token) can never delete the newer worker's lease, and never
+     * touches retry_attempts / last_attempt_at /
+     * first_provider_request_at (the active owner's metadata stands).
+     *
+     * Returns whether a row changed: zero affected rows = the token no
+     * longer owns the lease — the caller MUST treat that as a stale
+     * claim, never as a successful release.
+     */
+    public function releaseLeaseIfOwned(int $refundId, string $expectedToken): bool;
+
+    /**
      * P1-RF-02 follow-up: anchor the provider movement id onto an
      * UNRESOLVED (still open) reservation without any status transition
      * — the unknown-status POST answer or the recovery lane's lookup

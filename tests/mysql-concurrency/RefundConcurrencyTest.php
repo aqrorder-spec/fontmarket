@@ -681,6 +681,155 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
     }
 
     // ----------------------------------------------------------------
+    // R11 (P1-FIN-RR-01) — stale worker fencing: A's expired lease,
+    // reclaimed by B, can never mutate B's state
+    // ----------------------------------------------------------------
+
+    public function testAStaleWorkerCannotReleaseAnchorOrFinalizeTheNewerWorkersState(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R11-0000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r11');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+            'retry_attempts'            => 1,
+            'last_attempt_at'           => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        // (1) Worker A claims the lease and HOLDS mid-provider-call.
+        $holdA = $this->marker('r11-a-hold');
+
+        $a = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerHoldMarker' => $holdA,
+            'providerHoldMs'     => 6000,
+        ]);
+
+        $this->awaitMarker($holdA, 'R11 worker A holding mid-provider-call');
+
+        // A's claim is the live lease: capture token A + its metadata.
+        $claimA = db()->table('refunds')
+            ->select('retry_lease_token, retry_lease_expires_at, retry_attempts, last_attempt_at')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertNotNull($claimA['retry_lease_token'], 'Worker A holds the live claim.');
+        $tokenA = (string) $claimA['retry_lease_token'];
+        $attemptsAfterA = (int) $claimA['retry_attempts'];
+
+        // (2) Simulate lease A's TTL expiry (the race's premise).
+        db()->table('refunds')
+            ->where('id', $refundId)
+            ->update(['retry_lease_expires_at' => date('Y-m-d H:i:s', time() - 60)]);
+
+        // (3) Worker B reclaims with a FRESH token and HOLDS mid-call.
+        $holdB = $this->marker('r11-b-hold');
+
+        $b = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerHoldMarker' => $holdB,
+            'providerHoldMs'     => 6000,
+        ]);
+
+        $this->awaitMarker($holdB, 'R11 worker B reclaimed and holding mid-provider-call');
+
+        $claimB = db()->table('refunds')
+            ->select('retry_lease_token, retry_lease_expires_at, retry_attempts, last_attempt_at, provider_refund_id')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $tokenB = (string) $claimB['retry_lease_token'];
+        $this->assertNotSame($tokenA, $tokenB, 'Worker B owns a FRESH token.');
+        $this->assertNotNull($claimB['retry_lease_expires_at'], 'Token B carries a live expiry.');
+        $this->assertSame($attemptsAfterA + 1, (int) $claimB['retry_attempts'], 'B bumped its own attempt counter.');
+
+        // (4) STALE operations from Worker A — the old token must mutate
+        // NOTHING: neither the lease, the movement, the attempt metadata,
+        // nor any audit/finalization row.
+        $staleRelease = $this->spawnChild('stale-lease-op', [
+            'refundRef' => $refundRef,
+            'refundId'  => $refundId,
+            'token'     => $tokenA,
+            'op'        => 'release',
+        ]);
+
+        $staleAnchor = $this->spawnChild('stale-lease-op', [
+            'refundRef' => $refundRef,
+            'refundId'  => $refundId,
+            'token'     => $tokenA,
+            'op'        => 'anchor',
+            'movement'  => 'RFK-STALE-A-ANCHOR',
+        ]);
+
+        $outRelease = $this->awaitChild($staleRelease, 'R11 stale release');
+        $outAnchor  = $this->awaitChild($staleAnchor, 'R11 stale anchor');
+
+        $this->assertTrue($outRelease['ok'] === true, 'R11 stale release child: ' . json_encode($outRelease));
+        $this->assertFalse((bool) $outRelease['released'], 'The compare-and-set release REFUSED the stale token — zero rows changed.');
+        $this->assertTrue($outAnchor['ok'] === true, 'R11 stale anchor child: ' . json_encode($outAnchor));
+        $this->assertTrue((bool) $outAnchor['refused'], 'The stale anchor was fenced with the typed RetryClaimStale.');
+
+        // (5) Worker B's state survives the stale operations untouched.
+        $afterStale = db()->table('refunds')
+            ->select('retry_lease_token, retry_lease_expires_at, retry_attempts, last_attempt_at, provider_refund_id, status')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertSame($tokenB, $afterStale['retry_lease_token'], 'Token B still owns the lease after the stale ops.');
+        $this->assertSame($claimB['retry_lease_expires_at'], $afterStale['retry_lease_expires_at'], 'Token B expiry unchanged.');
+        $this->assertSame($claimB['retry_attempts'], $afterStale['retry_attempts'], 'B attempt counter not stomped.');
+        $this->assertSame($claimB['last_attempt_at'], $afterStale['last_attempt_at'], 'B last-attempt not stomped.');
+        $this->assertNull($afterStale['provider_refund_id'], 'No movement anchored by the stale worker.');
+        $this->assertSame('requested', $afterStale['status'], 'The reservation stays open — the stale worker never finalized.');
+
+        // (6) No audit row for the stale worker's anchor attempt, and no
+        // finalization audit/event exists yet for this refund.
+        $this->assertSame(0, (int) db()->table('audit_logs')
+            ->where('action', 'payment.refund_unresolved')
+            ->where('entity_id', $refundId)
+            ->countAllResults(), 'The stale anchor wrote no audit.');
+        $this->assertSame(0, (int) db()->table('audit_logs')
+            ->where('action', 'finance.refund_processed')
+            ->where('entity_id', $refundId)
+            ->countAllResults(), 'No finalization audit from the stale worker.');
+
+        // (7) Worker A's own concluding attempt (its provider call now
+        // resolves): the fencing refusal answers honestly, mutates
+        // nothing, and B still owns the row.
+        $outA = $this->awaitChild($a, 'R11 stale worker A conclusion');
+
+        $this->assertTrue($outA['ok'] === true, 'R11 worker A failed: ' . json_encode($outA));
+        $this->assertNotSame('retried', $outA['outcome'], 'A stale worker NEVER converges the row.');
+        $this->assertSame('already-in-progress', $outA['outcome'], 'The honest stale answer: the newer claim owns the operation.');
+
+        // (8) Worker B's valid operation completes and the reservation
+        // settles exactly once.
+        $outB = $this->awaitChild($b, 'R11 worker B conclusion');
+
+        $this->assertTrue($outB['ok'] === true, 'R11 worker B failed: ' . json_encode($outB));
+        $this->assertSame('retried', $outB['outcome']);
+        $this->assertSame('processed', $outB['status']);
+
+        $final = db()->table('refunds')
+            ->select('status, provider_refund_id, retry_lease_token')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertSame('processed', $final['status']);
+        $this->assertSame('RFK-' . strtoupper(substr(sha1('refund-' . $refundRef), 0, 17)), $final['provider_refund_id'], 'The ONE movement is the deterministic operation identity.');
+        $this->assertNull($final['retry_lease_token'], 'The committed outcome cleared the lease exactly once.');
+        $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event through the whole stale-worker race.');
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'finance.refund_processed')
+            ->where('entity_id', $refundId)
+            ->countAllResults(), 'ONE finalization audit (B\'s) — the stale attempt wrote none.');
+    }
+
+    // ----------------------------------------------------------------
     // Staging
     // ----------------------------------------------------------------
 

@@ -195,6 +195,26 @@ final class DatabaseRefundRepository implements RefundRepositoryInterface
         ]);
     }
 
+    /**
+     * P1-FIN-RR-01 (lease fencing): the atomic compare-and-set lease
+     * release — ONE conditional UPDATE whose WHERE carries BOTH the row
+     * identity AND the expected token; the lease columns are the ONLY
+     * writes. Zero affected rows = the stored token differs (stale or
+     * reclaimed) — nothing changed, the caller treats it as a stale claim.
+     */
+    public function releaseLeaseIfOwned(int $refundId, string $expectedToken): bool
+    {
+        $this->builder()
+            ->where('id', $refundId)
+            ->where('retry_lease_token', $expectedToken)
+            ->update([
+                'retry_lease_token'       => null,
+                'retry_lease_expires_at' => null,
+            ]);
+
+        return $this->model->db()->affectedRows() > 0;
+    }
+
     public function recordProviderRefundId(int $refundId, string $providerRefundId): void
     {
         $this->model->update($refundId, ['provider_refund_id' => $providerRefundId]);

@@ -59,6 +59,16 @@ use Modules\Payment\Domain\Services\RefundRetryPolicy;
  * fencing check (a terminal row answers the committed no-op first —
  * idempotence beats fencing, spec WP-1 #9).
  *
+ * P1-FIN-RR-01 (financial P1 remediation — lease fencing): every lease
+ * RELEASE is now a compare-and-set carrying the calling worker's OWN
+ * token (releaseLeaseIfOwned): the conditional UPDATE matches the stored
+ * token, so a stale worker (expired lease, reclaimed by a newer token)
+ * can never delete the newer worker's lease or stomp its attempt
+ * metadata — a zero-affected-row CAS is a stale claim the caller
+ * deliberately ignores (the newer owner's state stands). The sibling
+ * anchorUnresolved() path carries the SAME fencing refusal as
+ * finalize() (typed RetryClaimStale) plus a movement-conflict guard.
+ *
  * Provider I/O is ALWAYS outside database transactions; the ambiguous
  * failure posture keeps the reservation OPEN (never 'rejected' on a
  * timeout) and releases the lease so a later retry can claim it.
@@ -138,7 +148,7 @@ final class RetryRefundOperation
             if ($row->statusValue() === RefundStatus::APPROVED->value) {
                 // approved + movement unknown: hold for reconciliation
                 // evidence — never an assumed POST, never a new row.
-                $this->releaseLease($row);
+                $this->releaseLease((int) $row->id, $leaseToken);
 
                 return $this->openManualReviewCase(
                     $row,
@@ -157,7 +167,7 @@ final class RetryRefundOperation
                 $firstRequestAt !== null ? new \DateTimeImmutable($firstRequestAt) : null,
                 new \DateTimeImmutable($this->clock->nowString()),
             )) {
-                $this->releaseLease($row);
+                $this->releaseLease((int) $row->id, $leaseToken);
 
                 return $this->openManualReviewCase(
                     $row,
@@ -215,21 +225,35 @@ final class RetryRefundOperation
             // Ambiguous transport outcome: the reservation stays OPEN
             // (never 'rejected' on a timeout); the lease releases so a
             // later retry can claim the operation again.
-            $this->releaseLease($row);
+            $this->releaseLease((int) $row->id, $leaseToken);
 
             throw $unavailable;
         } catch (RetryClaimStale $stale) {
-            // A webhook or a newer worker converged the operation while
-            // our provider I/O was in flight: re-read the canonical row
-            // and answer ITS committed state (no repeated effects).
+            // A webhook or a NEWER worker converged/reclaimed the
+            // operation while our provider I/O was in flight: re-read the
+            // canonical row and answer ITS committed state (no repeated
+            // effects; OUR lease was never the owner after the reclaim —
+            // the CAS release below would refuse it anyway).
             $canonical = $this->refunds->findByReference($refundRef);
 
-            return RetryRefundOutcome::alreadyClosed($this->viewOf($canonical ?? $row));
+            if ($canonical !== null && $this->isTerminal($canonical->statusValue())) {
+                return RetryRefundOutcome::alreadyClosed($this->viewOf($canonical));
+            }
+
+            // Still open and owned by a NEWER claim — the honest answer
+            // for this stale worker is typed already-in-progress with the
+            // live lease expiry, never a false 'already-closed' view of an
+            // open row, and NEVER a mutation of the newer worker's state.
+            return RetryRefundOutcome::alreadyInProgress(
+                $canonical !== null && $canonical->retryLeaseExpiresAt !== null
+                    ? 'the operation is owned by a newer retry claim (live until ' . $canonical->retryLeaseExpiresAt . ')'
+                    : 'the operation is owned by a newer retry claim',
+            );
         } catch (RefundCorrelationMismatch $mismatch) {
             // The provider's answer disagrees with the reservation:
             // nothing converged; a visible manual case owns the
             // resolution. The lease releases.
-            $this->releaseLease($row);
+            $this->releaseLease((int) $row->id, $leaseToken);
 
             return $this->openManualReviewCase(
                 $row,
@@ -252,7 +276,7 @@ final class RetryRefundOperation
         if ($resource === null) {
             // 404 is NOT proof no refund happened: keep the reservation
             // non-terminal, hold the movement anchor, route to manual.
-            $this->releaseLease($row);
+            $this->releaseLease((int) $row->id, $leaseToken);
 
             return $this->openManualReviewCase(
                 $row,
@@ -266,7 +290,7 @@ final class RetryRefundOperation
         if ($resource->status === 'unresolved') {
             // Unknown provider vocabulary: never a terminal guess — the
             // reservation stays open, the outcome is visible.
-            $this->releaseLease($row);
+            $this->releaseLease((int) $row->id, $leaseToken);
 
             return $this->openManualReviewCase(
                 $row,
@@ -387,20 +411,23 @@ final class RetryRefundOperation
         );
     }
 
-    /** Lease release after a concluded (non-committed) attempt. */
-    private function releaseLease(Refund $row): void
+    /**
+     * P1-FIN-RR-01 (lease fencing): the token-carrying compare-and-set
+     * release — ONE short boundary whose conditional UPDATE matches the
+     * STORED token. A stale worker's token no longer matches (its lease
+     * expired and was reclaimed): zero rows change, the newer worker's
+     * lease and attempt metadata stand, and the stale claim is simply
+     * over — never an error the operator must triage (the row is not
+     * ours to mutate anymore). Only the two lease columns ever move:
+     * first_provider_request_at, retry_attempts, and last_attempt_at
+     * of the ACTIVE owner are never rewritten from this stale snapshot.
+     */
+    private function releaseLease(int $refundId, string $leaseToken): void
     {
         AtomicTransaction::run(
-            'refunds#' . (string) $row->id,
-            function () use ($row): void {
-                $this->refunds->updateRetryMetadata(
-                    (int) $row->id,
-                    $row->firstProviderRequestAt,
-                    $row->retryAttempts,
-                    $row->lastAttemptAt,
-                    null,
-                    null,
-                );
+            'refunds#' . $refundId,
+            function () use ($refundId, $leaseToken): void {
+                $this->refunds->releaseLeaseIfOwned($refundId, $leaseToken);
             },
         );
     }

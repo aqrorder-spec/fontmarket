@@ -178,6 +178,27 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         );
     }
 
+    /**
+     * P1-FIN-RR-01: unit-lane mirror of the compare-and-set release —
+     * clears ONLY the lease columns and only while the stored token
+     * matches; zero-affected-row semantics = false (stale claim).
+     */
+    public function releaseLeaseIfOwned(int $refundId, string $expectedToken): bool
+    {
+        $refund = $this->rows[$refundId] ?? null;
+
+        if ($refund === null || $refund->retryLeaseToken === null || $refund->retryLeaseToken !== $expectedToken) {
+            return false;
+        }
+
+        $this->rows[$refundId] = Refund::fromRow(array_merge($refund->toArray(), [
+            'retry_lease_token'       => null,
+            'retry_lease_expires_at' => null,
+        ]));
+
+        return true;
+    }
+
     /** @return list<Refund> */
     public function listOpenForReconciliation(int $limit): array
     {

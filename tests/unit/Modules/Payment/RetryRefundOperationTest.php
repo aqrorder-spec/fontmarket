@@ -509,6 +509,177 @@ final class RetryRefundOperationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-FIN-RR-01 — lease fencing (stale worker can never mutate the
+    // newer owner's state: release, anchor, movement, metadata)
+    // ----------------------------------------------------------------
+
+    public function testAStaleReleaseCannotClearANewerWorkersLeaseOrStompItsMetadata(): void
+    {
+        $seeded = $this->seedOpenReservation();
+
+        // Worker B reclaimed the operation with a FRESH token after A's
+        // lease expired, and bumped its own attempt metadata.
+        $this->refunds->updateRetryMetadata(
+            (int) $seeded->id,
+            $seeded->firstProviderRequestAt,
+            7,
+            '2026-12-24 11:59:30',
+            'LEASE-NEWER-WORKER',
+            '2026-12-24 12:14:30',
+        );
+
+        // Worker A's stale releaseLease() — the compare-and-set with the
+        // OLD token must change NOTHING (zero affected rows semantics).
+        $released = $this->refunds->releaseLeaseIfOwned((int) $seeded->id, 'LEASE-STALE-WORKER');
+
+        $this->assertFalse($released, 'A stale token NEVER releases the newer worker\'s lease.');
+
+        $row = $this->refunds->find((int) $seeded->id);
+
+        $this->assertSame('LEASE-NEWER-WORKER', $row->retryLeaseToken, 'Token B survives the stale release.');
+        $this->assertSame('2026-12-24 12:14:30', $row->retryLeaseExpiresAt, 'Expiry B survives untouched.');
+        $this->assertSame(7, $row->retryAttempts, 'The active owner\'s attempt counter is never stomped.');
+        $this->assertSame('2026-12-24 11:59:30', $row->lastAttemptAt, 'The active owner\'s last-attempt stands.');
+        $this->assertSame($seeded->firstProviderRequestAt, $row->firstProviderRequestAt, 'The write-once anchor never moves.');
+    }
+
+    public function testTheOwnersReleaseClearsOnlyTheLeaseColumns(): void
+    {
+        $seeded = $this->seedOpenReservation();
+
+        // A concluded attempt of the CURRENT owner: the CAS clears the
+        // lease and leaves every attempt-metadata field as committed at
+        // claim time (never a stale-snapshot rewrite).
+        $this->refunds->updateRetryMetadata(
+            (int) $seeded->id,
+            $seeded->firstProviderRequestAt,
+            3,
+            '2026-12-24 11:59:00',
+            'LEASE-OWNER',
+            '2026-12-24 12:14:00',
+        );
+
+        $released = $this->refunds->releaseLeaseIfOwned((int) $seeded->id, 'LEASE-OWNER');
+
+        $this->assertTrue($released, 'The current owner releases its own lease.');
+
+        $row = $this->refunds->find((int) $seeded->id);
+
+        $this->assertNull($row->retryLeaseToken);
+        $this->assertNull($row->retryLeaseExpiresAt);
+        $this->assertSame(3, $row->retryAttempts, 'Attempt metadata survives the lease release.');
+        $this->assertSame('2026-12-24 11:59:00', $row->lastAttemptAt);
+    }
+
+    public function testAStaleRetryClaimCannotAnchorUnresolvedOntoANewerWorkersRow(): void
+    {
+        $seeded = $this->seedOpenReservation();
+
+        // Worker B owns the live claim; stale Worker A arrives with an
+        // unresolved provider answer carrying its OLD token.
+        $this->refunds->updateRetryMetadata(
+            (int) $seeded->id,
+            $seeded->firstProviderRequestAt,
+            2,
+            '2026-12-24 11:58:00',
+            'LEASE-NEWER-WORKER',
+            '2026-12-24 12:13:00',
+        );
+
+        $finalizer = new FinalizeRefundOperation(
+            $this->transactions,
+            new InMemoryPaymentWebhookEventRepository(),
+            $this->refunds,
+            $this->orderStatus,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $finalizer->anchorUnresolved(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-STALE-ANCHOR-1',
+                to: RefundStatus::REQUESTED,
+                leaseToken: 'LEASE-STALE-WORKER',
+                origin: 'retry',
+            ));
+            $this->fail('The stale anchor must be refused.');
+        } catch (RetryClaimStale) {
+            // refused — nothing anchored
+        }
+
+        $row = $this->refunds->find((int) $seeded->id);
+
+        $this->assertNull($row->providerRefundId, 'A stale worker never anchors a movement.');
+        $this->assertSame('LEASE-NEWER-WORKER', $row->retryLeaseToken, 'The newer lease survives.');
+        $this->assertNotContains('payment.refund_unresolved', $this->audit->actions(), 'No audit row for a stale anchor.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    public function testAnAnchorCarryingAConflictingMovementIsRefusedNotOverwritten(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', 'RFK-RECORDED-1');
+
+        $finalizer = new FinalizeRefundOperation(
+            $this->transactions,
+            new InMemoryPaymentWebhookEventRepository(),
+            $this->refunds,
+            $this->orderStatus,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $finalizer->anchorUnresolved(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-CONFLICTING-2',
+                to: RefundStatus::REQUESTED,
+                origin: 'retry',
+            ));
+            $this->fail('A conflicting movement id must be refused.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('movement-conflict', $mismatch->getMessage());
+        }
+
+        $row = $this->refunds->find((int) $seeded->id);
+
+        $this->assertSame('RFK-RECORDED-1', $row->providerRefundId, 'The recorded movement identity is never replaced.');
+        $this->assertNotContains('payment.refund_unresolved', $this->audit->actions());
+    }
+
+    public function testAGetRecoveryWithADifferentMovementThanRecordedRoutesToManualReview(): void
+    {
+        // The row carries movement X; the provider's resource answers a
+        // DIFFERENT movement id — finalize()'s movement-conflict guard
+        // refuses, the retry lane routes to the durable manual case.
+        $seeded = $this->seedOpenReservation('approved', 'RFK-RECORDED-1');
+
+        $this->gateway->scriptedRefundResources['RFK-RECORDED-1'] = new RefundGatewayResource(
+            refundId: 'RFK-DIFFERENT-9',
+            customId: $seeded->refundRef,
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame(RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY, $outcome->reason);
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('approved', $row->statusValue(), 'The row never converges on a conflicting movement.');
+        $this->assertSame('RFK-RECORDED-1', $row->providerRefundId, 'The recorded identity stands.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    // ----------------------------------------------------------------
     // Unknown reference
     // ----------------------------------------------------------------
 

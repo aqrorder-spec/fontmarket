@@ -635,6 +635,105 @@ try {
                 ], 1);
             }
         })(),
+        'stale-lease-op' => (static function () use ($args): void {
+            // P1-FIN-RR-01 (financial P1 remediation — lease fencing): the
+            // R11 lane's stale-worker operations, driven on this child's
+            // own MySQL connection through the REAL seams:
+            //   op=release — RetryRefundOperation::releaseLease()'s
+            //     compare-and-set repository call with a STALE token
+            //     (releaseLeaseIfOwned): zero affected rows must leave
+            //     the newer worker's lease + attempt metadata standing;
+            //   op=anchor  — FinalizeRefundOperation::anchorUnresolved()
+            //     with a STALE lease token: the fencing refusal must
+            //     fire BEFORE any movement anchor, audit row, or lease
+            //     mutation (typed RetryClaimStale, nothing written).
+            $refundRef = (string) ($args['refundRef'] ?? '');
+            $refundId  = (int) ($args['refundId'] ?? 0);
+            $token     = (string) ($args['token'] ?? '');
+            $op        = (string) ($args['op'] ?? 'release');
+
+            if ($refundRef === '' || $refundId <= 0 || $token === '') {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'stale-lease-op',
+                    'error' => 'stale-lease-op requires refundRef, refundId, and token.',
+                ], 2);
+            }
+
+            if ($op === 'release') {
+                $released = DatabaseProvider::refundRepository()->releaseLeaseIfOwned($refundId, $token);
+
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'stale-lease-op',
+                    'op'       => 'release',
+                    'released' => $released,
+                ], 0);
+            }
+
+            if ($op === 'anchor') {
+                $row = DatabaseProvider::refundRepository()->findByReference($refundRef);
+
+                if ($row === null) {
+                    emit([
+                        'ok'    => false,
+                        'mode'  => 'stale-lease-op',
+                        'error' => 'the refund row vanished before the stale anchor.',
+                    ], 2);
+                }
+
+                $finalizer = new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                    DatabaseProvider::paymentTransactionRepository(),
+                    DatabaseProvider::paymentWebhookEventRepository(),
+                    DatabaseProvider::refundRepository(),
+                    OrderSeamProvider::orderStatusMutation(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                );
+
+                try {
+                    $finalizer->anchorUnresolved(new \Modules\Payment\Application\DTO\FinalizeRefund(
+                        refundRef: $refundRef,
+                        paymentTransactionId: (int) $row->paymentTransactionId,
+                        providerRefundId: (string) ($args['movement'] ?? ''),
+                        to: \Modules\Payment\Domain\Enums\RefundStatus::REQUESTED,
+                        leaseToken: $token,
+                        origin: 'retry',
+                    ));
+
+                    emit([
+                        'ok'      => true,
+                        'mode'    => 'stale-lease-op',
+                        'op'      => 'anchor',
+                        'refused' => false,
+                    ], 0);
+                } catch (\Modules\Payment\Domain\Exceptions\RetryClaimStale $stale) {
+                    emit([
+                        'ok'      => true,
+                        'mode'    => 'stale-lease-op',
+                        'op'      => 'anchor',
+                        'refused' => true,
+                        'reason'  => $stale->getMessage(),
+                    ], 0);
+                } catch (Throwable $failure) {
+                    emit([
+                        'ok'     => false,
+                        'mode'   => 'stale-lease-op',
+                        'op'     => 'anchor',
+                        'status' => 'error',
+                        'error'  => $failure->getMessage(),
+                        'class'  => $failure::class,
+                    ], 1);
+                }
+            }
+
+            emit([
+                'ok'    => false,
+                'mode'  => 'stale-lease-op',
+                'error' => sprintf('unknown op "%s" (release|anchor)', $op),
+            ], 2);
+        })(),
         'finance-refund' => (static function () use ($args): void {
             // P1-RF-01 (financial P1 follow-up): the REAL Finance refund
             // adjustment command on this child's own MySQL connection —
