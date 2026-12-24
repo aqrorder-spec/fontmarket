@@ -949,3 +949,60 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
 - **Next: the Asset–S3 Distributed Consistency audit (instruction §5), starting
   only from this closed financial baseline (all §9 gate checkboxes evidenced in
   ADR-0034 + PROGRESS).**
+
+## Session 2026-12-25 (Asset–S3 Distributed Consistency audit — batches A–C CLOSED)
+
+- **Wave closure (ADR-0037; plan
+  docs/plans/2026-12-25-asset-s3-distributed-consistency-remediation.md; issues
+  #5/#6/#7; baseline 831859d):** the audit stream mandated after the financial
+  P2 gate. Eight audited findings (AST-DC-01..08) + one DISCOVERED
+  (AST-DC-09). Batches: A e109926 (upload machine atomic + CAS-fenced
+  stage pairs through new updateWhenStatus repository CAS writes — typed
+  UploadTransitionConflict distinguishes "stale in-memory view" from
+  "illegal edge"; CompleteUploadSession enforces the TTL window + CAS-fences
+  the completion so a mid-flight purge rolls the version insert back);
+  B 18c3702+e0bb47a (asset:purge-sessions hourly purge-WITH-bytes — the
+  conditional per-row DELETE resolves the complete-vs-purge race in the
+  WHERE, not in app code; promotion owns its orphans both directions;
+  releaseLocalPath() — the adapter interprets its own path contract);
+  C 0749454+9f149a1 (configured-scheme transport + ack-able plaintext
+  posture violation; sizeBytes() pre-read cap guard; presigned URLs never
+  at rest + the irreversible redaction migration).
+- **The one-line posture: the DB and the object store now converge from
+  every direction** — purge deletes rows AND bytes; promotion cleans the
+  staging object on success and the fresh final key on failure; scan temp
+  files are released by the adapter that materialized them; expired
+  sessions refuse completion; the size guard refuses oversized objects
+  before the first byte is ferried.
+- **AST-DC-09 (the session's real catch): AssetServicesProvider shipped
+  with a fatal PHP syntax error (dropped '.' in the message concat) since
+  its introduction commit 35eb3d2 — no test had EVER loaded the provider
+  chain (the delivery feature lanes built use cases directly with fakes;
+  the guest lanes return before service resolution), so the AUTHENTICATED
+  buyer download request/stream routes would have fataled on first real
+  request.** Lesson recorded: a route is not "covered" because its guest
+  path is tested — the authenticated service-resolution chain must run at
+  least once (ProxiedStreamSizeGuardTest now does, and it also caught the
+  malformed fixture object key on the same route).
+- CI-feedback lesson (file-list discipline): a locally-applied patch that
+  is not in the batch's explicit `git add` list lands in NO commit —
+  batch B's test gateway fix existed on disk and still failed CI twice
+  (runs 51634656515 + 51636874751) before e0bb47a. Also: the schema
+  contract's migration inventory must learn EVERY new migration file —
+  data-only migrations included (matrix run 51636874668 diagnosed) — and
+  the fixtures runner's static expectations (36 files/71 tables/574
+  columns) had drifted across the prior waves; resynced to the contract
+  (38/72/596).
+- Feature-test binding lesson: the framework boot re-registers module
+  BINDINGS on every request (app/Config/Events.php → registerModules), so
+  overriding bindings for a feature lane is futile — seed the module's
+  shared INSTANCE cache instead (ReflectionProperty on
+  AssetServices::$instances survives the boot; $bindings does not).
+- Suite state: Tests 1667/7718 local (30 env-gated MySQL skips) + Security
+  258/828; contract fixtures + --check-only PASS (38 fingerprints); final
+  CI 51638148712 + matrix 51638148794 SUCCESS on 9f149a1. Live-AWS
+  behavior remains owner-side (the S3 lanes stay contract-scripted).
+- **Next: the remaining owner-side scope per docs/runbooks/WAV-01-HANDOFF.md
+  (staging load test, quarterly backup-restore rehearsal, WAV-01 sign-off,
+  posture acknowledgments, TBD ratifications) — the agent-side audit
+  streams (financial P0/P1/P2 + Asset–S3) are all CLOSED.**
