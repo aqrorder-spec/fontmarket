@@ -453,6 +453,11 @@ final class ScriptedCreateGateway implements \Modules\Payment\Domain\Contracts\P
         return $this->inner->refund($request);
     }
 
+    public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource
+    {
+        return $this->inner->refundResource($providerRefundId);
+    }
+
     public function statusFor(string $providerReference): ?\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
     {
         return $this->inner->statusFor($providerReference);

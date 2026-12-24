@@ -363,6 +363,11 @@ final class FailingRefundGateway implements \Modules\Payment\Domain\Contracts\Pa
         throw new \RuntimeException('provider refund transport failed (ambiguous)');
     }
 
+    public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
     public function statusFor(string $providerReference): ?\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
     {
         return null;

@@ -89,4 +89,10 @@ final class ScriptedStatusGateway implements PaymentGatewayInterface
     {
         throw new \LogicException('ScriptedStatusGateway serves status inquiries only.');
     }
+
+    /** P1-RF-02: the refund-resource lookup is refund-lane-only territory. */
+    public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource
+    {
+        throw new \LogicException('ScriptedStatusGateway serves status inquiries only.');
+    }
 }

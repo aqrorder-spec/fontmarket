@@ -62,9 +62,16 @@ use Throwable;
  *         payment_failed -> failed transaction + attempt failed +
  *           markPaymentFailed + payment.failed event + audit
  *           'payment.verified_failed';
- *         refund_processed -> refund row (separate movement, PAY-007) +
- *           markRefundPartial/markRefundFull by amount vs paid total +
- *           finance.refund_processed event + audit;
+ *         refund_processed -> P1-RF-02 EXACT CORRELATION LANE (Batch B):
+ *           the payment-transaction anchor + webhook-row lock + movement
+ *           replay pre-check + correlation by the marketplace refundRef
+ *           (custom_id / refund-resource lookup) -> the matched OPEN
+ *           operation closes processed + markRefundPartial/markRefundFull
+ *           by amount vs the locked transaction's paid total +
+ *           finance.refund_processed event + audit; UNKNOWN or
+ *           CONTRADICTORY correlation -> the visible
+ *           payment.refund_unmatched reconciliation record (never an
+ *           amount-based selection, never a new row);
  *         unknown kind -> recorded + logged, no state change;
  *   (7) processed_at disposition marker stamped inside the same
  *       transaction as the effect (or with the no-op record).
@@ -228,7 +235,17 @@ final class ProcessWebhook
             return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
         }
 
-        // (4) Order match by the provider's order reference.
+        // P1-RF-02 (financial P1 follow-up, Batch B): refund events
+        // correlate by OPERATION IDENTITY — the refund lane resolves its
+        // payment transaction through the movement / custom reference /
+        // capture ladder and NEVER through the order-reference lookup or
+        // an amount match (amount is not an operation identity).
+        if ($event->eventKind === self::KIND_REFUND_PROCESSED) {
+            return $this->applyRefundProcessed($webhookEventId, $event);
+        }
+
+        // (4) Order match by the provider's order reference (payment
+        // events — custom_id carries the order number there).
         $snapshot = $this->orderSnapshot->orderWithItemsByNumber($event->orderReference);
 
         if ($snapshot === null) {
@@ -250,9 +267,7 @@ final class ProcessWebhook
         $expectedMinor = (int) ($order['total_minor'] ?? 0);
         $expectedCurrency = (string) ($order['currency'] ?? '');
 
-        $amountMatches = $event->eventKind === self::KIND_REFUND_PROCESSED
-            ? ($event->amountMinor > 0 && $event->amountMinor <= $expectedMinor)
-            : $event->amountMinor === $expectedMinor;
+        $amountMatches = $event->amountMinor === $expectedMinor;
 
         if (! $amountMatches || $event->currency !== $expectedCurrency) {
             log_message(
@@ -275,7 +290,6 @@ final class ProcessWebhook
         return match ($event->eventKind) {
             self::KIND_SUCCEEDED     => $this->applyPaymentSucceeded($webhookEventId, $event, $orderId),
             self::KIND_FAILED        => $this->applyPaymentFailed($webhookEventId, $event, $orderId),
-            self::KIND_REFUND_PROCESSED => $this->applyRefundProcessed($webhookEventId, $event, $orderId, $expectedMinor),
         };
     }
 
@@ -536,22 +550,47 @@ final class ProcessWebhook
     }
 
     // ------------------------------------------------------------------
-    // refund_processed
+    // refund_processed — P1-RF-02 exact correlation ladder (Batch B)
     // ------------------------------------------------------------------
 
-    private function applyRefundProcessed(
-        int $webhookEventId,
-        VerifiedPaymentEvent $event,
-        int $orderId,
-        int $paidTotalMinor,
-    ): WebhookOutcome {
-        $transaction = $this->transactions->findVerifiedForOrder($orderId);
+    /**
+     * The refund lane: EXACT correlation replaces the historical
+     * amount-based convergence (P1-RF-02, financial P1 follow-up Batch
+     * B; ADR-0033). The ladder (instruction §3.4 #6):
+     *
+     *   1. the movement id is mandatory (provider refund identity);
+     *   2. when the event omits the custom reference, resolve it through
+     *      the provider refund-resource lookup (GET .../refunds/{id}) —
+     *      OUTSIDE any DB transaction (provider I/O discipline; a
+     *      transient failure rethrows: the controller replies 5xx, the
+     *      provider redelivers, the intake row stays undispositioned);
+     *   3. inside ONE boundary, with the F-04 anchor discipline intact
+     *      (payment-transaction row FIRST, then the webhook row):
+     *      movement replay pre-check -> exact correlation by refundRef
+     *      (the row must be open, of THIS provider/transaction, with
+     *      amount + currency agreement and no competing movement) -> the
+     *      converged row closes processed;
+     *      anything UNKNOWN or CONTRADICTORY lands in the VISIBLE
+     *      unmatched-provider-refund reconciliation arm — recorded,
+     *      audited, NO state change, never a guess, and NEVER a
+     *      first-same-amount selection.
+     *
+     * The lane never creates refund rows (rows come from the reservation
+     * boundary or manual reconciliation) and never resolves the order by
+     * the webhook's order reference — identity first, amount nowhere.
+     */
+    private function applyRefundProcessed(int $webhookEventId, VerifiedPaymentEvent $event): WebhookOutcome
+    {
+        $provider   = $this->gateway->provider();
+        $movementId = $event->providerRefundId !== null && $event->providerRefundId !== ''
+            ? $event->providerRefundId
+            : ($event->providerTxnId !== '' ? $event->providerTxnId : null);
 
-        if ($transaction === null) {
+        if ($movementId === null || $movementId === '') {
             log_message(
                 'error',
-                '[payment] refund_processed webhook for order #{id} without a verified transaction (event {eventId} recorded only).',
-                ['id' => $orderId, 'eventId' => $event->providerEventId],
+                '[payment] refund_processed webhook {eventId} carries no provider refund movement identity (recorded only).',
+                ['eventId' => $event->providerEventId],
             );
 
             $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
@@ -559,32 +598,71 @@ final class ProcessWebhook
             return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
         }
 
-        // PAY-006/PAY-002 (wave 3) + F-04 (financial P0 wave): the refund
-        // lane runs inside ONE three-valued-commit boundary —
-        // PAYMENT-TRANSACTION ROW LOCK FIRST (the shared refund-cap
-        // anchor every refund entry point serializes on — documented lock
-        // order: payment transaction row, then webhook row), webhook-row
-        // lock (serializes a parallel delivery of the SAME event),
-        // movement-replay pre-check (the composite UNIQUE (provider,
-        // provider_refund_id) backs it physically), manual-operation
-        // convergence (an in-flight manual refund for the same money
-        // closes its row instead of creating a competing second
-        // reservation), and the cumulative refund bound — all against the
-        // canonical state.
+        // --- Phase 1 (OUTSIDE any DB transaction): correlation resolution ---
+        $customId  = $event->customId;
+        $captureId = $event->providerCaptureId;
+
+        if ($customId === null) {
+            // The webhook omits the custom reference — resolve the refund
+            // RESOURCE by the movement id (instruction §3.4 #4): custom_id
+            // plus the original capture come back from the provider. NEVER
+            // amount matching; a transient lookup failure rethrows so the
+            // provider redelivers the whole event (the intake row stays
+            // undispositioned — the resume protocol owns the re-run).
+            try {
+                $resource = $this->gateway->refundResource($movementId);
+            } catch (GatewayUnavailable $unavailable) {
+                log_message(
+                    'error',
+                    '[payment] refund-resource lookup for movement {refund} failed on event {eventId} — surfacing for provider redelivery.',
+                    ['refund' => $movementId, 'eventId' => $event->providerEventId],
+                );
+
+                throw $unavailable;
+            }
+
+            if ($resource !== null) {
+                $customId  = $resource->customId;
+                $captureId = $captureId ?? $resource->captureId;
+            }
+        }
+
+        // Advisory identity pre-reads (the boundary re-reads canonically):
+        // the refund row by reference first, else the payment transaction
+        // by the original capture.
+        $transactionId = null;
+
+        if ($customId !== null && $customId !== '') {
+            $candidate = $this->refunds->findByReference($customId);
+
+            if ($candidate !== null) {
+                $transactionId = (int) $candidate->paymentTransactionId;
+            }
+        }
+
+        if ($transactionId === null && $captureId !== null && $captureId !== '') {
+            $transactionId = $this->advisoryTransactionIdForCapture($provider, $captureId);
+        }
+
+        if ($transactionId === null) {
+            // No local anchor at all (unknown reference, unknown capture):
+            // the unmatched reconciliation arm without opening a boundary.
+            return $this->recordUnmatchedRefund($webhookEventId, $event, $movementId, $customId, $captureId, 'no-local-anchor');
+        }
+
         return AtomicTransaction::run(
             'payment_webhook_events#' . $webhookEventId,
-            function () use ($webhookEventId, $event, $orderId, $paidTotalMinor, $transaction): WebhookOutcome {
+            function () use ($webhookEventId, $event, $provider, $movementId, $customId, $captureId, $transactionId): WebhookOutcome {
                 // (0) F-04: the refund-cap anchor. The payment transaction
-                // row locks FIRST — a concurrent manual refund (or another
-                // webhook refund) holds this same lock while inserting its
-                // reservation, so the cumulative re-read below can never
-                // miss it.
-                $lockedTransaction = $this->transactions->lockForUpdate((int) $transaction->id);
+                // row locks FIRST — a concurrent manual refund holds this
+                // same lock while inserting its reservation, so every
+                // canonical re-read below is serialized behind it.
+                $lockedTransaction = $this->transactions->lockForUpdate($transactionId);
 
                 if ($lockedTransaction === null) {
                     throw new \RuntimeException(sprintf(
                         'payment_transactions#%d vanished between lookup and the refund lane.',
-                        (int) $transaction->id,
+                        $transactionId,
                     ));
                 }
 
@@ -601,13 +679,13 @@ final class ProcessWebhook
                 // provider event id reporting the SAME provider refund
                 // movement resolves to the row already recorded — the
                 // composite unique holds it physically under a true race.
-                $recorded = $this->refunds->findByProviderRefundId($transaction->provider, $event->providerTxnId);
+                $recorded = $this->refunds->findByProviderRefundId($provider, $movementId);
 
                 if ($recorded !== null) {
                     log_message(
                         'info',
-                        '[payment] refund movement "{refund}" already recorded for order #{id} (event {eventId} recorded only).',
-                        ['refund' => $event->providerTxnId, 'id' => $orderId, 'eventId' => $event->providerEventId],
+                        '[payment] refund movement "{refund}" already recorded (event {eventId} recorded only).',
+                        ['refund' => $movementId, 'eventId' => $event->providerEventId],
                     );
 
                     $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
@@ -615,100 +693,64 @@ final class ProcessWebhook
                     return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
                 }
 
-                // (c) CUMULATIVE bound (PAY-002, wave 3): the reservation
-                // model — the new refund must fit the unrefunded remainder.
-                $refundedMinor = $this->refunds->refundedTotalMinorFor((int) $transaction->id);
+                // (c) EXACT correlation: the custom reference must resolve
+                // an OPEN local operation of THIS provider/transaction, with
+                // amount + currency agreement, no competing movement, and
+                // (when the event carries it) the same original capture.
+                // The first same-amount open refund is NEVER the selector.
+                $matched = null;
+                $reason  = 'no-correlation-reference';
 
-                if ($event->amountMinor + $refundedMinor > $paidTotalMinor) {
-                    // Over-refund webhook (a provider-side anomaly or a
-                    // replay racing a manual refund): recorded only, NO
-                    // state change — over-refunding stays impossible by
-                    // construction.
-                    log_message(
-                        'error',
-                        '[payment] refund_processed webhook for order #{id} exceeds the unrefunded remainder '
-                        . '(reported {amount}, already refunded {refunded}, paid {paid}); event {eventId} recorded only.',
-                        [
-                            'id'       => $orderId,
-                            'amount'   => $event->amountMinor,
-                            'refunded' => $refundedMinor,
-                            'paid'     => $paidTotalMinor,
-                            'eventId'  => $event->providerEventId,
-                        ],
-                    );
+                if ($customId !== null && $customId !== '') {
+                    $row = $this->refunds->findByReference($customId);
 
-                    $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
-
-                    return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
-                }
-
-                // F-04 (financial P0 wave) — CONVERGENCE: an in-flight
-                // manual refund (status requested/approved, provider
-                // refund id not yet recorded) for the SAME amount is the
-                // SAME money movement this webhook confirms — close ITS
-                // row (one refund operation, one reservation, never two
-                // competing rows for one provider movement).
-                $converged = null;
-
-                foreach ($this->refunds->findOpenForTransaction((int) $transaction->id) as $open) {
-                    if ((int) $open->amountMinor === $event->amountMinor) {
-                        $converged = $open;
-                        break;
+                    if ($row === null) {
+                        $reason = 'unknown-reference';
+                    } elseif ($row->provider !== $provider) {
+                        $reason = 'provider-mismatch';
+                    } elseif ((int) $row->paymentTransactionId !== (int) $lockedTransaction->id) {
+                        $reason = 'transaction-mismatch';
+                    } elseif ($captureId !== null && $captureId !== '' && $captureId !== $lockedTransaction->providerTxnId) {
+                        $reason = 'capture-mismatch';
+                    } elseif (! in_array($row->statusValue(), [RefundStatus::REQUESTED->value, RefundStatus::APPROVED->value], true)) {
+                        $reason = 'operation-not-open';
+                    } elseif ($row->providerRefundId !== null && $row->providerRefundId !== $movementId) {
+                        $reason = 'movement-conflict';
+                    } elseif ((int) $row->amountMinor !== $event->amountMinor || $row->currency !== $event->currency) {
+                        $reason = 'amount-or-currency-mismatch';
+                    } else {
+                        $matched = $row;
                     }
                 }
 
-                if ($converged !== null) {
-                    log_message(
-                        'info',
-                        '[payment] refund_processed webhook for order #{id} converges onto the open manual refund {ref} (same amount {amount}).',
-                        ['id' => $orderId, 'ref' => $converged->refundRef, 'amount' => $event->amountMinor],
-                    );
-
-                    $refundId  = (int) $converged->id;
-                    $refundRef = $converged->refundRef;
-                } else {
-                    // The refund is a SEPARATE movement (PAY-007): own row, own
-                    // reference; the verified transaction is never rewritten.
-                    // The provider is the transaction's (PAY-002 wave 3
-                    // namespacing).
-                    $refund = Refund::request(
-                        refundRef: 'RF-' . OpaqueId::generate(),
-                        paymentTransactionId: (int) $transaction->id,
-                        orderId: $orderId,
-                        amountMinor: $event->amountMinor,
-                        currency: $event->currency,
-                        provider: $transaction->provider,
-                        reason: self::REFUND_REASON,
-                        actorId: null,
-                    );
-
-                    $refundId  = $this->refunds->insert($refund);
-                    $refundRef = $refund->refundRef;
+                if ($matched === null) {
+                    return $this->recordUnmatchedRefund($webhookEventId, $event, $movementId, $customId, $captureId, $reason);
                 }
 
-                // -> processed (provider-confirmed money movement). The
-                // guard runs against the row's ACTUAL current state (a
-                // converged manual row may be requested OR approved).
-                $fromStatus = $converged !== null ? $converged->statusValue() : RefundStatus::REQUESTED->value;
-
+                // Convergence: the matched OPEN operation closes with the
+                // provider movement — requested OR approved are the legal
+                // origins (TransitionGuard runs on the row's ACTUAL state).
                 TransitionGuard::assert(
-                    $fromStatus,
+                    $matched->statusValue(),
                     RefundStatus::PROCESSED->value,
                     RefundStatus::MAP,
-                    'refunds#' . (string) $refundId,
+                    'refunds#' . (string) $matched->id,
                 );
 
                 $this->refunds->updateStatus(
-                    $refundId,
+                    (int) $matched->id,
                     RefundStatus::PROCESSED,
-                    $event->providerTxnId,
+                    $movementId,
                     $this->clock->nowString(),
                 );
 
                 // Order side: full refund closes the flow, partial keeps it
-                // open (PRD §6.6); already-refunded orders log and skip.
+                // open (PRD §6.6) — judged against the LOCKED transaction's
+                // own paid total; already-refunded orders log and skip.
+                $orderId = (int) $lockedTransaction->orderId;
+
                 try {
-                    if ($event->amountMinor >= $paidTotalMinor) {
+                    if ($event->amountMinor >= (int) $lockedTransaction->amountMinor) {
                         $this->orderStatus->markRefundFull($orderId, self::REFUND_REASON);
                     } else {
                         $this->orderStatus->markRefundPartial($orderId, self::REFUND_REASON);
@@ -724,7 +766,7 @@ final class ProcessWebhook
                 $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
 
                 $this->outbox->append(new RefundProcessed(
-                    $refundRef,
+                    $matched->refundRef,
                     $orderId,
                     $event->amountMinor,
                     $event->currency,
@@ -734,19 +776,78 @@ final class ProcessWebhook
                 $this->audit->record(
                     'finance.refund_processed',
                     'refund',
-                    $refundId,
+                    (int) $matched->id,
                     [
-                        'refund_ref'    => $refundRef,
-                        'order_id'      => $orderId,
-                        'amount_minor'  => $event->amountMinor,
-                        'currency'      => $event->currency,
-                        'provider_txn_id' => $event->providerTxnId,
+                        'refund_ref'         => $matched->refundRef,
+                        'order_id'           => $orderId,
+                        'provider_refund_id' => $movementId,
+                        'amount_minor'       => $event->amountMinor,
+                        'currency'           => $event->currency,
                     ],
                 );
 
                 return WebhookOutcome::processed($event->eventKind, $event->orderReference);
             },
         );
+    }
+
+    /**
+     * The VISIBLE unmatched-provider-refund reconciliation arm (P1-RF-02,
+     * instruction §3.4 #6): correlation metadata missing or contradictory —
+     * the webhook is dispositioned recorded-only with a dedicated audit row
+     * carrying the provider movement/capture identities (opaque ids and
+     * marketplace references ONLY — never payloads, secrets, or buyer
+     * data). No refund row, no order mutation, no outbox event:
+     * reconciliation owns the resolution, nothing is guessed here.
+     */
+    private function recordUnmatchedRefund(
+        int $webhookEventId,
+        VerifiedPaymentEvent $event,
+        string $movementId,
+        ?string $customId,
+        ?string $captureId,
+        string $reason,
+    ): WebhookOutcome {
+        log_message(
+            'error',
+            '[payment] refund_processed webhook {eventId} (movement {movement}, capture {capture}, reference {ref}) '
+            . 'correlates to no open local operation ({reason}) — held for reconciliation.',
+            [
+                'eventId'  => $event->providerEventId,
+                'movement' => $movementId,
+                'capture'  => $captureId ?? '(none)',
+                'ref'      => $customId ?? '(none)',
+                'reason'   => $reason,
+            ],
+        );
+
+        $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+
+        $this->audit->record(
+            'payment.refund_unmatched',
+            'payment_webhook_event',
+            $webhookEventId,
+            [
+                'provider'           => $this->gateway->provider(),
+                'provider_event_id'  => $event->providerEventId,
+                'provider_refund_id' => $movementId,
+                'provider_capture_id' => $captureId,
+                'custom_id'          => $customId,
+                'amount_minor'       => $event->amountMinor,
+                'currency'           => $event->currency,
+                'reason'             => $reason,
+            ],
+        );
+
+        return WebhookOutcome::noEffect($event->eventKind, $event->orderReference);
+    }
+
+    /** Advisory (pre-boundary) transaction id for a capture reference. */
+    private function advisoryTransactionIdForCapture(string $provider, string $captureId): ?int
+    {
+        $transaction = $this->transactions->findByProviderTxnId($provider, $captureId);
+
+        return $transaction === null ? null : (int) $transaction->id;
     }
 
     // ------------------------------------------------------------------

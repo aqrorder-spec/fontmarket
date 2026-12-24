@@ -16,6 +16,13 @@
  *     unapproved -> 422 UNPROCESSABLE_ENTITY / ORDER_NOT_APPROVED
  *     garbage    -> 200 with a NON-JSON body
  *     drop       -> connection closed with NO response
+ *   POST /v2/payments/captures/{id}/refund (P1-RF-02, always served):
+ *     the movement id is derived DETERMINISTICALLY from the
+ *     PayPal-Request-Id operation key (same key -> SAME movement,
+ *     distinct key -> DISTINCT movement) and the custom_id echoes the
+ *     request body; the up link points at the refunded capture.
+ *   GET  /v2/payments/refunds/{id} (P1-RF-02): the stored movement's
+ *     resource (custom_id + up link + amount).
  *   token-fail mode: the OAuth endpoint answers 500 instead.
  *
  * Every request is journaled (JSON line: method, path, Authorization +
@@ -181,6 +188,34 @@ function read_request($connection): ?array
 }
 
 /**
+ * The refund MOVEMENT store (P1-RF-02) — process-lifetime, keyed by the
+ * PayPal-Request-Id operation key: SAME key -> the SAME movement (the
+ * provider idempotency replay answers the ORIGINAL movement, whatever
+ * the retried body says), DISTINCT key -> a DISTINCT movement. This is
+ * the protocol-level model of PayPal's request-idempotency contract
+ * that the operation-identity remediation depends on.
+ *
+ * @return array<string, array<string, mixed>>
+ */
+function &refund_movements(): array
+{
+    static $movements = [];
+
+    return $movements;
+}
+
+/**
+ * The movement id is DERIVED from the operation key (never from the
+ * amount or the capture id): deterministic sha1 prefix, so a replayed
+ * key re-derives the identical movement id while two distinct
+ * same-amount operations on one capture derive distinct ids.
+ */
+function refund_movement_id(string $key): string
+{
+    return 'REFUND-HTTP-' . strtoupper(substr(sha1($key), 0, 17));
+}
+
+/**
  * @return array{int, string}
  */
 function response_for(array $request, string $mode): array
@@ -198,6 +233,75 @@ function response_for(array $request, string $mode): array
 
     if ($mode === 'garbage') {
         return [200, 'not-json{{{'];
+    }
+
+    // ----------------------------------------------------------------
+    // P1-RF-02 refund endpoints (always served — the refund lane rides
+    // the same real transport as the capture lane).
+    // ----------------------------------------------------------------
+    if ($request['method'] === 'POST' && str_starts_with($path, '/v2/payments/captures/') && str_ends_with($path, '/refund')) {
+        $prefixLen = strlen('/v2/payments/captures/');
+        $captureId = substr($path, $prefixLen, -strlen('/refund'));
+
+        $body  = json_decode((string) ($request['body'] ?? ''), true);
+        $body  = is_array($body) ? $body : [];
+
+        // The operation key: the PayPal-Request-Id header (our adapter
+        // ALWAYS sends it); a keyless caller degrades to a body-derived
+        // one-shot key (never replayable — honest about the defect).
+        $key = (string) ($request['headers']['paypal-request-id'] ?? '');
+
+        if ($key === '') {
+            $key = 'keyless:' . sha1((string) ($request['body'] ?? ''));
+        }
+
+        $movements = &refund_movements();
+
+        if (isset($movements[$key])) {
+            $movement = $movements[$key];
+        } else {
+            $movement = [
+                'id'          => refund_movement_id($key),
+                'status'      => 'COMPLETED',
+                'amount'      => is_array($body['amount'] ?? null) ? $body['amount'] : ['currency_code' => 'USD', 'value' => '45.00'],
+                'custom_id'   => (string) ($body['custom_id'] ?? ''),
+                'capture_id'  => $captureId,
+            ];
+
+            $movements[$key] = $movement;
+        }
+
+        return [201, (string) json_encode([
+            'id'            => $movement['id'],
+            'status'        => $movement['status'],
+            'amount'        => $movement['amount'],
+            'custom_id'     => $movement['custom_id'],
+            'links'         => [
+                ['rel' => 'up', 'href' => 'https://uri.paypal.com/v2/payments/captures/' . $movement['capture_id']],
+            ],
+        ], JSON_UNESCAPED_SLASHES)];
+    }
+
+    if ($request['method'] === 'GET' && str_starts_with($path, '/v2/payments/refunds/')) {
+        $refundId = substr($path, strlen('/v2/payments/refunds/'));
+
+        if ($refundId !== '' && ! str_contains($refundId, '/')) {
+            foreach (refund_movements() as $movement) {
+                if (($movement['id'] ?? '') === $refundId) {
+                    return [200, (string) json_encode([
+                        'id'        => $movement['id'],
+                        'status'    => $movement['status'],
+                        'amount'    => $movement['amount'],
+                        'custom_id' => $movement['custom_id'],
+                        'links'     => [
+                            ['rel' => 'up', 'href' => 'https://uri.paypal.com/v2/payments/captures/' . $movement['capture_id']],
+                        ],
+                    ], JSON_UNESCAPED_SLASHES)];
+                }
+            }
+        }
+
+        return [404, '{"name":"NOT_FOUND"}'];
     }
 
     if ($mode === 'unapproved' && str_starts_with($path, '/v2/checkout/orders/')) {

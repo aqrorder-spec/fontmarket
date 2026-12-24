@@ -198,17 +198,31 @@ final class ProcessRefund
         );
 
         // (5) Provider call OUTSIDE the DB transaction.
+        // P1-RF-02 (financial P1 follow-up, Batch B): the reservation's
+        // persisted refundRef rides the request — the adapter sends the
+        // deterministic providerRequestId ("refund-" + refundRef, a
+        // pure function of persisted state: any retry of THIS operation
+        // re-derives the SAME key; two distinct operations never share
+        // one) and the refundRef as the provider correlation field.
         try {
             $result = $this->gateway->refund(new RefundGatewayRequest(
                 providerTxnId: (string) $transaction->providerTxnId,
                 amountMinor: $amountMinor,
                 currency: $transaction->currency,
                 reason: $reason ?? 'refund',
+                refundRef: $refund->refundRef,
+                providerRequestId: RefundGatewayRequest::deriveProviderRequestId($refund->refundRef),
             ));
         } catch (Throwable $failure) {
             // The request stands 'requested' for manual reconciliation;
             // the provider call failure is surfaced, nothing rolled back
-            // that was not already committed deliberately.
+            // that was not already committed deliberately. The ambiguous
+            // timeout posture (instruction §3.4 #9): the reservation stays
+            // OPEN — the operator retries the EXACT operation (its key
+            // re-derives from the persisted refundRef); after the
+            // provider's retention window the refund-resource lookup /
+            // manual reconciliation take over — never a NEW operation for
+            // a lost response.
             throw GatewayUnavailable::forFailure($this->gateway->provider(), $failure->getMessage());
         }
 

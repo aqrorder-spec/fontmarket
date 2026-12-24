@@ -47,6 +47,7 @@ use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
@@ -102,6 +103,18 @@ MysqlLane::repoint();
  */
 final class ChildScriptedGateway implements PaymentGatewayInterface
 {
+    /** P1-RF-02: the refund operation request the child actually sent. */
+    public ?RefundGatewayRequest $lastRefundRequest = null;
+
+    /** P1-RF-02: scripted refund-resource answer (webhook mode fallback). */
+    public ?RefundGatewayResource $refundResource = null;
+
+    /** P1-RF-02: hold INSIDE the scripted provider refund call (marker + ms). */
+    public ?string $refundHoldMarker = null;
+
+    /** P1-RF-02: hold duration inside the provider call. */
+    public int $refundHoldMs = 0;
+
     public function __construct(
         private readonly string $providerId,
         private readonly ?PaymentGatewayStatus $status,
@@ -145,9 +158,26 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
     public function refund(RefundGatewayRequest $request): RefundGatewayResult
     {
         // F-04 (financial P0 wave): the refund mode's scripted provider
-        // verdict; every other mode never reaches a refund call.
+        // verdict; every other mode never reaches a refund call. P1-RF-02:
+        // the request is JOURNALED so the parent can assert the operation
+        // identity (refundRef + providerRequestId) the command carried,
+        // and an optional HOLD keeps the child observably mid-provider-call
+        // (reservation committed, settle not yet run) for the
+        // webhook-before-response races.
+        $this->lastRefundRequest = $request;
+
+        if ($this->refundHoldMarker !== null) {
+            touch($this->refundHoldMarker);
+            usleep($this->refundHoldMs * 1000);
+        }
+
         return $this->refundResult
             ?? throw new LogicException('settle_child.php has no scripted refund result.');
+    }
+
+    public function refundResource(string $providerRefundId): ?RefundGatewayResource
+    {
+        return $this->refundResource;
     }
 }
 
@@ -273,6 +303,15 @@ try {
             ], 0);
         })(),
         'webhook' => (static function () use ($args): void {
+            // P1-RF-02 (financial P1 follow-up, Batch B): the refund
+            // identity rides the scripted event explicitly — providerRefundId
+            // (movement), providerCaptureId (original capture), customId
+            // (the marketplace refundRef) — plus the optional scripted
+            // refund-resource answer for the missing-custom_id fallback.
+            $customId = isset($args['refundRef']) && $args['refundRef'] !== '' ? (string) $args['refundRef'] : null;
+            $captureId = isset($args['providerCaptureId']) && $args['providerCaptureId'] !== '' ? (string) $args['providerCaptureId'] : null;
+            $refundMovement = isset($args['providerRefundId']) && $args['providerRefundId'] !== '' ? (string) $args['providerRefundId'] : null;
+
             $event = new VerifiedPaymentEvent(
                 providerEventId: (string) ($args['providerEventId'] ?? ''),
                 providerTxnId: (string) ($args['providerTxnId'] ?? ''),
@@ -281,9 +320,22 @@ try {
                 currency: (string) ($args['currency'] ?? 'USD'),
                 orderReference: (string) ($args['orderReference'] ?? ''),
                 rawRedactedPayload: '{"child":"webhook"}',
+                providerRefundId: $refundMovement,
+                providerCaptureId: $captureId,
+                customId: $customId,
             );
 
             $gateway = new ChildScriptedGateway('fake', null, $event);
+
+            if (isset($args['resourceCustomId'])) {
+                $gateway->refundResource = new RefundGatewayResource(
+                    refundId: (string) ($args['providerRefundId'] ?? ''),
+                    customId: (string) $args['resourceCustomId'] !== '' ? (string) $args['resourceCustomId'] : null,
+                    captureId: $captureId,
+                    amountMinor: (int) ($args['amountMinor'] ?? 0),
+                    currency: (string) ($args['currency'] ?? 'USD'),
+                );
+            }
 
             $webhookEvents = new HoldingWebhookEventRepository(
                 DatabaseProvider::paymentWebhookEventRepository(),
@@ -398,6 +450,13 @@ try {
                 ),
             );
 
+            // P1-RF-02 (Batch B): the webhook-before-response race knob —
+            // hold INSIDE the scripted provider call so the parent can
+            // spawn the webhook child between the reservation commit and
+            // the settle.
+            $gateway->refundHoldMarker = isset($args['providerHoldMarker']) ? (string) $args['providerHoldMarker'] : null;
+            $gateway->refundHoldMs = (int) ($args['providerHoldMs'] ?? 0);
+
             $refund = new \Modules\Payment\Application\Commands\ProcessRefund(
                 OrderSeamProvider::orderSnapshotQuery(),
                 OrderSeamProvider::orderStatusMutation(),
@@ -418,10 +477,14 @@ try {
                 );
 
                 emit([
-                    'ok'       => true,
-                    'mode'     => 'refund',
-                    'status'   => $view->status,
-                    'refundRef' => $view->refundRef,
+                    'ok'               => true,
+                    'mode'             => 'refund',
+                    'status'           => $view->status,
+                    'refundRef'       => $view->refundRef,
+                    // P1-RF-02: the operation identity the REAL command
+                    // actually carried to the provider — the parent
+                    // asserts distinct keys across distinct operations.
+                    'providerRequestId' => $gateway->lastRefundRequest?->providerRequestId,
                 ], 0);
             } catch (\Modules\Payment\Domain\Exceptions\RefundNotPossible $refused) {
                 emit([

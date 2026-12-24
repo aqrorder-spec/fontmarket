@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Modules\Payment;
 
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Infrastructure\Adapters\PayPal\CurlPayPalHttpTransport;
 use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalEnvironment;
@@ -26,7 +27,17 @@ use Tests\Support\TestCase;
  * hosts — the same lane also proves a REMOTE plain-http URL is refused
  * by the cURL protocol mask before any connection exists.
  *
+ * P1-RF-02 (financial P1 follow-up, Batch B) — the SAME lane now proves
+ * the REFUND contract at the protocol level: the fake server answers
+ * /v2/payments/captures/{id}/refund + /v2/payments/refunds/{id} with
+ * movement ids DERIVED from the PayPal-Request-Id operation key (same
+ * key -> the SAME movement replayed, distinct keys on the SAME capture
+ * and amount -> DISTINCT movements — the amount-derived-key P1 defect
+ * made visible and closed at the wire), and the refund-resource lookup
+ * resolves custom_id + the original capture over the real transport.
+ *
  * @covers PAY-005
+ * @covers P1-RF-02
  */
 final class PayPalHttpTransportLaneTest extends TestCase
 {
@@ -150,6 +161,177 @@ final class PayPalHttpTransportLaneTest extends TestCase
             ['Content-Type' => 'application/json'],
             '',
         );
+    }
+
+    // ----------------------------------------------------------------
+    // P1-RF-02 — the refund lane over the REAL transport (mock server)
+    // ----------------------------------------------------------------
+
+    public function testTheRealCurlTransportRefundsAgainstTheFakePayPalServer(): void
+    {
+        $this->launchServer('completed');
+
+        $refundRef = 'RF-00000000000000000000A1';
+
+        $result = $this->gateway()->refund(new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'http-lane refund reason',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        ));
+
+        $this->assertSame('processed', $result->status);
+        $this->assertSame('COMPLETED', $result->rawStatus);
+        $this->assertNotSame('', $result->refundId);
+
+        $journal = $this->journal();
+
+        // Request #0 = the OAuth token; request #1 = the refund POST.
+        $this->assertCount(2, $journal);
+        $this->assertSame('POST', $journal[1]['method']);
+        $this->assertSame('/v2/payments/captures/CAPTURE-HTTP-LANE/refund', $journal[1]['path']);
+        $this->assertSame(
+            'refund-' . $refundRef,
+            $journal[1]['headers']['PayPal-Request-Id'],
+            'The operation key — NOT capture+amount — rides PayPal-Request-Id at the protocol level.',
+        );
+        $this->assertSame('Bearer http-lane-token', $journal[1]['headers']['Authorization']);
+
+        $body = (array) json_decode((string) $journal[1]['body'], true);
+
+        $this->assertSame($refundRef, $body['custom_id'], 'The stable marketplace operation reference rides the documented custom_id correlation field.');
+        $this->assertSame('USD', $body['amount']['currency_code']);
+        $this->assertSame('45.00', $body['amount']['value']);
+    }
+
+    /**
+     * THE protocol-level replay posture: retrying the SAME operation
+     * (same persisted refundRef -> same derived key) answers the SAME
+     * provider movement — one operation, one movement, however many
+     * network retries the ambiguous-timeout ladder takes.
+     */
+    public function testTheSameOperationKeyReplaysTheSameProviderMovement(): void
+    {
+        $this->launchServer('completed');
+
+        $refundRef = 'RF-00000000000000000000A1';
+        $request   = new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'ambiguous-timeout retry',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        );
+
+        $gateway = $this->gateway();
+        $first   = $gateway->refund($request);
+        $replay  = $gateway->refund($request);
+
+        $this->assertSame(
+            $first->refundId,
+            $replay->refundId,
+            'SAME operation key -> the SAME provider movement (the idempotent replay).',
+        );
+
+        $journal = $this->journal();
+
+        // OAuth + the original POST + the replayed POST — both carrying
+        // the SAME operation key.
+        $this->assertCount(3, $journal);
+        $this->assertSame('refund-' . $refundRef, $journal[1]['headers']['PayPal-Request-Id']);
+        $this->assertSame('refund-' . $refundRef, $journal[2]['headers']['PayPal-Request-Id']);
+    }
+
+    /**
+     * THE P1 defect closed at the wire: two DISTINCT same-amount
+     * operations on ONE capture (distinct refundRefs -> distinct keys)
+     * are DISTINCT provider movements — never one shared replay.
+     */
+    public function testTwoDistinctSameAmountRefundOperationsAreDistinctProviderMovements(): void
+    {
+        $this->launchServer('completed');
+
+        $gateway = $this->gateway();
+
+        $a = 'RF-00000000000000000000A1';
+        $b = 'RF-00000000000000000000B1';
+
+        $first  = $gateway->refund(new RefundGatewayRequest('CAPTURE-HTTP-LANE', 4500, 'USD', 'a', $a, RefundGatewayRequest::deriveProviderRequestId($a)));
+        $second = $gateway->refund(new RefundGatewayRequest('CAPTURE-HTTP-LANE', 4500, 'USD', 'b', $b, RefundGatewayRequest::deriveProviderRequestId($b)));
+
+        $this->assertNotSame(
+            $first->refundId,
+            $second->refundId,
+            'Same capture + same amount, but distinct operation identities -> DISTINCT movements.',
+        );
+
+        $journal = $this->journal();
+
+        // OAuth + the two refund POSTs, each carrying its OWN key.
+        $this->assertCount(3, $journal);
+        $this->assertSame('refund-' . $a, $journal[1]['headers']['PayPal-Request-Id']);
+        $this->assertSame($a, json_decode((string) $journal[1]['body'], true)['custom_id']);
+        $this->assertSame('refund-' . $b, $journal[2]['headers']['PayPal-Request-Id']);
+        $this->assertSame($b, json_decode((string) $journal[2]['body'], true)['custom_id']);
+    }
+
+    /**
+     * The refund-resource lookup (the webhook fallback's exact
+     * correlation source) over the real transport: custom_id + the
+     * original capture resolve from the movement's resource.
+     */
+    public function testTheRefundResourceLookupTravelsTheRealTransportAndResolvesIdentity(): void
+    {
+        $this->launchServer('completed');
+
+        $refundRef = 'RF-00000000000000000000A1';
+        $gateway   = $this->gateway();
+
+        $movement = $gateway->refund(new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'resource lookup',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        ));
+
+        $resource = $gateway->refundResource($movement->refundId);
+
+        $this->assertNotNull($resource);
+        $this->assertSame($movement->refundId, $resource->refundId);
+        $this->assertSame($refundRef, $resource->customId, 'The movement carries the marketplace operation reference in custom_id.');
+        $this->assertSame('CAPTURE-HTTP-LANE', $resource->captureId, 'The up link resolves the ORIGINAL capture.');
+        $this->assertSame(4500, $resource->amountMinor);
+        $this->assertSame('USD', $resource->currency);
+
+        $journal = $this->journal();
+
+        // OAuth + the refund POST + the resource GET.
+        $this->assertCount(3, $journal);
+        $this->assertSame('GET', $journal[2]['method']);
+        $this->assertSame('/v2/payments/refunds/' . $movement->refundId, $journal[2]['path']);
+        $this->assertSame('Bearer http-lane-token', $journal[2]['headers']['Authorization']);
+    }
+
+    /** 404 is the provider's honest "unknown movement" — null, never an amount-based guess. */
+    public function testTheRefundResourceLookupForAnUnknownMovementIsNullOverTheRealTransport(): void
+    {
+        $this->launchServer('completed');
+
+        $resource = $this->gateway()->refundResource('REFUND-HTTP-UNKNOWN-MOVEMENT');
+
+        $this->assertNull($resource);
+
+        $journal = $this->journal();
+
+        // OAuth + the 404 resource GET.
+        $this->assertCount(2, $journal);
+        $this->assertSame('GET', $journal[1]['method']);
+        $this->assertSame('/v2/payments/refunds/REFUND-HTTP-UNKNOWN-MOVEMENT', $journal[1]['path']);
     }
 
     // ----------------------------------------------------------------

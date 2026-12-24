@@ -11,6 +11,7 @@ use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
@@ -33,15 +34,33 @@ use Modules\Payment\Domain\Exceptions\WebhookSignatureInvalid;
  * expected signature rides the X-Fake-Signature header. The verified
  * event's payload is REDACTED (whitelist-rebuilt) — never the raw body.
  *
+ * P1-RF-02 (financial P1 follow-up, Batch B): the fake enforces the
+ * operation-identity refund contract like the real adapter does —
+ *
+ *   refund() journals every request (refundRef + providerRequestId)
+ *   and DEDUPS by providerRequestId (the same operation key replays
+ *   the SAME provider movement id — one movement per operation, ever);
+ *   two distinct operations never share a movement;
+ *
+ *   verifyWebhook() maps refund events with the identity split:
+ *   transaction_id = the refund MOVEMENT id, optional refund_ref =
+ *   custom_id (the marketplace refundRef; missing = no correlation),
+ *   optional capture_id = the original capture;
+ *
+ *   refundResource() answers from the journal (movement -> the
+ *   operation's refundRef + custom correlation) — the exact lookup
+ *   lane the refund webhook path uses when custom_id is absent.
+ *
  * SANDBOX/NEEDS_REVIEW notes:
  *   - session state is in-memory (per-process): fine for tests and the
  *     local sandbox page; a real provider holds the session itself;
  *   - webhook body schema is the fake's own documented contract:
  *     {event_id, transaction_id, event_kind, order_reference,
- *      amount_minor, currency} (snake_case);
+ *      amount_minor, currency} (snake_case) + the refund-identity
+ *     extensions {refund_ref?, capture_id?} for refund events;
  *   - statusFor answers 'succeeded' for known references only.
  *
- * @covers PAY-002 PAY-003 PAY-006 PAY-007
+ * @covers PAY-002 PAY-003 PAY-006 PAY-007 P1-RF-02
  */
 final class FakePaymentGateway implements PaymentGatewayInterface
 {
@@ -53,6 +72,7 @@ final class FakePaymentGateway implements PaymentGatewayInterface
     private const PAYLOAD_KEYS = [
         'event_id', 'transaction_id', 'event_kind',
         'order_reference', 'amount_minor', 'currency',
+        'refund_ref', 'capture_id',
     ];
 
     /** Required webhook body keys (all must be present and non-empty). */
@@ -77,6 +97,24 @@ final class FakePaymentGateway implements PaymentGatewayInterface
      * @var array<string, string> idempotency key => session reference
      */
     private array $sessionByKey = [];
+
+    /**
+     * P1-RF-02: refund-operation journal — every refund() call in order
+     * (refund_ref, provider_request_id, amount_minor, currency). Tests
+     * assert the operation identity the command actually carried.
+     *
+     * @var list<array<string, int|string>>
+     */
+    public array $refundCalls = [];
+
+    /** P1-RF-02: refund dedup — provider movement id per providerRequestId. @var array<string, string> */
+    private array $refundMovementByKey = [];
+
+    /** P1-RF-02: refund-resource script (movement id => scripted answer). @var array<string, ?RefundGatewayResource> */
+    public array $scriptedRefundResources = [];
+
+    /** P1-RF-02: scripted lookup failure for the redelivery posture. */
+    public bool $failNextRefundResource = false;
 
     public function provider(): string
     {
@@ -134,10 +172,37 @@ final class FakePaymentGateway implements PaymentGatewayInterface
             }
         }
 
+        $eventKind = (string) $payload['event_kind'];
+
+        // P1-RF-02: refund events carry the identity SPLIT — the
+        // movement id (transaction_id), the original capture
+        // (capture_id, optional), and the custom_id correlation
+        // reference (refund_ref, optional — absent = the webhook
+        // carries no correlation and the lane resolves it through the
+        // refund-resource lookup, never by amount).
+        if ($eventKind === 'refund_processed') {
+            $movementId = (string) $payload['transaction_id'];
+            $customId   = isset($payload['refund_ref']) && $payload['refund_ref'] !== '' ? (string) $payload['refund_ref'] : null;
+            $captureId  = isset($payload['capture_id']) && $payload['capture_id'] !== '' ? (string) $payload['capture_id'] : null;
+
+            return new VerifiedPaymentEvent(
+                providerEventId: (string) $payload['event_id'],
+                providerTxnId: $movementId,
+                eventKind: $eventKind,
+                amountMinor: (int) $payload['amount_minor'],
+                currency: (string) $payload['currency'],
+                orderReference: (string) $payload['order_reference'],
+                rawRedactedPayload: $this->redact($payload),
+                providerRefundId: $movementId,
+                providerCaptureId: $captureId,
+                customId: $customId,
+            );
+        }
+
         return new VerifiedPaymentEvent(
             providerEventId: (string) $payload['event_id'],
             providerTxnId: (string) $payload['transaction_id'],
-            eventKind: (string) $payload['event_kind'],
+            eventKind: $eventKind,
             amountMinor: (int) $payload['amount_minor'],
             currency: (string) $payload['currency'],
             orderReference: (string) $payload['order_reference'],
@@ -147,11 +212,39 @@ final class FakePaymentGateway implements PaymentGatewayInterface
 
     public function refund(RefundGatewayRequest $request): RefundGatewayResult
     {
+        $this->refundCalls[] = [
+            'refund_ref'          => $request->refundRef,
+            'provider_request_id' => $request->providerRequestId,
+            'amount_minor'        => $request->amountMinor,
+            'currency'            => $request->currency,
+        ];
+
+        // Provider-side idempotency: the SAME operation key replays the
+        // SAME movement (never a second provider refund); distinct keys
+        // get distinct movements — the real adapter's contract.
+        $movementId = $this->refundMovementByKey[$request->providerRequestId] ?? ('RFK-' . OpaqueId::generate());
+
+        $this->refundMovementByKey[$request->providerRequestId] = $movementId;
+
         return new RefundGatewayResult(
-            refundId: 'RFK-' . OpaqueId::generate(),
+            refundId: $movementId,
             status: 'processed',
             rawStatus: 'processed',
         );
+    }
+
+    public function refundResource(string $providerRefundId): ?RefundGatewayResource
+    {
+        if ($this->failNextRefundResource) {
+            $this->failNextRefundResource = false;
+
+            throw GatewayUnavailable::forProvider(self::PROVIDER_ID . ' refund-resource lookup transport failed (scripted)');
+        }
+
+        // Only scripted answers resolve: the fake never GUESSES a
+        // correlation — an unscripted movement is unknown, exactly the
+        // "provider reports no such movement" posture of the real lookup.
+        return $this->scriptedRefundResources[$providerRefundId] ?? null;
     }
 
     public function statusFor(string $providerReference): ?PaymentGatewayStatus
@@ -212,9 +305,18 @@ final class FakePaymentGateway implements PaymentGatewayInterface
         return $this->sessions[$reference] ?? null;
     }
 
+    /** P1-RF-02: script a refund-resource lookup answer (null = unknown). */
+    public function scriptRefundResource(string $providerRefundId, ?RefundGatewayResource $resource): void
+    {
+        $this->scriptedRefundResources[$providerRefundId] = $resource;
+    }
+
     /**
      * Build a signed sandbox webhook body for an order outcome (the
      * sandbox trigger composes the provider-side notification here).
+     *
+     * P1-RF-02: refund events may carry the refund identity split
+     * (refundRef custom correlation + the original capture).
      *
      * @return array{rawBody: string, headers: array<string, string>}
      */
@@ -225,15 +327,27 @@ final class FakePaymentGateway implements PaymentGatewayInterface
         string $eventKind,
         ?string $providerEventId = null,
         ?string $providerTxnId = null,
+        ?string $refundRef = null,
+        ?string $captureId = null,
     ): array {
-        $rawBody = (string) json_encode([
+        $payload = [
             'event_id'       => $providerEventId ?? 'evt-' . OpaqueId::generate(),
             'transaction_id' => $providerTxnId ?? 'ftxn-' . OpaqueId::generate(),
             'event_kind'     => $eventKind,
             'order_reference' => $orderReference,
             'amount_minor'   => $amountMinor,
             'currency'       => $currency,
-        ], JSON_UNESCAPED_SLASHES);
+        ];
+
+        if ($refundRef !== null && $refundRef !== '') {
+            $payload['refund_ref'] = $refundRef;
+        }
+
+        if ($captureId !== null && $captureId !== '') {
+            $payload['capture_id'] = $captureId;
+        }
+
+        $rawBody = (string) json_encode($payload, JSON_UNESCAPED_SLASHES);
 
         return [
             'rawBody'  => $rawBody,

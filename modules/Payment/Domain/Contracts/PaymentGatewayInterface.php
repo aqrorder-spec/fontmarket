@@ -9,6 +9,7 @@ use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
 use Modules\Payment\Domain\Exceptions\WebhookSignatureInvalid;
@@ -81,9 +82,31 @@ interface PaymentGatewayInterface
     /**
      * Request a refund of a provider transaction (PAY-007).
      *
+     * P1-RF-02 (financial P1 follow-up, Batch B): the request carries the
+     * refund OPERATION identity — the adapter MUST send the operation's
+     * providerRequestId as the provider idempotency key (PayPal:
+     * PayPal-Request-Id) and the refundRef in the provider's documented
+     * correlation field (PayPal: custom_id). Two distinct operations for
+     * the same capture and amount must NEVER share one provider key.
+     *
      * @throws \Modules\Payment\Domain\Exceptions\GatewayUnavailable adapter/transport failure
      */
     public function refund(RefundGatewayRequest $request): RefundGatewayResult;
+
+    /**
+     * Provider refund RESOURCE lookup by the provider refund movement id
+     * (P1-RF-02): PayPal GET /v2/payments/refunds/{refundId}. Resolves the
+     * movement's custom_id (our marketplace refundRef when the refund was
+     * ours) and the ORIGINAL capture — the exact-correlation fallback when
+     * a refund webhook omits the custom reference; also the
+     * post-retention-window reconciliation posture (the operation key's
+     * provider dedup is finite — after it lapses, movement lookup by
+     * refund id replaces key replay). Null when the provider reports no
+     * such movement.
+     *
+     * @throws \Modules\Payment\Domain\Exceptions\GatewayUnavailable adapter/transport failure
+     */
+    public function refundResource(string $providerRefundId): ?RefundGatewayResource;
 
     /**
      * Status inquiry by provider reference (PAY-006 reconciliation);

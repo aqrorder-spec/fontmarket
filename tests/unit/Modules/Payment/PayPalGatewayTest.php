@@ -325,6 +325,8 @@ final class PayPalGatewayTest extends TestCase
             amountMinor: 4500,
             currency: 'USD',
             reason: 'owner-approved refund',
+            refundRef: 'RF-00000000000000000000A1',
+            providerRequestId: 'refund-RF-00000000000000000000A1',
         ));
 
         $this->assertSame('REFUND-1', $result->refundId);
@@ -346,7 +348,7 @@ final class PayPalGatewayTest extends TestCase
         $this->queueToken();
         $this->transport->queueJson(201, ['id' => 'REFUND-2', 'status' => 'PENDING']);
 
-        $result = $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'USD', ''));
+        $result = $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'USD', '', 'RF-00000000000000000000A2', 'refund-RF-00000000000000000000A2'));
 
         $this->assertSame('approved', $result->status);
     }
@@ -355,7 +357,7 @@ final class PayPalGatewayTest extends TestCase
     {
         $this->expectException(UnsupportedCurrency::class);
 
-        $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'IDR', ''));
+        $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'IDR', '', 'RF-00000000000000000000A3', 'refund-RF-00000000000000000000A3'));
     }
 
     // ----------------------------------------------------------------
@@ -639,5 +641,187 @@ final class PayPalGatewayTest extends TestCase
         $this->expectException(GatewayUnavailable::class);
 
         $this->gateway->capture('PAYID-CAP-12', 'checkout-idem-key-4');
+    }
+
+    // ----------------------------------------------------------------
+    // P1-RF-02 (financial P1 follow-up, Batch B): refund operation
+    // identity — the operation-specific idempotency key, the custom_id
+    // correlation field, and the explicit refund-event identity fields.
+    // ----------------------------------------------------------------
+
+    /**
+     * The refund request carries the OPERATION identity in both the
+     * PayPal-Request-Id header and the documented custom_id correlation
+     * field — never "{captureId}+{amount}".
+     */
+    public function testRefundSendsTheOperationSpecificIdempotencyKeyAndCustomId(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'        => 'REFUND-ID-1',
+            'status'    => 'COMPLETED',
+            'custom_id' => 'RF-00000000000000000000K1',
+        ]);
+
+        $result = $this->gateway->refund(new RefundGatewayRequest(
+            providerTxnId: 'CAPTURE-9',
+            amountMinor: 1000,
+            currency: 'USD',
+            reason: 'first partial',
+            refundRef: 'RF-00000000000000000000K1',
+            providerRequestId: RefundGatewayRequest::deriveProviderRequestId('RF-00000000000000000000K1'),
+        ));
+
+        $this->assertSame('REFUND-ID-1', $result->refundId, 'The returned refund resource ID is the MOVEMENT id, distinct from the capture id.');
+
+        $refundRequest = $this->transport->requests()[1];
+
+        $this->assertSame(
+            'refund-RF-00000000000000000000K1',
+            $refundRequest['headers']['PayPal-Request-Id'] ?? '',
+            'PayPal-Request-Id is the operation identity (refundRef-derived), NOT capture-id + amount.',
+        );
+
+        $body = $this->transport->requestBody(1);
+        $this->assertSame('RF-00000000000000000000K1', $body['custom_id'] ?? '', 'The stable marketplace refund reference rides the documented custom_id correlation field.');
+        $this->assertSame('10.00', $body['amount']['value']);
+    }
+
+    /** Two DISTINCT same-amount operations for one capture send DIFFERENT keys + custom_ids. */
+    public function testTwoDistinctSameAmountRefundOperationsNeverShareTheProviderKey(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, ['id' => 'REFUND-ID-A', 'status' => 'COMPLETED']);
+        // The OAuth token stays cached on the shared gateway instance for
+        // its TTL — the second refund call rides the same token.
+        $this->transport->queueJson(201, ['id' => 'REFUND-ID-B', 'status' => 'COMPLETED']);
+
+        $a = 'RF-00000000000000000000KA';
+        $b = 'RF-00000000000000000000KB';
+
+        $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'USD', 'a', $a, RefundGatewayRequest::deriveProviderRequestId($a)));
+        $this->gateway->refund(new RefundGatewayRequest('CAPTURE-9', 1000, 'USD', 'b', $b, RefundGatewayRequest::deriveProviderRequestId($b)));
+
+        $first  = $this->transport->requests()[1];
+        $second = $this->transport->requests()[2];
+
+        $this->assertNotSame(
+            $first['headers']['PayPal-Request-Id'] ?? '',
+            $second['headers']['PayPal-Request-Id'] ?? '',
+            'Same capture + same amount, DISTINCT operations: the provider keys MUST differ.',
+        );
+
+        $this->assertNotSame($this->transport->requestBody(1)['custom_id'], $this->transport->requestBody(2)['custom_id']);
+    }
+
+    /**
+     * A refund webhook's resource is the REFUND movement: its id is the
+     * provider refund id, the original capture rides the up link, and
+     * custom_id carries the marketplace refund reference — three SEPARATE
+     * identities in the verified-event DTO.
+     */
+    public function testRefundedWebhookParsingPreservesRefundIdCaptureIdAndCustomIdSeparately(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $refunded = $this->webhook([
+            'id'        => 'REFUND-ID-WH-1',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000W1',
+            'links'     => [
+                ['rel' => 'self', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/refunds/REFUND-ID-WH-1'],
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAPTURE-WH-ORIGINAL'],
+            ],
+        ], 'PAYMENT.CAPTURE.REFUNDED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $refunded['headers'], $refunded['rawBody']));
+
+        $this->assertSame('refund_processed', $event->eventKind);
+        $this->assertSame('REFUND-ID-WH-1', $event->providerRefundId, 'The refund MOVEMENT id is its own field.');
+        $this->assertSame('CAPTURE-WH-ORIGINAL', $event->providerCaptureId, 'The original capture resolves from the refund resource up link.');
+        $this->assertSame('RF-00000000000000000000W1', $event->customId, 'custom_id survives as the marketplace operation reference.');
+        $this->assertNotSame($event->providerRefundId, $event->providerCaptureId, 'Refund movement and original capture are NEVER one ambiguous field.');
+        $this->assertSame('WH-EVENT-1', $event->providerEventId);
+        $this->assertSame(1000, $event->amountMinor);
+        $this->assertSame('USD', $event->currency);
+    }
+
+    /** A refund webhook WITHOUT custom_id and WITHOUT an up link fails correlation identity — never amount-matching. */
+    public function testRefundedWebhookWithoutCustomIdCarriesNoCorrelationIdentity(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $refunded = $this->webhook([
+            'id'        => 'REFUND-ID-WH-2',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => '', // the provider resource carries NO custom correlation
+        ], 'PAYMENT.CAPTURE.REFUNDED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $refunded['headers'], $refunded['rawBody']));
+
+        $this->assertNull($event->customId, 'A missing custom_id is NULL — the lane resolves it through the refund-resource lookup, never by amount.');
+        $this->assertSame('REFUND-ID-WH-2', $event->providerRefundId);
+    }
+
+    /** Payment events keep the capture-id meaning of providerTxnId — UNCHANGED behavior. */
+    public function testPaymentSucceededWebhookKeepsItsCaptureIdentityUnchanged(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, ['verification_status' => 'SUCCESS']);
+
+        $succeeded = $this->webhook([], 'PAYMENT.CAPTURE.COMPLETED');
+
+        $event = $this->gateway->verifyWebhook(new IncomingWebhook('paypal', $succeeded['headers'], $succeeded['rawBody']));
+
+        $this->assertSame('CAPTURE-WH-1', $event->providerTxnId);
+        $this->assertNull($event->providerRefundId);
+        $this->assertNull($event->providerCaptureId);
+        $this->assertNull($event->customId);
+        $this->assertSame('FM-PayPalTest0000001', $event->orderReference);
+    }
+
+    /**
+     * The refund-resource lookup (GET /v2/payments/refunds/{id}) recovers
+     * the custom_id + original capture when the webhook omits them.
+     */
+    public function testRefundResourceLookupResolvesCustomIdAndTheOriginalCapture(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => 'REFUND-ID-LK-1',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000L1',
+            'links'     => [
+                ['rel' => 'self', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/refunds/REFUND-ID-LK-1'],
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAPTURE-LK-ORIGINAL'],
+            ],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-LK-1');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('REFUND-ID-LK-1', $resource->refundId);
+        $this->assertSame('RF-00000000000000000000L1', $resource->customId);
+        $this->assertSame('CAPTURE-LK-ORIGINAL', $resource->captureId);
+        $this->assertSame(1000, $resource->amountMinor);
+        $this->assertSame('USD', $resource->currency);
+
+        $request = $this->transport->requests()[1];
+        $this->assertSame('GET', $request['method']);
+        $this->assertSame(self::BASE . '/v2/payments/refunds/REFUND-ID-LK-1', $request['url']);
+    }
+
+    /** An unknown provider refund id resolves to NULL (no guessing, no error spam). */
+    public function testRefundResourceLookupForAnUnknownRefundIdIsNull(): void
+    {
+        $this->queueToken();
+        $this->transport->queue(new PayPalHttpResponse(404, '{"name":"RESOURCE_NOT_FOUND"}'));
+
+        $this->assertNull($this->gateway->refundResource('REFUND-ID-GONE'));
     }
 }

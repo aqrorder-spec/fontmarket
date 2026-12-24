@@ -12,6 +12,7 @@ use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
@@ -72,6 +73,8 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
 
     private const CAPTURES_REFUND_PATH = '/v2/payments/captures/';
 
+    private const REFUNDS_PATH = '/v2/payments/refunds';
+
     private const VERIFY_WEBHOOK_PATH = '/v1/notifications/verify-webhook-signature';
 
     /**
@@ -101,7 +104,7 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     private const REDACT_KEYS = ['id', 'event_type', 'create_time', 'resource'];
 
     /** Whitelisted keys kept from resource (nested level). */
-    private const REDACT_RESOURCE_KEYS = ['id', 'status', 'amount', 'custom_id'];
+    private const REDACT_RESOURCE_KEYS = ['id', 'status', 'amount', 'custom_id', 'links'];
 
     public function __construct(
         private readonly PayPalEnvironment $environment,
@@ -323,6 +326,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             ],
         ];
 
+        // P1-RF-02 (financial P1 follow-up, Batch B): the stable
+        // marketplace operation reference rides the refund request body's
+        // custom_id — PayPal's documented correlation field for refunds
+        // (it returns in the refund resource and rides the webhook when
+        // the provider carries it; the webhook lane falls back to the
+        // refund-resource lookup when it does not — never amount).
+        $payload['custom_id'] = $request->refundRef;
+
         if ($request->reason !== '') {
             // note_to_payer max length 255 (PayPal API contract).
             $payload['note_to_payer'] = mb_substr($request->reason, 0, 255);
@@ -332,7 +343,11 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             'POST',
             self::CAPTURES_REFUND_PATH . rawurlencode($request->providerTxnId) . '/refund',
             (string) json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-            ['PayPal-Request-Id' => 'refund-' . $request->providerTxnId . '-' . $request->amountMinor],
+            // The operation-specific idempotency key (PayPal-Request-Id
+            // per PayPal's REST request rules): the caller-derived key of
+            // THIS refund operation — never "{captureId}+{amount}" (two
+            // distinct same-amount operations must never share a key).
+            ['PayPal-Request-Id' => $request->providerRequestId],
         );
 
         $refundId = $this->stringAt($json, 'id');
@@ -345,6 +360,48 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             refundId: $refundId,
             status: $this->mapRefundStatus($this->stringAt($json, 'status')),
             rawStatus: $this->stringAt($json, 'status'),
+        );
+    }
+
+    /**
+     * P1-RF-02: GET /v2/payments/refunds/{refundId} — the provider refund
+     * RESOURCE lookup. The resource carries the movement's custom_id (the
+     * marketplace refundRef when the refund was ours) and the up link back
+     * to the ORIGINAL capture. 404 answers null (unknown movement);
+     * anything else non-OK fails closed as GatewayUnavailable.
+     */
+    public function refundResource(string $providerRefundId): ?RefundGatewayResource
+    {
+        $refundId = trim($providerRefundId);
+
+        if ($refundId === '') {
+            return null;
+        }
+
+        $response = $this->tryApi('GET', self::REFUNDS_PATH . '/' . rawurlencode($refundId));
+
+        if ($response->status === 404) {
+            return null;
+        }
+
+        if (! $response->ok() || ($json = $response->json()) === null) {
+            throw GatewayUnavailable::forFailure('paypal', 'refund resource lookup failed (HTTP ' . $response->status . ')');
+        }
+
+        $amount = $json['amount'] ?? null;
+
+        if (! is_array($amount)) {
+            throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing amount');
+        }
+
+        $customId = $this->stringAt($json, 'custom_id');
+
+        return new RefundGatewayResource(
+            refundId: $refundId,
+            customId: $customId !== '' ? $customId : null,
+            captureId: $this->captureIdFromLinks($json),
+            amountMinor: $this->minorFromAmount($amount),
+            currency: $this->stringAt($amount, 'currency_code'),
         );
     }
 
@@ -494,6 +551,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
      * currency, capture id, and order reference come from the
      * PAYLOAD PayPal just verified, and the outgoing payload is
      * whitelist-rebuilt (PAY-005).
+     *
+     * P1-RF-02 (financial P1 follow-up, Batch B): a refund event's
+     * resource is the REFUND movement — its `id` is the provider refund
+     * id (NOT the capture), the ORIGINAL capture rides the resource's
+     * up link, and custom_id is the marketplace operation reference.
+     * The refund identity rides the event EXPLICITLY; a missing
+     * custom_id stays NULL (the lane resolves it through the
+     * refund-resource lookup, never by amount).
      */
     private function buildVerifiedEvent(string $eventId, string $eventType, array $event): VerifiedPaymentEvent
     {
@@ -503,9 +568,9 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
         }
 
-        $captureId = $this->stringAt($resource, 'id');
+        $resourceId = $this->stringAt($resource, 'id');
 
-        if ($captureId === '') {
+        if ($resourceId === '') {
             throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
         }
 
@@ -517,6 +582,37 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
 
         $currency = $this->stringAt($amount, 'currency_code');
         $value     = $this->stringAt($amount, 'value');
+
+        try {
+            $amountMinor = Money::fromDecimal($value, $currency)->minor;
+        } catch (Throwable) {
+            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
+        }
+
+        $isRefundEvent = $this->mapEventKind($eventType) === 'refund_processed';
+
+        if ($isRefundEvent) {
+            // Refund movement resource: custom_id = the marketplace
+            // operation reference when the refund was OURS; the original
+            // capture from the up link. No amount-based fallback exists.
+            $customId = $this->stringAt($resource, 'custom_id');
+
+            return new VerifiedPaymentEvent(
+                providerEventId: $eventId,
+                providerTxnId: $resourceId,
+                eventKind: $this->mapEventKind($eventType),
+                amountMinor: $amountMinor,
+                currency: $currency,
+                orderReference: $customId !== '' ? $customId : $resourceId,
+                rawRedactedPayload: $this->redact($eventId, $eventType, $resource),
+                providerRefundId: $resourceId,
+                providerCaptureId: $this->captureIdFromLinks($resource),
+                customId: $customId !== '' ? $customId : null,
+            );
+        }
+
+        // Payment events: providerTxnId = the CAPTURE id; order reference
+        // from custom_id — UNCHANGED behavior.
         $orderReference = $this->stringAt($resource, 'custom_id');
 
         if ($currency === '' || $value === '' || $orderReference === '') {
@@ -525,21 +621,59 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
         }
 
-        try {
-            $amountMinor = Money::fromDecimal($value, $currency)->minor;
-        } catch (Throwable) {
-            throw WebhookSignatureInvalid::forMalformedPayload(self::PROVIDER_ID);
-        }
-
         return new VerifiedPaymentEvent(
             providerEventId: $eventId,
-            providerTxnId: $captureId,
+            providerTxnId: $resourceId,
             eventKind: $this->mapEventKind($eventType),
             amountMinor: $amountMinor,
             currency: $currency,
             orderReference: $orderReference,
             rawRedactedPayload: $this->redact($eventId, $eventType, $resource),
         );
+    }
+
+    /**
+     * The ORIGINAL capture id behind a refund resource: the documented
+     * `up` link relationship (…/v2/payments/captures/{id}). Null when the
+     * resource carries no up link — the lane treats that as missing
+     * correlation metadata (held for reconciliation), never a guess.
+     *
+     * @param array<string, mixed> $resource
+     */
+    private function captureIdFromLinks(array $resource): ?string
+    {
+        foreach (($resource['links'] ?? []) as $link) {
+            if (! is_array($link) || ($link['rel'] ?? '') !== 'up') {
+                continue;
+            }
+
+            $href = isset($link['href']) && is_string($link['href']) ? $link['href'] : '';
+
+            if ($href === '') {
+                continue;
+            }
+
+            $captureId = $this->captureIdFromUpLinkHref($href);
+
+            if ($captureId !== '') {
+                return $captureId;
+            }
+        }
+
+        return null;
+    }
+
+    /** Trailing path segment of an up link: …/v2/payments/captures/{id}. */
+    private function captureIdFromUpLinkHref(string $href): string
+    {
+        $path  = (string) parse_url($href, PHP_URL_PATH);
+        $slash = strrpos($path, '/');
+
+        if ($slash === false || $slash === strlen($path) - 1) {
+            return '';
+        }
+
+        return rawurldecode(substr($path, $slash + 1));
     }
 
     /** PayPal event_type -> VerifiedPaymentEvent kind vocabulary. */
