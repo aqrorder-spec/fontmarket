@@ -119,3 +119,85 @@ the final full-CI evidence from the final branch.
 Batches F → G → H → I completed in order; local gates green before every
 push (Tests 1593/7346 + Security 255/823 at `2c0a02e`); CI evidence and the
 finding resolution matrix recorded in the final report and ADR-0035.
+
+# Financial re-audit follow-up — P1-FIN-RR-05 / RR-06 (Batches J–K)
+
+**Date:** 2026-12-24 · **Baseline:** `main @ 93e14f1` (the RR-01…04
+closed tree) · **Instruction:** upload/financial-follow-up-rr05-rr06.md
+· **ADR:** ADR-0035 (amendment section A/B) · **Priority:** P1 — release
+gate before Asset–S3 Distributed Consistency.
+
+## Batch ledger
+
+| Batch | Finding | Commit | First CI run | Resolved evidence |
+|---|---|---|---|---|
+| J | RR-05 strict lease fencing (NULL stored token) | `1b6cd47` | (with K) `51609813689` FAILED — the R13 write-once anchor assertion compared against a RECOMPUTED wall clock (6s drift while the child processes ran) | fix `8565b80` |
+| K | RR-06 resolved-case verdict consistency + P2-RR-10 resolve() removal | `31a50b6` | (same run; matrix `51609813618` SUCCESS — the repositories-path change triggered it) | fix `8565b80` |
+| CI-feedback r2 | R13 worker-C scripted-resource identity (amount 0 → the finalizer's exact-identity check correctly refused; the harness was wrong, not the product) | `8565b80` | `51610820446` FAILED — worker C answered manual-review instead of recovered | fix `df3b12e` |
+| CI-feedback r3 | worker C scripts the operation's OWN amount/currency/capture/movement identity (the R9 pattern) | `df3b12e` | **CI `51613050008` SUCCESS** | CLOSED |
+
+### Final green run contents (`df3b12e`, run `51613050008`)
+
+| Check | Result |
+|---|---|
+| migrations:gate inventory / pre / post | PASSED |
+| Unit tests (Tests) | 1603 tests, 7413 assertions (26 MySQL-env-gated skips) |
+| Security | 255 tests, 823 assertions — OK |
+| **MySQL concurrency (mysql:8.4 service)** | **26 tests, 1425 assertions — OK, ZERO skips (R1–R13 executed, including R13 + the RR-06 R12 extension)** |
+| Schema Contract Matrix | `51609813618` SUCCESS on `31a50b6` (MySQL 8.4 + MariaDB 11.4 + parity — triggered by the repositories-path change; no migration/schema files changed in this remediation, so no further matrix run applies) |
+| Composer audit | no advisories |
+| Vite build | built ok |
+| GitHub Actions | SUCCESS |
+
+## Root causes fixed
+
+- **RR-05:** the finalizer's ownership test required the STORED token to
+  be non-null before comparing, so an old non-null token passed when the
+  row's lease had been legitimately released (`retry_lease_token IS
+  NULL`). Now: strict equality including NULL semantics; the exception
+  factory represents the nullable stored token honestly; the stale
+  catch answers the ownerless posture with the refused
+  stale-claim-ownership-lost result (never a fabricated live owner).
+- **RR-06:** the manual resolution terminal branch bypassed
+  `resolveIfOpen()` for already-resolved cases (no verdict comparison),
+  and the finalizer healed legacy OPEN cases but never rejected a
+  RESOLVED case contradicting the terminal refund. Now: the shared
+  `RefundRecoveryVerdict` rule (processed→processed, rejected→rejected)
+  guards the finalizer's terminal no-op, the terminal transition
+  (resolveOpenCaseFor), and the manual terminal branch; a mismatch is
+  the typed `recovery-case-verdict-conflict` — stamps never overwritten.
+- **P2-RR-10:** the unconditional `resolve()` repository write was
+  removed everywhere (interface, database repository, in-memory double);
+  the one legacy call site migrated to the CAS; a contract-guard test
+  keeps it gone.
+
+## Test coverage added
+
+- Unit: 7 new tests — the RR-05 stale-token-against-NULL regression
+  (fails on the audited buggy condition; zero side effects asserted),
+  RR-06 lifecycle Cases A/B (manual conflict both directions, stamps
+  stand), C/D (finalizer detects either mismatch), E (matching pair
+  idempotent on both paths), and the P2-RR-10 contract guard.
+- Integration (real SQLite schema): 2 new tests — the inconsistent
+  pair refuses BOTH the manual and finalizer paths with no stamp/audit/
+  event movement; the matching pair replays idempotently.
+- MySQL 8.4 concurrency lane: R13 (the stored-token-NULL race — 12-step
+  scenario with the canonical fresh-claim convergence) + the R12
+  extension (a previously-resolved contradictory row is never
+  misreported as a successful replay: both decision directions conflict,
+  no stamp moves) — executed on the CI mysql:8.4 service, zero skips.
+
+## P2 register (explicitly tracked, not silently closed)
+
+RR-07 / RR-08 / RR-09 remain OPEN — deferred with the owner's release
+targets as GitHub issues **#2 / #3 / #4** (problem statement, required
+behavior, required tests each). None blocks the RR-05/RR-06 P1 gate.
+
+## Final state
+
+Batches J → K completed in order; local gates green before the push
+(full Tests 1884/8236; Security 255/823; payment unit 258/1085; payment
+integration 39/269; vite build; composer audit clean). Final CI GREEN on
+`df3b12e` (`51613050008`) and the matrix on the repositories change
+(`51609813618`). **FINANCIAL CLOSED for RR-05 and RR-06; the Asset–S3
+Distributed Consistency audit may begin from this baseline.**

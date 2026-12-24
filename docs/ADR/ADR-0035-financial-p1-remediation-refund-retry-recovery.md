@@ -172,3 +172,123 @@ connection/transaction.
   (RR-03), I `2c0a02e` (RR-04); see
   `docs/plans/2026-12-24-financial-p1-refund-retry-recovery.md` for the
   full batch ledger with every run URL.
+
+---
+
+# Amendment (2026-12-24, financial re-audit follow-up) — P1-FIN-RR-05 / RR-06
+
+- **Status of this amendment:** ACCEPTED — RR-05 and RR-06 CLOSED with
+  full CI evidence (the financial re-audit's two remaining P1 findings
+  in the refund retry/recovery lane); instruction
+  `financial-follow-up-rr05-rr06.md` (upload), baseline `main @ 93e14f1`.
+- **Amends:** this ADR's §1 lease-fencing contract (a NULL stored token
+  is not ownership) and §3 case-lifecycle convergence (the resolved case
+  must AGREE with the terminal refund). ADR-0034's decisions stand as
+  amended; nothing else changes.
+
+## A. P1-FIN-RR-05 — NULL stored token is not ownership (strict lease fencing)
+
+The finalizer's retry-ownership test required the stored token to be
+non-null before comparing: a stale worker carrying an old non-null token
+could finalize an OPEN row whose lease had been legitimately released
+(a later worker had claimed, concluded its own ambiguous attempt, and
+released — exactly the `retry_lease_token IS NULL` posture). NULL means
+NO current owner; it is never a wildcard an old token satisfies.
+
+The contract is now STRICT equality including NULL semantics
+(`FinalizeRefundOperation::finalize()` step 6 — `anchorUnresolved()`
+already carried the strict form): any non-null command token that
+differs from the stored token (including a stored NULL) is refused with
+the typed `RetryClaimStale`, whose factory now takes a nullable row
+token and states the NULL shape honestly (never a stringified null).
+The `RetryClaimStale` catch in `RetryRefundOperation` answers the
+ownerless-open-row posture honestly: the refused stale-claim result
+states the ownership-lost reason and never claims an unverified live
+owner (a FRESH claim converges the operation). The new unit regression
+proves the refusal with zero side effects and FAILS against the audited
+buggy condition; R13 (MySQL 8.4, independent child processes) proves it
+against the real seams: worker A claims+holds, lease A expires, worker B
+reclaims and completes its ambiguous attempt (lease NULL, row open),
+A's late finalization mutates NOTHING (no movement write, no terminal
+status, no retry-metadata stomp, no order mutation, no finance event,
+no terminal audit), and the canonical fresh-claim path still converges
+the SAME operation under its own identity controls.
+
+## B. P1-FIN-RR-06 — a resolved case must AGREE with the terminal refund
+
+A resolved recovery case could disagree with the refund's committed
+terminal verdict and still be answered as idempotent: the manual
+resolution terminal branch bypassed `resolveIfOpen()` for an
+already-resolved case (returning the committed view without comparing
+the case's persisted resolution), and the finalizer's terminal
+agreement helper healed legacy OPEN cases but never rejected a RESOLVED
+case whose stored resolution contradicted the refund.
+
+`RefundRecoveryVerdict` (new shared domain rule) maps
+processed→processed, rejected→rejected (non-terminal states carry no
+verdict) and asserts the resolved-case agreement: any disagreement is
+the typed `recovery-case-verdict-conflict` — never healed, never
+overwritten, never an idempotent success. Applied at: the finalizer's
+terminal no-op (no committed view over an inconsistent pair),
+`resolveOpenCaseFor` (a terminal verdict that disagrees with an
+already-resolved case is refused — fail-closed, stamps stand), and the
+manual resolution terminal branch (the matching pair answers the
+idempotent committed view; the open-case legacy heal keeps its existing
+policy). Lock order, CAS semantics, error semantics, and every prior
+control are unchanged; the previously-closed RR-01…04 behaviors keep
+their R11/R12 proofs (both re-ran green in the same CI suite).
+
+## C. P2-RR-10 closed with this batch — the unconditional `resolve()` is gone
+
+The repository contract's unconditional `resolve()` (an UPDATE by id
+that could stomp an already-resolved row's stamps) was removed from the
+interface, the database repository, and the in-memory test double;
+`resolveIfOpen()` (the `status = 'open'` CAS) is the ONLY resolution
+write path. The one legacy call site (migration table test) migrated to
+the CAS; a contract-guard test asserts the unguarded path stays gone.
+
+## D. P2 register — RR-07 / RR-08 / RR-09 explicitly DEFERRED (tracked)
+
+| Finding | Status | Tracking |
+|---|---|---|
+| RR-07 initial `ProcessRefund` lease ownership | OPEN — deferred (owner decision) | issue #2 |
+| RR-08 empty/invalid snapshot currency guard | OPEN — deferred (owner decision) | issue #3 |
+| RR-09 missing PayPal capture `up` link | OPEN — deferred (owner decision) | issue #4 |
+
+None of the three is a release blocker for the RR-05/RR-06 P1 gate; each
+carries its problem statement, required behavior, required tests, and
+release target in its tracked issue. No P2 change was silently mixed
+into the P1 patches.
+
+## Evidence (final green on the final source commit)
+
+- **Batches: J `1b6cd47` (RR-05) → K `31a50b6` (RR-06 + P2-RR-10).**
+- **CI feedback (two rounds, both turned into fixes):** run `51609813689`
+  FAILED — the R13 lane asserted the write-once anchor against a
+  recomputed wall clock (6s drift while the children ran); fix
+  `8565b80`. Run `51610820446` FAILED — worker C's scripted resource
+  defaulted to amount 0 and the finalizer's EXACT identity check
+  correctly refused it (manual-review, not recovered); the product was
+  right, the harness was wrong; fix `df3b12e` (worker C scripts the
+  operation's OWN amount/currency/capture identity, the R9 pattern).
+- **FINAL GREEN: CI `51613050008` SUCCESS on `df3b12e`** — every step
+  green: migrations:gate inventory/pre/post PASSED; Tests 1603 tests /
+  7413 assertions (26 env-gated MySQL-only skips in the main lane);
+  Security 255/823; **MysqlConcurrency OK — 26 tests / 1425 assertions,
+  ZERO skips on the mysql:8.4 service (R1–R13 executed, including R13
+  and the RR-06 R12 extension)**; composer audit — no advisories; vite
+  build ok.
+- **Schema Contract Matrix `51609813618` SUCCESS on `31a50b6`** (the
+  batch-K commit touched `modules/**/Infrastructure/Repositories/**`,
+  which triggers the matrix): Contract on PHP 8.4 / MySQL 8.4 SUCCESS,
+  Contract on PHP 8.4 / MariaDB 11.4 SUCCESS, MySQL 8.4 vs MariaDB 11.4
+  parity SUCCESS. No migration/schema files changed in this remediation;
+  `df3b12e`/`8565b80` only touched tests, so no further matrix run
+  applies — `51609813618` is the matrix evidence for the source tree.
+- **Local pre-push gates (static PHP 8.4 bulk, SQLite):** full Tests
+  1884/8236 green; payment unit 258/1085; payment integration 39/269;
+  Security 255/823; vite build; composer audit clean; the MySQL lane
+  stayed env-gated locally (CI is the MySQL evidence, as always).
+- **Financial release gate:** RR-05 CLOSED, RR-06 CLOSED, P2 register
+  explicit — the Asset–S3 Distributed Consistency audit may begin from
+  `df3b12e` (plus this documentation commit) as the new baseline.
