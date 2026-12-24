@@ -6,6 +6,7 @@ namespace Tests\Support\Asset;
 
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetUploadSession;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * In-memory fake for the asset_upload_sessions repository (integration lane).
@@ -51,6 +52,19 @@ final class FakeUploadSessionRepository implements AssetUploadSessionRepositoryI
         $this->rows[$id] = $session;
     }
 
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetUploadSession $next): bool
+    {
+        $current = $this->rows[$id] ?? null;
+
+        if ($current === null || $current->status !== $expected) {
+            return false; // CAS lost: row vanished or moved concurrently.
+        }
+
+        $this->rows[$id] = $next;
+
+        return true;
+    }
+
     public function findById(int $id): ?AssetUploadSession
     {
         return $this->rows[$id] ?? null;
@@ -73,6 +87,12 @@ final class FakeUploadSessionRepository implements AssetUploadSessionRepositoryI
         usort($active, static fn (AssetUploadSession $a, AssetUploadSession $b): int => ($b->id ?? 0) <=> ($a->id ?? 0));
 
         return $active;
+    }
+
+    /** Test-support hook: drop one row outright (purge simulation). */
+    public function purgeOne(int $id): void
+    {
+        unset($this->rows[$id]);
     }
 
     public function purgeExpired(string $olderThanDatetime): int

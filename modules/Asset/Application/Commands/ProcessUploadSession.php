@@ -27,6 +27,7 @@ use Modules\Asset\Domain\Events\AssetValidationPassed;
 use Modules\Asset\Domain\Exceptions\AssetNotFound;
 use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
+use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Domain\ValueObjects\ScanSubject;
@@ -43,6 +44,15 @@ use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
  * every stage transition — that is what makes "asset never `ready` before
  * scan completes" auditable (STR-006): the ready transition is only written
  * AFTER a passed asset_scan_results row exists.
+ *
+ * Atomicity + fencing (AST-DC-02): every machine stage advances BOTH rows
+ * (session + mirrored version) inside ONE transaction through
+ * compare-and-set repository writes — a crash between the two writes can no
+ * longer wedge the machine (the old non-atomic pair could leave
+ * session=quarantined/version=uploaded and a re-run would fail the invalid
+ * version edge forever), and two concurrent `asset:process-queue` workers
+ * can no longer double-insert scan rows or double-promote: the second
+ * worker loses the CAS and surfaces a typed UploadTransitionConflict.
  *
  * Ordering note (storage vs DB): the promotion COPY of bytes to the final
  * key happens BEFORE the ready-status transaction. If the DB write then
@@ -77,10 +87,11 @@ final class ProcessUploadSession
      * the command walks the REMAINING machine stages only (queue-worker
      * friendly for owner deployments with a real AV; see class docblock).
      *
-     * @throws AuthorizationDeniedException actor lacks assets.upload / IDOR
-     * @throws AssetNotFound                session/version does not exist
-     * @throws InvalidUploadState           session terminal or not processable
-     * @throws AssetRejected                terminal rejection (scan/content)
+     * @throws AuthorizationDeniedException  actor lacks assets.upload / IDOR
+     * @throws AssetNotFound                  session/version does not exist
+     * @throws InvalidUploadState             session terminal/not processable, or expired
+     * @throws UploadTransitionConflict       a concurrent worker advanced the rows
+     * @throws AssetRejected                  terminal rejection (scan/content)
      *
      * @return AssetUploadSession stored session at its reached state
      */
@@ -112,14 +123,12 @@ final class ProcessUploadSession
 
         // ---- uploaded -> quarantined (seal the quarantine window) ----------
         if ($session->status === UploadStatus::UPLOADED) {
-            $session = $this->advance($session, UploadStatus::QUARANTINED);
-            $version = $this->advanceVersion($version, UploadStatus::QUARANTINED);
+            [$session, $version] = $this->advancePair($session, $version, UploadStatus::QUARANTINED);
         }
 
         // ---- quarantined -> scanning (inspection stage begins) ------------
         if ($session->status === UploadStatus::QUARANTINED) {
-            $session = $this->advance($session, UploadStatus::SCANNING);
-            $version = $this->advanceVersion($version, UploadStatus::SCANNING);
+            [$session, $version] = $this->advancePair($session, $version, UploadStatus::SCANNING);
         }
 
         // ---- STR-006: run the scanner seam and RECORD the outcome -----------
@@ -148,8 +157,7 @@ final class ProcessUploadSession
             }
 
             // scanning -> validated (inspection passed; facts recorded).
-            $session = $this->advance($session, UploadStatus::VALIDATED);
-            $version = $this->advanceVersion($version, UploadStatus::VALIDATED);
+            [$session, $version] = $this->advancePair($session, $version, UploadStatus::VALIDATED);
         }
 
         // ---- STR-004 validated stage: integrity/metadata gate -------------
@@ -178,6 +186,12 @@ final class ProcessUploadSession
      * Promotion (STR-002/STR-007): mint a fresh server-generated FINAL key,
      * copy the bytes out of quarantine into it, then commit the ready
      * transition + event + audit in one DB transaction.
+     *
+     * The ready writes are CAS-fenced (AST-DC-02): a concurrent worker that
+     * already promoted this version loses NOTHING here — its stale writes
+     * refuse, and a typed UploadTransitionConflict rolls the whole
+     * promotion transaction back (no second final key, no overwritten
+     * promotion, STR-007 intact).
      */
     private function promote(
         AssetUploadSession $session,
@@ -216,12 +230,20 @@ final class ProcessUploadSession
                 sizeBytes: $content->sizeBytes ?? (int) $version->sizeBytes,
                 encryption: null,
             );
-            $this->versions->update($promoted);
+
+            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $promoted)) {
+                throw $this->versionConflict((int) $version->id, $version->status);
+            }
 
             $this->assets->update($asset->withCurrentVersion((int) $version->id));
 
-            $session = $session->withStatus(UploadStatus::READY);
-            $this->sessions->update($session);
+            $readySession = $session->withStatus(UploadStatus::READY);
+
+            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $readySession)) {
+                throw $this->sessionConflict((int) $session->id, $session->status);
+            }
+
+            $session = $readySession;
 
             // Outbox event + audit share the promotion transaction (invariant 15).
             $this->outbox->append(new AssetValidationPassed(
@@ -256,6 +278,9 @@ final class ProcessUploadSession
     /**
      * Terminal rejection writer (scanning/validated -> rejected on the
      * session, mirrored on the version). Recorded — never publishable.
+     * Both writes are CAS-fenced (AST-DC-02): a concurrent worker that
+     * already moved the rows makes this rejection refuse loudly instead of
+     * overwriting the concurrent transition.
      */
     private function reject(AssetUploadSession $session, AssetVersion $version, string $reason): void
     {
@@ -263,8 +288,17 @@ final class ProcessUploadSession
         $db->transBegin();
 
         try {
-            $this->versions->update($version->withStatus(UploadStatus::REJECTED));
-            $this->sessions->update($session->withStatus(UploadStatus::REJECTED, $reason));
+            $rejectedVersion = $version->withStatus(UploadStatus::REJECTED);
+
+            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $rejectedVersion)) {
+                throw $this->versionConflict((int) $version->id, $version->status);
+            }
+
+            $rejectedSession = $session->withStatus(UploadStatus::REJECTED, $reason);
+
+            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $rejectedSession)) {
+                throw $this->sessionConflict((int) $session->id, $session->status);
+            }
 
             $this->audit->record(
                 'asset.rejected',
@@ -282,38 +316,66 @@ final class ProcessUploadSession
     }
 
     /**
-     * Guarded session transition (persisted immediately — every machine
-     * stage is durably recorded).
+     * Atomically advance BOTH machine rows (session + mirrored version) with
+     * compare-and-set fencing (AST-DC-02): one transaction, one
+     * expected-status guard per row. A crash mid-pair can no longer wedge
+     * the machine (both rows move together or neither), and a concurrent
+     * worker loses the CAS loudly.
+     *
+     * @return array{0: AssetUploadSession, 1: AssetVersion}
      */
-    private function advance(AssetUploadSession $session, UploadStatus $to): AssetUploadSession
+    private function advancePair(AssetUploadSession $session, AssetVersion $version, UploadStatus $to): array
     {
         try {
             TransitionGuard::assert($session->status, $to, UploadTransitions::MAP, 'asset upload session');
-        } catch (\Common\State\InvalidTransitionException $exception) {
-            throw InvalidUploadState::fromTransitionFailure($exception);
-        }
-
-        $next = $session->withStatus($to);
-        $this->sessions->update($next);
-
-        return $next;
-    }
-
-    /**
-     * Guarded version transition (mirror of the session machine on the
-     * version row from `uploaded` onward).
-     */
-    private function advanceVersion(AssetVersion $version, UploadStatus $to): AssetVersion
-    {
-        try {
             TransitionGuard::assert($version->status, $to, UploadTransitions::MAP, 'asset version');
         } catch (\Common\State\InvalidTransitionException $exception) {
             throw InvalidUploadState::fromTransitionFailure($exception);
         }
 
-        $next = $version->withStatus($to);
-        $this->versions->update($next);
+        $db = db_connect();
+        $db->transBegin();
 
-        return $next;
+        try {
+            $nextSession = $session->withStatus($to);
+
+            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $nextSession)) {
+                throw $this->sessionConflict((int) $session->id, $session->status);
+            }
+
+            $nextVersion = $version->withStatus($to);
+
+            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $nextVersion)) {
+                throw $this->versionConflict((int) $version->id, $version->status);
+            }
+
+            $db->transCommit();
+
+            return [$nextSession, $nextVersion];
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+
+            throw $exception;
+        }
+    }
+
+    /** Distinguish vanished vs concurrently-moved for the conflict message. */
+    private function sessionConflict(int $sessionId, UploadStatus $expected): UploadTransitionConflict
+    {
+        $current = $this->sessions->findById($sessionId);
+
+        return $current === null
+            ? UploadTransitionConflict::sessionRowVanished($sessionId)
+            : UploadTransitionConflict::sessionRowMoved($sessionId, $expected->value, $current->status->value);
+    }
+
+    /** Distinguish vanished vs concurrently-moved for the conflict message. */
+    private function versionConflict(int $versionId, UploadStatus $expected): UploadTransitionConflict
+    {
+        $current = $this->versions->findById($versionId);
+
+        return $current === null
+            ? UploadTransitionConflict::versionRowVanished($versionId)
+            : UploadTransitionConflict::versionRowMoved($versionId, $expected->value, $current->status->value);
     }
 }

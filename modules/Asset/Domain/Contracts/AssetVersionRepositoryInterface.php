@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Asset\Domain\Contracts;
 
 use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * Repository contract for the `asset_versions` table (PRD §10.2).
@@ -64,4 +65,11 @@ interface AssetVersionRepositoryInterface
      * (1 for a fresh asset; max(version_no)+1 otherwise — STR-007).
      */
     public function nextVersionNumberFor(int $assetId): int;
+
+    /**
+     * AST-DC-02: compare-and-set update — the full row is written ONLY
+     * while the row still carries the expected status. False = a
+     * concurrent worker advanced the version row; re-read before retry.
+     */
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetVersion $next): bool;
 }

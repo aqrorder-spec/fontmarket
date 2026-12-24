@@ -6,6 +6,7 @@ namespace Tests\Support\Delivery;
 
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * Scripted Asset version reads for the Delivery unit lane (STR-008):
@@ -43,6 +44,11 @@ final class FakeAssetVersionRepository implements AssetVersionRepositoryInterfac
     public function update(AssetVersion $version): void
     {
         // No-op stub (not consumed by the Delivery lane).
+    }
+
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetVersion $next): bool
+    {
+        return false; // No-op stub (not consumed by the Delivery lane).
     }
 
     public function findById(int $id): ?AssetVersion

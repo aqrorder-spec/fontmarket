@@ -6,6 +6,7 @@ namespace Modules\Asset\Infrastructure\Repositories;
 
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Enums\UploadStatus;
 use Modules\Asset\Infrastructure\Models\AssetVersionsModel;
 
 /**
@@ -39,6 +40,19 @@ final class AssetVersionRepository implements AssetVersionRepositoryInterface
         $id = $version->id ?? throw new \InvalidArgumentException('Cannot update a version without an id.');
 
         $this->model->update($id, $version->toRow());
+    }
+
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetVersion $next): bool
+    {
+        // AST-DC-02 CAS: the full-row UPDATE carries the expected status in
+        // the WHERE — a version raced past the expected state by a
+        // concurrent worker moves NOTHING and returns false.
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('status', $expected->value)
+            ->update($next->toRow());
+
+        return $this->model->db()->affectedRows() === 1;
     }
 
     public function findById(int $id): ?AssetVersion

@@ -39,6 +39,19 @@ final class AssetUploadSessionRepository implements AssetUploadSessionRepository
         $this->model->update($id, $session->toRow());
     }
 
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetUploadSession $next): bool
+    {
+        // AST-DC-02/08 CAS: the full-row UPDATE carries the expected status
+        // in the WHERE — a row raced past the expected state by a
+        // concurrent writer (or purged) moves NOTHING and returns false.
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('status', $expected->value)
+            ->update($next->toRow());
+
+        return $this->model->db()->affectedRows() === 1;
+    }
+
     public function findById(int $id): ?AssetUploadSession
     {
         $row = $this->model->builder()

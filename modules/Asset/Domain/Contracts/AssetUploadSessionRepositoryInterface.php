@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Asset\Domain\Contracts;
 
 use Modules\Asset\Domain\Entities\AssetUploadSession;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * Repository contract for the `asset_upload_sessions` table (PRD §10.2).
@@ -41,4 +42,12 @@ interface AssetUploadSessionRepositoryInterface
      * (real direct-to-storage multipart cleanup lands with the S3 adapter).
      */
     public function purgeExpired(string $olderThanDatetime): int;
+
+    /**
+     * AST-DC-02/08: compare-and-set update — the full row is written ONLY
+     * while the row still carries the expected status (affected-rows === 1).
+     * False = the row moved concurrently (another worker advanced it, or it
+     * was purged) — the caller must re-read and must NOT retry blindly.
+     */
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetUploadSession $next): bool;
 }

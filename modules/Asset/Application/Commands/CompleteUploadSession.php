@@ -24,6 +24,7 @@ use Modules\Asset\Domain\Events\AssetUploaded;
 use Modules\Asset\Domain\Exceptions\AssetNotFound;
 use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
+use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
@@ -50,9 +51,12 @@ use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
  *
  * Retry semantics: a session stuck in `uploading` (e.g. a previous attempt
  * died mid-flight) may be completed again — the staging key is not a
- * version key, so re-staging it is safe. The quarantined -> scanning ->
- * validated -> ready tail is driven by ProcessUploadSession (STR-006:
- * nothing here makes the version usable).
+ * version key, so re-staging it is safe. An EXPIRED session is refused
+ * up front (AST-DC-08: the TTL contract is enforced on the write path,
+ * not only by the purge seam — the row is left untouched as purge
+ * material). The quarantined -> scanning -> validated -> ready tail is
+ * driven by ProcessUploadSession (STR-006: nothing here makes the version
+ * usable).
  *
  * @covers STR-002 STR-004 STR-006 STR-007
  */
@@ -76,8 +80,9 @@ final class CompleteUploadSession
      *
      * @throws AuthorizationDeniedException actor lacks assets.upload / IDOR
      * @throws AssetNotFound                session does not exist for the actor
-     * @throws InvalidUploadState          session not in a completable state
-     * @throws AssetRejected               transport gate failed (size/checksum)
+     * @throws InvalidUploadState           session expired (AST-DC-08) or not in a completable state
+     * @throws UploadTransitionConflict     the session moved/vanished concurrently (AST-DC-08 CAS)
+     * @throws AssetRejected                transport gate failed (size/checksum)
      *
      * @return AssetUploadSession stored session in `uploaded`
      */
@@ -91,11 +96,26 @@ final class CompleteUploadSession
         $session = $this->sessions->findByIdForOwner($sessionId, (int) $actor->userId)
             ?? throw AssetNotFound::forUploadSession($sessionId);
 
+        // ---- AST-DC-08: the TTL window is CLOSED — refuse up front. -------
+        // Expired pre-completion rows are purge material; a refusal never
+        // mutates them. The buyer/creator starts a NEW session.
+        $now = $this->clock->nowString();
+
+        if ($session->expiresAt !== '' && $session->expiresAt < $now) {
+            throw InvalidUploadState::sessionExpired($session->expiresAt, $now);
+        }
+
         // ---- initiated -> uploading (bytes incoming; retry-tolerant) ------
         if ($session->status !== UploadStatus::UPLOADING) {
             $this->assertTransition($session, UploadStatus::UPLOADING);
-            $session = $session->withStatus(UploadStatus::UPLOADING);
-            $this->sessions->update($session);
+
+            $uploading = $session->withStatus(UploadStatus::UPLOADING);
+
+            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $uploading)) {
+                throw $this->sessionConflict((int) $session->id, $session->status);
+            }
+
+            $session = $uploading;
         }
 
         // ---- Stage the bytes at the server-generated quarantine key -------
@@ -142,10 +162,19 @@ final class CompleteUploadSession
                 storageBucket: $this->storage->bucketName(),
             ));
 
-            $session = $session
+            // AST-DC-08 CAS: the session row must STILL be in `uploading` at
+            // commit time — a purge that deleted the row mid-complete (or a
+            // concurrent completion) makes this refuse loudly, rolling the
+            // version insert back instead of committing an anchor-less row.
+            $uploaded = $session
                 ->withProduced(assetId: (int) $asset->id, versionId: (int) $version->id)
                 ->withStatus(UploadStatus::UPLOADED);
-            $this->sessions->update($session);
+
+            if (! $this->sessions->updateWhenStatus((int) $session->id, UploadStatus::UPLOADING, $uploaded)) {
+                throw $this->sessionConflict((int) $session->id, UploadStatus::UPLOADING);
+            }
+
+            $session = $uploaded;
 
             // Outbox event + audit share the completion transaction (invariant 15).
             $this->outbox->append(new AssetUploaded(
@@ -200,6 +229,8 @@ final class CompleteUploadSession
     /**
      * `uploading -> failed` fail path with the recorded outcome reason
      * (STR-004: invalid size/checksum can never reach published state).
+     * The write is CAS-fenced (AST-DC-08): a vanished/moved row refuses
+     * loudly instead of silently writing nothing.
      *
      * @param list<string> $violations
      */
@@ -208,7 +239,10 @@ final class CompleteUploadSession
         $this->assertTransition($session, UploadStatus::FAILED);
 
         $failed = $session->withStatus(UploadStatus::FAILED, implode('; ', $violations));
-        $this->sessions->update($failed);
+
+        if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $failed)) {
+            throw $this->sessionConflict((int) $session->id, $session->status);
+        }
 
         $this->audit->record(
             'asset.upload_failed',
@@ -218,6 +252,16 @@ final class CompleteUploadSession
         );
 
         throw AssetRejected::atTransport($violations);
+    }
+
+    /** Distinguish vanished vs concurrently-moved for the conflict message. */
+    private function sessionConflict(int $sessionId, UploadStatus $expected): UploadTransitionConflict
+    {
+        $current = $this->sessions->findById($sessionId);
+
+        return $current === null
+            ? UploadTransitionConflict::sessionRowVanished($sessionId)
+            : UploadTransitionConflict::sessionRowMoved($sessionId, $expected->value, $current->status->value);
     }
 
     /**

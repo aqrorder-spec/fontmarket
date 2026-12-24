@@ -6,6 +6,7 @@ namespace Tests\Support\Asset;
 
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * ERN-1 instrumentation: wraps ANY version repository (the real SQL one
@@ -51,6 +52,13 @@ final class CountingAssetVersionRepository implements AssetVersionRepositoryInte
     {
         $this->tap(__FUNCTION__);
         $this->inner->update($version);
+    }
+
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetVersion $next): bool
+    {
+        $this->tap(__FUNCTION__);
+
+        return $this->inner->updateWhenStatus($id, $expected, $next);
     }
 
     public function findById(int $id): ?AssetVersion

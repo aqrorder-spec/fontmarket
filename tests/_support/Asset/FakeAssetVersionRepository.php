@@ -6,6 +6,7 @@ namespace Tests\Support\Asset;
 
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetVersion;
+use Modules\Asset\Domain\Enums\UploadStatus;
 
 /**
  * In-memory fake for the asset_versions repository (integration lane).
@@ -64,6 +65,19 @@ final class FakeAssetVersionRepository implements AssetVersionRepositoryInterfac
     {
         $id = $version->id ?? throw new \InvalidArgumentException('Cannot update without an id.');
         $this->rows[$id] = $version;
+    }
+
+    public function updateWhenStatus(int $id, UploadStatus $expected, AssetVersion $next): bool
+    {
+        $current = $this->rows[$id] ?? null;
+
+        if ($current === null || $current->status !== $expected) {
+            return false; // CAS lost: row vanished or moved concurrently.
+        }
+
+        $this->rows[$id] = $next;
+
+        return true;
     }
 
     public function findById(int $id): ?AssetVersion

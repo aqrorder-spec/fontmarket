@@ -28,4 +28,18 @@ final class InvalidUploadState extends RuntimeException
             previous: $exception,
         );
     }
+
+    /**
+     * AST-DC-08: the session's TTL window is closed — completion must fail
+     * closed (the row is left untouched: expired pre-completion rows are
+     * `asset:purge-sessions` material, never mutated by a refusal).
+     */
+    public static function sessionExpired(string $expiresAt, string $now): self
+    {
+        return new self(sprintf(
+            'Upload session expired at "%s" (checked at "%s") — start a new upload session (STR-005 TTL).',
+            $expiresAt,
+            $now,
+        ));
+    }
 }
