@@ -1036,10 +1036,16 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R13-0000000001');
 
         $refundRef = 'RF-' . $this->opaque22('r13');
-        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
-            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+
+        // The seeded retry metadata is captured ONCE — the assertions compare
+        // against the EXACT seeded values, never a recomputed wall clock that
+        // drifts a second or two while the child processes run.
+        $seededFirstRequestAt = date('Y-m-d H:i:s', time() - 3600);
+
+        $refundId = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => $seededFirstRequestAt,
             'retry_attempts'            => 1,
-            'last_attempt_at'           => date('Y-m-d H:i:s', time() - 3600),
+            'last_attempt_at'           => $seededFirstRequestAt,
         ]);
 
         $movementId = 'RFK-' . strtoupper(substr(sha1('refund-' . $refundRef), 0, 17));
@@ -1138,7 +1144,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertNull($afterA['retry_lease_token'], 'The lease remains NULL — A never re-claimed or fabricated one.');
         $this->assertSame($preA['retry_attempts'], $afterA['retry_attempts'], 'A never stomped the attempt counter.');
         $this->assertSame($preA['last_attempt_at'], $afterA['last_attempt_at'], 'A never stomped the last-attempt stamp.');
-        $this->assertSame(date('Y-m-d H:i:s', time() - 3600), $afterA['first_provider_request_at'], 'The write-once anchor never moved.');
+        $this->assertSame($seededFirstRequestAt, $afterA['first_provider_request_at'], 'The write-once anchor never moved.');
 
         // (7) No terminal finalization side effect from A: no finance
         // event, no terminal audit, no order refund mutation. Only B's
