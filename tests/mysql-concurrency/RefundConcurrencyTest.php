@@ -1162,12 +1162,18 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
 
         // (8) The CANONICAL valid path still converges the same operation
         // under its own identity controls: a FRESH claim (worker C, no
-        // stale token) GET-verifies the anchored movement and finalizes.
+        // stale token) GET-verifies the anchored movement and finalizes —
+        // the resource carries the operation's OWN amount/currency/capture
+        // identity (the R9 resource-scripting pattern).
         $c = $this->spawnChild('retry-refund', [
-            'refundRef'          => $refundRef,
-            'resourceCustomId'   => $refundRef,
-            'resourceStatus'     => 'processed',
-            'resourceRawStatus'  => 'COMPLETED',
+            'refundRef'              => $refundRef,
+            'resourceProviderRefundId' => $movementId,
+            'resourceCustomId'       => $refundRef,
+            'resourceCaptureId'      => 'ftxn-RX',
+            'resourceAmount'        => 2500,
+            'resourceCurrency'      => 'USD',
+            'resourceStatus'        => 'processed',
+            'resourceRawStatus'     => 'COMPLETED',
         ]);
 
         $outC = $this->awaitChild($c, 'R13 worker C canonical convergence');
