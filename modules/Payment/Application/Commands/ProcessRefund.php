@@ -20,6 +20,7 @@ use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\OrderNotPayable;
 use Modules\Payment\Domain\Exceptions\RefundNotPossible;
+use Modules\Payment\Domain\Exceptions\RetryClaimStale;
 use Throwable;
 use Common\Tx\AtomicTransaction;
 
@@ -75,6 +76,30 @@ use Common\Tx\AtomicTransaction;
  * itself is Finance module territory (wave 5) — Finance derives it from
  * the finance.refund_processed event payload; no module writes
  * another module's tables.
+ *
+ * P2-RR-07 (financial P2 follow-up, 2026-12-25; docs/plans/
+ * 2026-12-25-financial-p2-rr07-rr09-remediation.md; ADR-0036): the
+ * initial attempt now shares the retry lane's LOCAL ownership contract —
+ * the reservation AND its initial lease identity (the SAME
+ * RetryRefundOperation::LEASE_TTL_MINUTES TTL, the same opaque token
+ * shape) commit inside the ONE reservation boundary, so no phase exists
+ * where the reservation is visible but unowned; a retry worker meeting
+ * that live initial lease answers typed already-in-progress with NO
+ * provider call. The initial provider request ID is the SAME deterministic
+ * key a retry derives (refund- + refundRef). Lease lifecycle: the
+ * provider HTTP timeout (PayPal transport: connect 5 s / read 20 s) is
+ * far inside the 15-minute TTL, so a request cannot legitimately outlive
+ * the lease — ownership is not renewed; an expired initial lease is
+ * reclaimable with a FRESH token and the late worker is fenced by the
+ * finalizer's strict token equality (typed RetryClaimStale -> the honest
+ * committed-state answer below, zero mutation). A PHP death between the
+ * claim commit and the provider call leaves the lease to expire by TTL
+ * (the retry lane reclaims); the write-once first_provider_request_at
+ * never extends. On an ambiguous transport failure ONLY the attempt's
+ * OWN token releases (releaseLeaseIfOwned CAS — a newer owner's token is
+ * never cleared); a converging webhook remains independent of the lease
+ * and its terminal state answers the initial worker's settle as the
+ * canonical idempotent no-op.
  *
  * @covers PAY-007
  */
@@ -161,9 +186,19 @@ final class ProcessRefund
             firstProviderRequestAt: $this->clock->nowString(),
         );
 
+        // (3b) P2-RR-07: the initial lease identity — generated BEFORE the
+        // boundary so the reservation row and its OWNING claim commit as
+        // ONE phase (the SAME TTL constant the retry lane claims under —
+        // one ownership contract, never a second lease implementation).
+        $leaseToken     = 'LEASE-' . OpaqueId::generate();
+        $now            = $this->clock->nowString();
+        $leaseExpiresAt = (new \DateTimeImmutable($now))
+            ->modify(sprintf('+%d minutes', RetryRefundOperation::LEASE_TTL_MINUTES))
+            ->format('Y-m-d H:i:s');
+
         $refundId = AtomicTransaction::run(
             'refunds#' . $refund->refundRef,
-            function () use ($refund, $actorUserId, $orderId, $amountMinor, $transaction, $paidTotalMinor): int {
+            function () use ($refund, $actorUserId, $orderId, $amountMinor, $transaction, $paidTotalMinor, $leaseToken, $now, $leaseExpiresAt): int {
                 // The cap anchor: the payment transaction row, locked.
                 $locked = $this->transactions->lockForUpdate((int) $transaction->id);
 
@@ -184,6 +219,22 @@ final class ProcessRefund
                 }
 
                 $insertedId = $this->refunds->insert($refund);
+
+                // P2-RR-07 §2.3 #4/#5: the reservation and the initial lease
+                // identity are ONE atomic phase — the deterministic operation
+                // identity (refundRef-derived key, unchanged) and the
+                // write-once first_provider_request_at ride the row (the
+                // metadata write re-persists the SAME write-once value and
+                // the SAME initial attempt count; only the lease columns
+                // are new).
+                $this->refunds->updateRetryMetadata(
+                    $insertedId,
+                    $refund->firstProviderRequestAt,
+                    1,
+                    $now,
+                    $leaseToken,
+                    $leaseExpiresAt,
+                );
 
                 $this->audit->record(
                     'finance.refund_requested',
@@ -228,6 +279,15 @@ final class ProcessRefund
             // provider's retention window the refund-resource lookup /
             // manual reconciliation take over — never a NEW operation for
             // a lost response.
+            //
+            // P2-RR-07 §2.3 #9: the lease releases ONLY through the
+            // token-guarded CAS below (a newer owner's token is never
+            // cleared; a failed CAS leaves the lease to its TTL) so a
+            // later retry can claim the operation again — the
+            // write-once first_provider_request_at and the reservation
+            // are untouched.
+            $this->releaseLease($refundId, $leaseToken);
+
             throw GatewayUnavailable::forFailure($this->gateway->provider(), $failure->getMessage());
         }
 
@@ -237,7 +297,18 @@ final class ProcessRefund
         // the order mutation, the outbox event, the audit row, and the
         // idempotent no-op when a CONVERGING webhook closed the row while
         // our provider call was in flight.
-        return $this->settle($refundId, $refund, $transaction->id, $result->refundId, $result->status);
+        //
+        // P2-RR-07 §2.3 #8/#10: the initial attempt's OWNING lease token
+        // rides the same finalization the retry workers use — the
+        // finalizer's strict-equality fence (stored-NULL included) now
+        // protects the initial lane too. A fenced late worker (its initial
+        // lease expired and was reclaimed) answers the canonical committed
+        // state with ZERO mutation below.
+        try {
+            return $this->settle($refundId, $refund, $transaction->id, $leaseToken, $result->refundId, $result->status);
+        } catch (RetryClaimStale $stale) {
+            return $this->answerFencedInitialAttempt($refund, $stale);
+        }
     }
 
     /**
@@ -252,6 +323,7 @@ final class ProcessRefund
         int $refundId,
         Refund $refund,
         int $paymentTransactionId,
+        string $leaseToken,
         string $providerRefundId,
         string $gatewayStatus,
     ): RefundView {
@@ -265,6 +337,7 @@ final class ProcessRefund
                 paymentTransactionId: $paymentTransactionId,
                 providerRefundId: $providerRefundId,
                 to: RefundStatus::REQUESTED,
+                leaseToken: $leaseToken,
                 origin: 'manual',
             ));
         }
@@ -280,7 +353,65 @@ final class ProcessRefund
             paymentTransactionId: $paymentTransactionId,
             providerRefundId: $providerRefundId,
             to: $to,
+            leaseToken: $leaseToken,
             origin: 'manual',
         ));
+    }
+
+    /**
+     * P2-RR-07: the fenced LATE initial worker — its initial lease expired
+     * and a NEWER claimant owns the open row (a converging webhook answers
+     * the committed terminal view inside the finalizer's own idempotent
+     * no-op and never reaches the fence; a webhook-approved open row the
+     * webhook's finalizer already de-leased refuses here honestly). The
+     * stale worker mutates NOTHING — no lease release with its stale
+     * token, no status, no movement, no order, no audit, no outbox — and
+     * the answer is the canonical row's committed state (terminal or
+     * still-open alike: the operator's retry lane owns the convergence).
+     */
+    private function answerFencedInitialAttempt(Refund $refund, RetryClaimStale $stale): RefundView
+    {
+        $canonical = $this->refunds->findByReference($refund->refundRef);
+
+        if ($canonical === null) {
+            throw $stale;
+        }
+
+        log_message(
+            'error',
+            '[payment] the initial refund worker for {ref} was fenced ({msg}) — answering the committed open state; zero mutation from the stale worker.',
+            ['ref' => $refund->refundRef, 'msg' => $stale->getMessage()],
+        );
+
+        return $this->viewOf($canonical);
+    }
+
+    private function viewOf(Refund $row): RefundView
+    {
+        return new RefundView(
+            refundId: (int) $row->id,
+            refundRef: $row->refundRef,
+            orderId: (int) $row->orderId,
+            amountMinor: $row->amountMinor,
+            currency: $row->currency,
+            status: $row->statusValue(),
+            processedAt: $row->processedAt,
+        );
+    }
+
+    /**
+     * The token-guarded CAS release (P2-RR-07 — mirrors the retry lane's
+     * releaseLease()): ONE short boundary whose conditional UPDATE matches
+     * the stored token; a stale token changes nothing (the newer owner's
+     * lease stands).
+     */
+    private function releaseLease(int $refundId, string $leaseToken): void
+    {
+        AtomicTransaction::run(
+            'refunds#' . $refundId,
+            function () use ($refundId, $leaseToken): void {
+                $this->refunds->releaseLeaseIfOwned($refundId, $leaseToken);
+            },
+        );
     }
 }

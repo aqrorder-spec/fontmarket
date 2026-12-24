@@ -348,6 +348,146 @@ final class ProcessRefundTest extends TestCase
 
         $this->assertSame('processed', $second->status);
     }
+
+    // ----------------------------------------------------------------
+    // P2-RR-07 — the initial attempt shares the retry lease ownership
+    // ----------------------------------------------------------------
+
+    private function commandWithGateway(\Modules\Payment\Domain\Contracts\PaymentGatewayInterface $gateway): ProcessRefund
+    {
+        return new ProcessRefund(
+            $this->orders,
+            $gateway,
+            $this->transactions,
+            $this->refunds,
+            new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                $this->transactions,
+                new \Tests\Support\Payment\InMemoryPaymentWebhookEventRepository(),
+                $this->refunds,
+                new \Tests\Support\Payment\InMemoryRefundRecoveryCaseRepository(),
+                $this->orderStatus,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(),
+            ),
+            $this->outbox,
+            $this->audit,
+            new FixedClock(),
+        );
+    }
+
+    public function testTheInitialAttemptCommitsTheReservationAndInitialLeaseAsOnePhase(): void
+    {
+        $gateway = new LeaseObservingGateway($this->refunds, 'RFK-INIT-LEASE', 'processed');
+
+        $view = $this->commandWithGateway($gateway)->handle(9, self::ORDER_ID, 1000, 'initial lease');
+
+        // The mid-provider-call observation: the reservation is ALREADY
+        // committed with its initial lease identity — no phase exists in
+        // which the reservation is visible but unowned (the RR-07 gap).
+        self::assertCount(1, $gateway->observedRows);
+        $midFlight = $gateway->observedRows[0];
+
+        self::assertSame('requested', $midFlight['status']);
+        self::assertNotNull($midFlight['retry_lease_token'], 'The reservation is visible with its initial lease — never unowned.');
+        self::assertStringStartsWith('LEASE-', (string) $midFlight['retry_lease_token']);
+        // FixedClock now + RetryRefundOperation::LEASE_TTL_MINUTES — the
+        // SAME TTL constant the retry lane claims under.
+        self::assertSame('2026-12-18 12:15:00', (string) $midFlight['retry_lease_expires_at'], 'The initial lease uses the retry lane TTL (one ownership contract).');
+        self::assertSame(1, $midFlight['retry_attempts'], 'The initial attempt counts as attempt 1.');
+        self::assertSame('2026-12-18 12:00:00', $midFlight['first_provider_request_at'], 'The write-once first-request anchor is committed with the reservation.');
+
+        // After the successful settlement the finalizer released the
+        // lease with the terminal outcome (the canonical release path).
+        $row = $this->refunds->findByReference($view->refundRef);
+
+        self::assertSame('processed', $row->statusValue());
+        self::assertNull($row->retryLeaseToken, 'The terminal settlement releases the initial lease exactly once.');
+        self::assertSame('2026-12-18 12:00:00', $row->firstProviderRequestAt, 'The first-request anchor never moves.');
+    }
+
+    public function testTheInitialProviderRequestIdIsTheDeterministicRetryKey(): void
+    {
+        $fake = new FakePaymentGateway();
+
+        $view = $this->commandWithGateway($fake)->handle(9, self::ORDER_ID, 1000, 'identity');
+
+        self::assertCount(1, $fake->refundCalls, 'Exactly one provider call for the initial attempt.');
+        self::assertSame('refund-' . $view->refundRef, $fake->refundCalls[0]['provider_request_id'], 'The initial attempt and any retry derive the SAME deterministic provider request id from the persisted refundRef.');
+        self::assertSame($view->refundRef, $fake->refundCalls[0]['refund_ref'], 'The provider correlation field is the persisted operation reference.');
+    }
+
+    public function testTransportFailureReleasesOnlyTheInitialLeaseAndFreezesTheAnchor(): void
+    {
+        try {
+            $this->commandWithGateway(new FailingRefundGateway())->handle(9, self::ORDER_ID, 1000, 'ambiguous');
+            $this->fail('The transport failure must surface.');
+        } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable) {
+        }
+
+        $open = $this->refunds->findOpenForTransaction($this->verifiedTransactionId);
+
+        self::assertCount(1, $open, 'The reservation stays OPEN (the ambiguous posture).');
+
+        $row = $open[0];
+
+        self::assertSame('requested', $row->statusValue());
+        self::assertNull($row->retryLeaseToken, 'The ambiguous failure releases ONLY the attempt\'s own lease (token-guarded CAS) so a later retry can claim the operation again.');
+        self::assertNull($row->retryLeaseExpiresAt);
+        self::assertSame(1, $row->retryAttempts, 'The attempt count keeps the initial attempt.');
+        self::assertSame('2026-12-18 12:00:00', $row->firstProviderRequestAt, 'The write-once first-request anchor survives the ambiguous failure untouched.');
+    }
+
+    public function testAnUnresolvedProviderAnswerAnchorsTheMovementAndReleasesTheLease(): void
+    {
+        $fake = new FakePaymentGateway();
+        $fake->scriptedRefundResult = new \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult(
+            refundId: 'RFK-UNRESOLVED-1',
+            status: 'unresolved',
+            rawStatus: 'PENDING-UNKNOWN',
+        );
+
+        $view = $this->commandWithGateway($fake)->handle(9, self::ORDER_ID, 1000, 'unresolved');
+
+        $row = $this->refunds->findByReference($view->refundRef);
+
+        self::assertSame('requested', $row->statusValue(), 'An unknown provider status is never a terminal guess.');
+        self::assertSame('RFK-UNRESOLVED-1', $row->providerRefundId, 'The unresolved posture anchors the movement id for the recovery lane.');
+        self::assertNull($row->retryLeaseToken, 'The unresolved attempt releases its lease with the recorded (non-terminal) outcome.');
+        self::assertSame('2026-12-18 12:00:00', $row->firstProviderRequestAt, 'The write-once anchor is never reset by the unresolved posture.');
+    }
+
+    public function testALateInitialWorkerFencedByANewerClaimMutatesNothing(): void
+    {
+        // The initial lease expires and a NEWER worker reclaims mid-flight
+        // (the gateway double simulates the reclaim between the initial
+        // claim and the provider answer). The late initial worker must be
+        // fenced: zero mutation of the newer owner's lease/status/movement,
+        // no order mutation, no outbox event, no terminal audit — the honest
+        // answer is the canonical open row (the retry lane owns convergence).
+        $gateway = new LeaseObservingGateway($this->refunds, 'RFK-LATE-1', 'processed');
+        $gateway->overwriteLeaseOnCall = ['token' => 'LEASE-NEWER-CLAIM-1', 'expiresAt' => '2026-12-18 12:30:00'];
+
+        $view = $this->commandWithGateway($gateway)->handle(9, self::ORDER_ID, 1000, 'late initial');
+
+        self::assertSame('requested', $view->status, 'The fenced late worker answers the canonical open state, never a fabricated terminal view.');
+
+        $row = $this->refunds->findByReference($view->refundRef);
+
+        self::assertSame('requested', $row->statusValue(), 'The fenced worker never mutates the refund status.');
+        self::assertSame('LEASE-NEWER-CLAIM-1', $row->retryLeaseToken, 'The newer owner\'s lease stands — the stale worker never released, overwrote, or cleared it.');
+        self::assertSame('2026-12-18 12:30:00', $row->retryLeaseExpiresAt);
+        self::assertNull($row->providerRefundId, 'No movement is recorded from the fenced worker.');
+        self::assertSame('2026-12-18 12:00:00', $row->firstProviderRequestAt);
+
+        // Zero order mutation / outbox / terminal audit from the fenced worker.
+        self::assertSame([], $this->orderStatus->calls, 'No order mutation from the fenced stale worker.');
+        self::assertSame([], $this->outbox->events, 'No outbox event from the fenced stale worker.');
+
+        foreach ($this->audit->records as $record) {
+            self::assertNotSame('finance.refund_processed', $record['action'], 'No terminal audit from the fenced stale worker.');
+        }
+    }
 }
 
 /**
@@ -379,6 +519,87 @@ final class FailingRefundGateway implements \Modules\Payment\Domain\Contracts\Pa
     public function refund(\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult
     {
         throw new \RuntimeException('provider refund transport failed (ambiguous)');
+    }
+
+    public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function statusFor(string $providerReference): ?\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        return null;
+    }
+}
+
+/**
+ * P2-RR-07 lane double: a gateway that OBSERVES the refund row's state
+ * at provider-call time (the reservation + initial lease must already be
+ * committed as ONE phase) and can simulate the lease being RECLAIMED by
+ * a newer worker between the initial claim and the provider answer (the
+ * fenced late-initial-worker race).
+ */
+final class LeaseObservingGateway implements \Modules\Payment\Domain\Contracts\PaymentGatewayInterface
+{
+    /** @var list<array<string, mixed>> the refund row state observed at provider-call time */
+    public array $observedRows = [];
+
+    /** Optional mid-call reclaim simulation: ['token' => ..., 'expiresAt' => ...] written onto the row. */
+    public ?array $overwriteLeaseOnCall = null;
+
+    public function __construct(
+        private readonly \Tests\Support\Payment\InMemoryRefundRepository $refunds,
+        private readonly string $movementId,
+        private readonly string $status,
+    ) {
+    }
+
+    public function provider(): string
+    {
+        return 'fake';
+    }
+
+    public function createPayment(\Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayResult
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function capture(string $providerReference, string $idempotencyKey): \Modules\Payment\Domain\Contracts\Gateway\PaymentGatewayStatus
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function verifyWebhook(\Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook $webhook): \Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent
+    {
+        throw new \LogicException('not used in this lane');
+    }
+
+    public function refund(\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest $request): \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult
+    {
+        $row = $this->refunds->findByReference($request->refundRef);
+
+        if ($row !== null) {
+            $this->observedRows[] = $row->toArray();
+
+            if ($this->overwriteLeaseOnCall !== null) {
+                // The simulated reclaim: a NEWER worker's fresh token now
+                // owns the open row (the initial lease expired).
+                $this->refunds->updateRetryMetadata(
+                    (int) $row->id,
+                    $row->firstProviderRequestAt,
+                    $row->retryAttempts + 1,
+                    $row->lastAttemptAt,
+                    (string) $this->overwriteLeaseOnCall['token'],
+                    (string) $this->overwriteLeaseOnCall['expiresAt'],
+                );
+            }
+        }
+
+        return new \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult(
+            refundId: $this->movementId,
+            status: $this->status,
+            rawStatus: $this->status,
+        );
     }
 
     public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource

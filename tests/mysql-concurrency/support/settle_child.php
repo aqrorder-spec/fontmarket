@@ -479,6 +479,13 @@ try {
             $gateway->refundHoldMarker = isset($args['providerHoldMarker']) ? (string) $args['providerHoldMarker'] : null;
             $gateway->refundHoldMs = (int) ($args['providerHoldMs'] ?? 0);
 
+            // P2-RR-07 (M-R4): the lost-response posture for the INITIAL
+            // attempt — the scripted transport failure leaves the
+            // reservation open with its lease CAS-released.
+            if (! empty($args['failRefund'])) {
+                $gateway->failRefundCall = true;
+            }
+
             $refund = new \Modules\Payment\Application\Commands\ProcessRefund(
                 OrderSeamProvider::orderSnapshotQuery(),
                 $gateway,
@@ -530,6 +537,11 @@ try {
                     'mode'     => 'refund',
                     'status'   => 'unavailable',
                     'error'    => $unavailable->getMessage(),
+                    // P2-RR-07 (M-R4): the operation identity the FAILED
+                    // initial attempt actually carried — the parent asserts
+                    // the retry re-derives the SAME key.
+                    'providerRequestId' => $gateway->lastRefundRequest?->providerRequestId,
+                    'refundRef'         => $gateway->lastRefundRequest?->refundRef,
                 ], 1);
             }
         })(),
