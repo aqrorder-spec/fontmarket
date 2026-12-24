@@ -292,4 +292,43 @@ final class S3SigV4AdapterTest extends TestCase
 
         $this->assertTrue(true, 'Empty path release is a safe no-op.');
     }
+
+    // ----------------------------------------------------------------
+    // AST-DC-06: sizeBytes() — HEAD + content-length, no byte ferrying
+    // ----------------------------------------------------------------
+
+    public function testSizeBytesHeadsTheObjectAndReadsContentLength(): void
+    {
+        $this->transport->queueResponse(200, '', ['content-length' => '52428801']);
+
+        $this->assertSame(52428801, $this->adapter->sizeBytes('private-master/2Nn7wZscZ4kxJ2CcBMV3JK.otf'));
+        $this->assertSame('HEAD', $this->transport->requests()[0]['method'], 'The size probe is a HEAD — the object bytes are never ferried.');
+    }
+
+    public function testSizeBytesAnswersNullForAMissingObject(): void
+    {
+        $this->transport->queueResponse(404, '');
+
+        $this->assertNull($this->adapter->sizeBytes('private-master/2Nn7wZscZ4kxJ2CcBMV3JK.otf'));
+    }
+
+    public function testSizeBytesFailsClosedOnNon404Errors(): void
+    {
+        $this->transport->queueResponse(403, '');
+
+        $this->expectException(StorageAdapterException::class);
+
+        $this->adapter->sizeBytes('private-master/2Nn7wZscZ4kxJ2CcBMV3JK.otf');
+    }
+
+    public function testSizeBytesAnswersNullWhenContentLengthIsMissingOrMalformed(): void
+    {
+        $this->transport->queueResponse(200, '');
+
+        $this->assertNull($this->adapter->sizeBytes('private-master/2Nn7wZscZ4kxJ2CcBMV3JK.otf'), 'A missing content-length is indeterminate — null, never a guess.');
+
+        $this->transport->queueResponse(200, '', ['content-length' => 'not-a-number']);
+
+        $this->assertNull($this->adapter->sizeBytes('private-master/2Nn7wZscZ4kxJ2CcBMV3JK.otf'), 'A malformed content-length is indeterminate — null, never a guess.');
+    }
 }

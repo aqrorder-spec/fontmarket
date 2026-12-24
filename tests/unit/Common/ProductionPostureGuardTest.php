@@ -165,6 +165,99 @@ final class ProductionPostureGuardTest extends TestCase
      * spark-entry phase sees the env signal even before module
      * registration, and register() re-binds the real adapter classes.
      */
+    // ----------------------------------------------------------------
+    // AST-DC-05 (batch C): the plaintext S3 transport posture gate
+    // ----------------------------------------------------------------
+
+    public function testProductionWithS3OverPlaintextHttpIsAnUnacknowledgedViolation(): void
+    {
+        putenv('asset.storageAdapter=s3');
+        putenv('asset.scanner=clamd');
+        putenv('asset.s3.useHttp=1');
+        $_SERVER['asset.storageAdapter'] = 's3';
+        $_SERVER['asset.scanner'] = 'clamd';
+        $_SERVER['asset.s3.useHttp'] = '1';
+
+        try {
+            AssetServices::register();
+
+            try {
+                $this->guard->assert('production');
+                self::fail('A plaintext S3 transport posture must fail closed under production without acknowledgment.');
+            } catch (\RuntimeException $refused) {
+                self::assertStringContainsString('PLAINTEXT HTTP', $refused->getMessage());
+                self::assertStringContainsString('asset.s3.useHttp', $refused->getMessage());
+            }
+        } finally {
+            putenv('asset.storageAdapter');
+            putenv('asset.scanner');
+            putenv('asset.s3.useHttp');
+            unset(
+                $_SERVER['asset.storageAdapter'], $_ENV['asset.storageAdapter'],
+                $_SERVER['asset.scanner'], $_ENV['asset.scanner'],
+                $_SERVER['asset.s3.useHttp'], $_ENV['asset.s3.useHttp'],
+            );
+        }
+    }
+
+    public function testProductionWithS3OverPlaintextHttpIsAcknowledgeableButLoud(): void
+    {
+        putenv('asset.storageAdapter=s3');
+        putenv('asset.scanner=clamd');
+        putenv('asset.s3.useHttp=1');
+        putenv(ProductionPostureGuard::ACK_ENV . '=1');
+        $_SERVER['asset.storageAdapter'] = 's3';
+        $_SERVER['asset.scanner'] = 'clamd';
+        $_SERVER['asset.s3.useHttp'] = '1';
+        $_SERVER[ProductionPostureGuard::ACK_ENV] = '1';
+
+        try {
+            AssetServices::register();
+
+            $violations = $this->guard->assert('production');
+
+            self::assertNotEmpty($violations, 'The plaintext posture is acknowledgeable but NEVER silent.');
+            self::assertStringContainsString('PLAINTEXT HTTP', implode('; ', $violations));
+        } finally {
+            putenv('asset.storageAdapter');
+            putenv('asset.scanner');
+            putenv('asset.s3.useHttp');
+            putenv(ProductionPostureGuard::ACK_ENV);
+            unset(
+                $_SERVER['asset.storageAdapter'], $_ENV['asset.storageAdapter'],
+                $_SERVER['asset.scanner'], $_ENV['asset.scanner'],
+                $_SERVER['asset.s3.useHttp'], $_ENV['asset.s3.useHttp'],
+                $_SERVER[ProductionPostureGuard::ACK_ENV], $_ENV[ProductionPostureGuard::ACK_ENV],
+            );
+        }
+    }
+
+    public function testProductionWithS3OverHttpsKeepsThePostureClean(): void
+    {
+        putenv('asset.storageAdapter=s3');
+        putenv('asset.scanner=clamd');
+        // useHttp explicitly FALSE — the HTTPS posture stays violation-free.
+        putenv('asset.s3.useHttp=0');
+        $_SERVER['asset.storageAdapter'] = 's3';
+        $_SERVER['asset.scanner'] = 'clamd';
+        $_SERVER['asset.s3.useHttp'] = '0';
+
+        try {
+            AssetServices::register();
+
+            self::assertSame([], $this->guard->assert('production'));
+        } finally {
+            putenv('asset.storageAdapter');
+            putenv('asset.scanner');
+            putenv('asset.s3.useHttp');
+            unset(
+                $_SERVER['asset.storageAdapter'], $_ENV['asset.storageAdapter'],
+                $_SERVER['asset.scanner'], $_ENV['asset.scanner'],
+                $_SERVER['asset.s3.useHttp'], $_ENV['asset.s3.useHttp'],
+            );
+        }
+    }
+
     public function testProductionWithEnvSelectedRealAdaptersPasses(): void
     {
         putenv('asset.storageAdapter=s3');

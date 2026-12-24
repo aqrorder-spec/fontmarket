@@ -68,6 +68,16 @@ interface StorageAdapterInterface
     public function releaseLocalPath(string $path): void;
 
     /**
+     * Object size in bytes WITHOUT reading the bytes (AST-DC-06): local
+     * adapters stat the file; remote adapters HEAD the object. Null when
+     * the object is missing (or the size is indeterminate) — the caller
+     * falls back to its own read path. Guards that need a size BEFORE a
+     * full read (the proxied-stream byte cap) resolve through this seam
+     * instead of loading unbounded objects into memory first.
+     */
+    public function sizeBytes(string $objectKey): ?int;
+
+    /**
      * Presigned short-TTL URL for the key + HTTP method, or NULL when the
      * adapter cannot presign (LocalFilesystemAdapter — app-mediated/proxied
      * posture). Presigned URLs are BEARER credentials until expiry — see

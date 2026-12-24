@@ -29,9 +29,9 @@ final class S3FakeTransport implements S3HttpTransport
         }
     }
 
-    public function queueResponse(int $status, string $body = ''): void
+    public function queueResponse(int $status, string $body = '', array $headers = []): void
     {
-        $this->scripted[] = new S3HttpResponse($status, $body);
+        $this->scripted[] = new S3HttpResponse($status, $body, $headers);
     }
 
     public function queueFailure(): void

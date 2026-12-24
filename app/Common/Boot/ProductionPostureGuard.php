@@ -8,6 +8,7 @@ use Modules\Asset\Config\Services as AssetServices;
 use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
+use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Payment\Config\PaymentRules;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
@@ -100,6 +101,17 @@ final class ProductionPostureGuard
             );
         }
 
+        // AST-DC-05 (batch C): the env-selected S3 adapter over PLAINTEXT
+        // HTTP is a deferrable storage-posture violation — never silent.
+        // The useHttp flag exists for LOCAL S3-compatible gateways
+        // (LocalStack/MinIO per ADR-0022); under production it must be
+        // unset and the bucket served over HTTPS.
+        if ($envStorage === S3SigV4Adapter::class && $this->useHttpConfigured()) {
+            $violations[] = sprintf(
+                'S3 transport configured for PLAINTEXT HTTP (asset.s3.useHttp) — SigV4-signed requests carry credentials over http://; unset useHttp and serve the bucket over HTTPS (the flag is for local S3-compatible gateways only, ADR-0022)',
+            );
+        }
+
         // Effective scanner (asset.scanner=clamd, ADR-0023).
         $scanner = AssetServices::binding(AssetScannerInterface::class);
 
@@ -145,6 +157,17 @@ final class ProductionPostureGuard
             . '. Bind production adapters (ADR-0007 S3 storage; STR-006 real scanner) or set '
             . self::ACK_ENV . '=1 to acknowledge the deferred posture explicitly.',
         );
+    }
+
+    /**
+     * AST-DC-05: truthy asset.s3.useHttp resolution (same value set the
+     * adapter's fromEnvironment() reads — 1/true/yes/on).
+     */
+    private function useHttpConfigured(): bool
+    {
+        $value = strtolower(trim((string) env('asset.s3.useHttp', '')));
+
+        return $value === '1' || $value === 'true' || $value === 'yes' || $value === 'on';
     }
 
     /**

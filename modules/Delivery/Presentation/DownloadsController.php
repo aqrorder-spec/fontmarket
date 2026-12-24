@@ -104,15 +104,32 @@ final class DownloadsController extends Controller
             return $this->renderError('This download is not available for your account.');
         }
 
-        $bytes = AssetServicesProvider::storageAdapter()->get($redeemed->objectKey);
+        $storage = AssetServicesProvider::storageAdapter();
+
+        // AST-DC-06: the byte-cap guard fires BEFORE the full read. The
+        // old path loaded the WHOLE object into RAM and only then checked
+        // strlen() — for an oversized object the worker OOM'd before the
+        // guard could refuse. sizeBytes() stats/HEADs the object; null
+        // (missing/indeterminate) falls through to the read path's own
+        // missing-object handling.
+        $objectSize = $storage->sizeBytes($redeemed->objectKey);
+
+        if ($objectSize !== null && $objectSize > DeliveryRules::PROXIED_MAX_BYTES) {
+            // TBD guard (DeliveryRules): the request worker never ferries
+            // unbounded objects; presigned delivery serves those.
+            return $this->renderError('This file exceeds the proxied delivery size guard.');
+        }
+
+        $bytes = $storage->get($redeemed->objectKey);
 
         if ($bytes === null || $bytes === '') {
             return $this->renderError('The purchased file could not be read from storage.', 404);
         }
 
         if (strlen($bytes) > DeliveryRules::PROXIED_MAX_BYTES) {
-            // TBD guard (DeliveryRules): the request worker never ferries
-            // unbounded objects; presigned delivery serves those.
+            // Defense-in-depth: the pre-read guard above is the primary
+            // check; this keeps refusing even if sizeBytes() was
+            // indeterminate (null) and the read did happen.
             return $this->renderError('This file exceeds the proxied delivery size guard.');
         }
 

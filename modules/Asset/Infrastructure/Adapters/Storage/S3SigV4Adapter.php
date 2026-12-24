@@ -237,6 +237,30 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
         @unlink($path);
     }
 
+    public function sizeBytes(string $objectKey): ?int
+    {
+        // AST-DC-06: HEAD the object (empty payload) and read content-length
+        // from the captured response headers — the byte-cap guard resolves
+        // WITHOUT ferrying the object through the request worker.
+        $this->assertWellFormedKey($objectKey);
+
+        $response = $this->send('HEAD', $this->uriOf($objectKey), [
+            'host' => $this->hostHeader(),
+        ], $this->signer->emptyPayloadHash(), '');
+
+        if ($response->status === 404) {
+            return null;
+        }
+
+        if (! $response->ok()) {
+            throw StorageAdapterException::readFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+        }
+
+        $length = $response->header('content-length');
+
+        return $length === null || ! ctype_digit($length) ? null : (int) $length;
+    }
+
     // ----------------------------------------------------------------
     // Presigned URLs (query auth) — STR-003
     // ----------------------------------------------------------------

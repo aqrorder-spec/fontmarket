@@ -64,7 +64,7 @@ final class AssetServicesProvider
             throw new \RuntimeException(
                 'Asset module not available: Modules\\Asset\\Config\\Services::assetVersionRepository()/'
                 . 'storageAdapter() are not registered; Delivery delivery (STR-008) resolves object keys '
-                'and streams bytes through the Asset module. Install/merge modules/Asset before '
+                . 'and streams bytes through the Asset module. Install/merge modules/Asset before '
                 . 'enabling Delivery flows.',
             );
         }

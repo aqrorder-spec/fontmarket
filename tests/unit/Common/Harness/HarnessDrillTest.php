@@ -214,6 +214,10 @@ final class InMemoryStorageDouble implements \Modules\Asset\Infrastructure\Adapt
     {
         // No-op double (nothing materialized).
     }
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return null;
+    }
 
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
@@ -269,6 +273,10 @@ final class CorruptingStorageAdapter implements \Modules\Asset\Infrastructure\Ad
     public function releaseLocalPath(string $path): void
     {
         // No-op double (nothing materialized).
+    }
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return null;
     }
 
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string

@@ -59,6 +59,11 @@ final class FakeStorageAdapter implements StorageAdapterInterface
         // No-op (Delivery never materializes temp copies).
     }
 
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return strlen($this->bytes);
+    }
+
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         if (! $this->canPresign || $method !== 'GET') {

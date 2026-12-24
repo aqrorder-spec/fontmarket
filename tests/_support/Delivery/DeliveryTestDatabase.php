@@ -158,8 +158,13 @@ final class DeliveryTestDatabase
         db()->table('asset_versions')->insert([
             'asset_id'    => $assetId,
             'version_no'  => 1,
-            'object_key'  => sprintf('private/dlv%018d.otf', $assetId % 10**18),
+            // Shape-valid ObjectKey (root/22-char-id.ext): the REAL
+            // AssetVersionRepository hydrates through ObjectKey::fromString
+            // on the authenticated stream route — the fixture key must
+            // satisfy the server-minted key contract (STR-002).
+            'object_key'  => sprintf('private/dlv%019d.otf', $assetId % 10**19),
             'status'      => 'ready',
+            'content_type' => 'font/otf',
             'uploaded_by' => $uploaderId,
             'created_at'  => '2026-12-18 10:00:00',
             'updated_at'  => '2026-12-18 10:00:00',

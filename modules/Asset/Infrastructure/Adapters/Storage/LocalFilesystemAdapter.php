@@ -137,6 +137,20 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
         // the stored bytes).
     }
 
+    public function sizeBytes(string $objectKey): ?int
+    {
+        $path = $this->absolutePathOf($objectKey);
+
+        // AST-DC-06: stat without reading — the pre-read byte-cap guard.
+        if (! is_file($path)) {
+            return null;
+        }
+
+        $size = filesize($path);
+
+        return $size === false ? null : (int) $size;
+    }
+
     /**
      * Local dev posture: no presign capability — the server mediates bytes
      * (app-layer limits stay enforceable; PRD §6.8 presigned cautions).

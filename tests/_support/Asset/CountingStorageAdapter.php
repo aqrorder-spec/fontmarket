@@ -90,6 +90,13 @@ final class CountingStorageAdapter implements StorageAdapterInterface
         // No-op spy (the local-adapter live-object contract).
     }
 
+    public function sizeBytes(string $objectKey): ?int
+    {
+        self::tap(__FUNCTION__);
+
+        return null;
+    }
+
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         self::tap(__FUNCTION__);

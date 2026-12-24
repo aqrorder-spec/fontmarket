@@ -183,6 +183,12 @@ final class RequestDownload
         $expiresAt = $this->clock->now()->modify(sprintf('+%d seconds', $ttl));
         $url       = $this->storage->presign($version->objectKey->value, 'GET', $ttl);
 
+        // AST-DC-07 (batch C, audit prompt item DEL-002): the presigned URL
+        // is a BEARER credential — it returns to the buyer as the redirect
+        // target (TemporaryAccess) and is NEVER persisted. The grant row
+        // carries mode + expiry only: nothing reads the URL (redemption
+        // resolves from object_key), so storing it was pure
+        // credential-at-rest exposure on any DB read/backup/leak.
         $grant = DownloadGrant::issue(
             'DG-' . OpaqueId::generate(),
             $entitlementId,
@@ -190,7 +196,7 @@ final class RequestDownload
             $assetVersionId,
             $version->objectKey->value,
             $url === null ? 'proxied' : 'presigned',
-            $url,
+            null,
             $expiresAt->format('Y-m-d H:i:s'),
         );
 

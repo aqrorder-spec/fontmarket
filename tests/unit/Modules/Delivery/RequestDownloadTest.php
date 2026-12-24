@@ -158,6 +158,10 @@ final class RequestDownloadTest extends TestCase
 
         self::assertStringStartsWith('DG-', (string) $grantRow['grant_ref']);
         self::assertSame('presigned', $grantRow['delivery_mode']);
+        // AST-DC-07 (batch C): the presigned URL returns to the buyer in
+        // TemporaryAccess (the redirect target) and is NEVER persisted —
+        // the grant row carries mode + expiry only.
+        self::assertNull($grantRow['url'], 'The bearer credential never lands at rest (DEL-002).');
         self::assertSame('issued', $grantRow['status']);
         self::assertSame(self::ENTITLEMENT, (int) $grantRow['entitlement_id']);
         self::assertSame(self::BUYER, (int) $grantRow['buyer_id']);

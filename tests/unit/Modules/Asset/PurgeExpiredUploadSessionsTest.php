@@ -204,6 +204,11 @@ final class RecordingStorageAdapter implements StorageAdapterInterface
     {
     }
 
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return null;
+    }
+
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         return null;
@@ -248,6 +253,11 @@ final class FailingDeleteStorageAdapter implements StorageAdapterInterface
 
     public function releaseLocalPath(string $path): void
     {
+    }
+
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return null;
     }
 
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
