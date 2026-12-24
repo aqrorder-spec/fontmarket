@@ -66,6 +66,19 @@ final class RetryRefundCommand extends BaseCommand
             ), 'yellow');
 
             return 1;
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $notConfirmed) {
+            // P1-FIN-RR-02 §D: a database failure during the manual-case
+            // persistence is a FAILURE — never a reported manual-review
+            // success. The output says exactly what is NOT confirmed and
+            // where the operator must look.
+            CLI::write(sprintf(
+                'payment:retry-refund %s — RECOVERY CASE NOT CONFIRMED (no manual-review success is reported): %s',
+                $refundRef,
+                $notConfirmed->getMessage(),
+            ), 'red');
+            CLI::write('  The manual-review case could not be verifiably persisted. Nothing claimed success; inspect the payment.refund_recovery_persist_failed audit trail before disposition.', 'dark_gray');
+
+            return 1;
         }
 
         $view = $outcome->view;

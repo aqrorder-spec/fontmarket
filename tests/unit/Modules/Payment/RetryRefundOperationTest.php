@@ -680,6 +680,180 @@ final class RetryRefundOperationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-FIN-RR-02 — durable manual-review case persistence
+    // ----------------------------------------------------------------
+
+    public function testASecondManualRouteAnswersTheVerifiedExistingCase(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        $first = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $first->outcome);
+        $this->assertCount(1, $this->recoveryCases->rows, 'The first route created the ONE case.');
+        $this->assertContains('payment.refund_recovery_opened', $this->audit->actions());
+
+        // The second route for the same operation: the UNIQUE (refund_id)
+        // anchor fires, the existing row is re-read and VERIFIED (identity
+        // + open), and the outcome answers the case that REALLY exists —
+        // never a second row, never an unverified assumption.
+        $second = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $second->outcome);
+        $this->assertCount(1, $this->recoveryCases->rows, 'No duplicate case row for one operation.');
+        $this->assertContains('payment.refund_recovery_duplicate_verified', $this->audit->actions());
+        $this->assertSame(1, count(array_filter(
+            $this->audit->actions(),
+            static fn (string $action): bool => $action === 'payment.refund_recovery_opened',
+        )), 'The opened audit fired exactly once — the duplicate arm never re-opens.');
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('requested', $row->statusValue(), 'The reservation still holds the cap.');
+    }
+
+    public function testADatabaseInsertFailureIsASurfacedFailureNeverAManualReviewSuccess(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        // A CONNECTION-class database failure (errno 2002) — NOT the
+        // duplicate-entry shape: it must never masquerade as a duplicate.
+        $this->recoveryCases->failNextInsertWith = new \CodeIgniter\Database\Exceptions\DatabaseException(
+            'MySQL server has gone away (scripted connection failure)',
+            2002,
+        );
+
+        try {
+            $this->command()->handle($seeded->refundRef);
+            $this->fail('The insert failure must surface, never a manual-review success.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $failure) {
+            $this->assertStringContainsString('NOT confirmed', $failure->getMessage());
+        }
+
+        $this->assertSame([], $this->recoveryCases->rows, 'No case row stands after the failure.');
+        $this->assertNotContains('payment.refund_recovery_opened', $this->audit->actions(), 'No audit claims the case was opened.');
+        $this->assertContains('payment.refund_recovery_persist_failed', $this->audit->actions(), 'The failure itself is audited.');
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('requested', $row->statusValue(), 'The reservation stays open — the failure is visible, not converted into a verdict.');
+    }
+
+    public function testACommitFailureIsAnExplicitOperationFailure(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        // The transaction-mechanics arm: the commit attempt itself threw —
+        // TransactionFailure carries it; never a duplicate, never success.
+        $this->recoveryCases->failNextInsertWith = \Common\Tx\TransactionFailure::commitAmbiguous(
+            'refund_recovery_cases#' . $seeded->refundRef,
+            new \RuntimeException('commit threw (scripted)'),
+        );
+
+        try {
+            $this->command()->handle($seeded->refundRef);
+            $this->fail('The commit failure must surface.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed) {
+            // the explicit failure — the outcome is NOT confirmed
+        }
+
+        $this->assertSame([], $this->recoveryCases->rows);
+        $this->assertNotContains('payment.refund_recovery_opened', $this->audit->actions());
+        $this->assertContains('payment.refund_recovery_persist_failed', $this->audit->actions());
+    }
+
+    public function testAForeignKeyViolationIsNeverClassifiedAsADuplicateCase(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        // errno 1452 — the FK shape that SHARES SQLSTATE 23000 with the
+        // duplicate class: the driver-specific classifier must refuse it.
+        $this->recoveryCases->failNextInsertWith = new \CodeIgniter\Database\Exceptions\DatabaseException(
+            'Cannot add or update a child row: a foreign key constraint fails (scripted FK violation)',
+            1452,
+        );
+
+        try {
+            $this->command()->handle($seeded->refundRef);
+            $this->fail('The FK violation must surface as a failure.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $failure) {
+            $this->assertStringContainsString('foreign key', $failure->getMessage());
+        }
+
+        $this->assertSame([], $this->recoveryCases->rows, 'No case row stands.');
+        $this->assertNotContains('payment.refund_recovery_opened', $this->audit->actions());
+        $this->assertNotContains('payment.refund_recovery_duplicate_verified', $this->audit->actions());
+        $this->assertContains('payment.refund_recovery_persist_failed', $this->audit->actions());
+    }
+
+    public function testADuplicateRowWhoseIdentityDoesNotMatchIsNotAcceptedAsTheCase(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        // A pre-existing row carrying the SAME refund_id anchor but a
+        // FOREIGN refund_ref (the mismatch shape): the unique conflict is
+        // real, but the row is NOT this operation's case — refuse.
+        $this->recoveryCases->rows[1] = \Modules\Payment\Domain\Entities\RefundRecoveryCase::fromRow([
+            'id'                     => 1,
+            'refund_id'              => (int) $seeded->id,
+            'refund_ref'              => 'RF-SOMEONE-ELSES-OPERATION',
+            'payment_transaction_id'  => $this->verifiedTransactionId,
+            'order_id'                => self::ORDER_ID,
+            'provider'                => 'fake',
+            'provider_capture_id'     => null,
+            'amount_minor'            => 1000,
+            'currency'                => 'USD',
+            'reason_code'             => 'retention_expired_unknown_movement',
+            'status'                  => 'open',
+        ]);
+
+        try {
+            $this->command()->handle($seeded->refundRef);
+            $this->fail('A mismatched existing row must not be accepted as the duplicate case.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $failure) {
+            $this->assertStringContainsString('could not be VERIFIED', $failure->getMessage());
+        }
+
+        $this->assertCount(1, $this->recoveryCases->rows, 'The foreign row stands — never overwritten.');
+        $this->assertNotContains('payment.refund_recovery_duplicate_verified', $this->audit->actions());
+        $this->assertContains('payment.refund_recovery_persist_failed', $this->audit->actions());
+    }
+
+    public function testAnAlreadyResolvedExistingCaseIsAConflictNeverANewSuccess(): void
+    {
+        $seeded = $this->seedOpenReservation('requested', null, '2026-11-01 12:00:00');
+
+        // The existing case is already RESOLVED while the reservation is
+        // still open — inconsistent state: route to reconciliation, never
+        // a fresh manual-review success.
+        $this->recoveryCases->rows[1] = \Modules\Payment\Domain\Entities\RefundRecoveryCase::fromRow([
+            'id'                     => 1,
+            'refund_id'              => (int) $seeded->id,
+            'refund_ref'              => $seeded->refundRef,
+            'payment_transaction_id'  => $this->verifiedTransactionId,
+            'order_id'                => self::ORDER_ID,
+            'provider'                => 'fake',
+            'provider_capture_id'     => null,
+            'amount_minor'            => 1000,
+            'currency'                => 'USD',
+            'reason_code'             => 'retention_expired_unknown_movement',
+            'status'                  => 'resolved',
+            'resolution'              => 'processed',
+            'resolved_by'             => 9,
+            'evidence_ref'            => 'evidence-1',
+            'resolved_at'             => '2026-12-24 11:00:00',
+        ]);
+
+        try {
+            $this->command()->handle($seeded->refundRef);
+            $this->fail('A resolved case under an open reservation must refuse.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $failure) {
+            $this->assertStringContainsString('RESOLVED', $failure->getMessage());
+        }
+
+        $this->assertNotContains('payment.refund_recovery_duplicate_verified', $this->audit->actions());
+        $this->assertContains('payment.refund_recovery_persist_failed', $this->audit->actions());
+    }
+
+    // ----------------------------------------------------------------
     // Unknown reference
     // ----------------------------------------------------------------
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Payment;
 
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface;
 use Modules\Payment\Domain\Entities\RefundRecoveryCase;
 
@@ -13,20 +14,43 @@ use Modules\Payment\Domain\Entities\RefundRecoveryCase;
  * contract, including the UNIQUE refund_id semantics (a second insert
  * for one operation throws the duplicate-key posture the database lane
  * enforces physically).
+ *
+ * P1-FIN-RR-02 (durable recovery case): the duplicate posture is now the
+ * EXACT driver signature the SQLite lane raises physically
+ * ("UNIQUE constraint failed: refund_recovery_cases.refund_id") so the
+ * production classifier (Common\Persistence\UniqueKeyViolation) decides
+ * identically in-memory and in-database. Failure-injection knob
+ * ($failNextInsertWith) lets the persistence tests script insert/commit
+ * failures (FK violations, transaction failures) WITHOUT classifying
+ * them as duplicates.
  */
 final class InMemoryRefundRecoveryCaseRepository implements RefundRecoveryCaseRepositoryInterface
 {
     /** @var array<int, RefundRecoveryCase> case id => row */
     public array $rows = [];
 
+    /** Scripted next-insert failure (insert/commit/FK shapes — never a duplicate). */
+    public ?\Throwable $failNextInsertWith = null;
+
     private int $nextId = 1;
 
     public function insert(RefundRecoveryCase $case): int
     {
+        if ($this->failNextInsertWith !== null) {
+            $failure       = $this->failNextInsertWith;
+            $this->failNextInsertWith = null;
+
+            throw $failure;
+        }
+
         foreach ($this->rows as $existing) {
             if ($existing->refundId === $case->refundId) {
-                // The UNIQUE (refund_id) anchor's duplicate-key posture.
-                throw new \RuntimeException('duplicate refund_id for a refund recovery case');
+                // The UNIQUE (refund_id) anchor's duplicate-key posture —
+                // the SQLite driver's exact exception shape.
+                throw new DatabaseException(
+                    'UNIQUE constraint failed: refund_recovery_cases.refund_id',
+                    19,
+                );
             }
         }
 

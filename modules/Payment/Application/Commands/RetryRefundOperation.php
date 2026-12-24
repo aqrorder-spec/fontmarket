@@ -6,6 +6,7 @@ namespace Modules\Payment\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
+use Common\Persistence\UniqueKeyViolation;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
 use Modules\Payment\Application\DTO\FinalizeRefund;
@@ -21,6 +22,7 @@ use Modules\Payment\Domain\Entities\Refund;
 use Modules\Payment\Domain\Entities\RefundRecoveryCase;
 use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
+use Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed;
 use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
 use Modules\Payment\Domain\Exceptions\RetryClaimStale;
 use Modules\Payment\Domain\Services\RefundRetryPolicy;
@@ -436,6 +438,27 @@ final class RetryRefundOperation
     // Manual review case (the durable, operator-visible outcome)
     // ------------------------------------------------------------------
 
+    /**
+     * The durable manual-review outcome (P1-FIN-RR-02 hardened):
+     *
+     *  1. The case row AND its 'payment.refund_recovery_opened' audit row
+     *     commit inside ONE AtomicTransaction — an insert failure leaves
+     *     NO audit claiming the case was opened; an audit failure rolls
+     *     the case back. Never a half-claimed success.
+     *  2. The catch is NARROW: only a driver-verified duplicate-entry
+     *     violation of the one-per-operation UNIQUE (refund_id) anchor may
+     *     become the idempotent duplicate — a connection, begin/commit,
+     *     FK, or any other failure propagates as the typed
+     *     RecoveryCasePersistenceFailed (the outcome is a FAILURE, never
+     *     a reported manual-review success).
+     *  3. A unique conflict is still NOT proof: the existing row is
+     *     re-read and its identity VERIFIED (refund id + refundRef +
+     *     transaction + order) and must still be OPEN — only then the
+     *     'payment.refund_recovery_duplicate_verified' audit + the
+     *     manual-review outcome answer the EXISTING case.
+     *
+     * No provider HTTP call ever happens inside this boundary.
+     */
     private function openManualReviewCase(
         Refund $row,
         int $transactionId,
@@ -443,13 +466,11 @@ final class RetryRefundOperation
         string $reasonCode,
         string $detail,
     ): RetryRefundOutcome {
-        $caseId = null;
-
         try {
             $caseId = AtomicTransaction::run(
                 'refund_recovery_cases#' . $row->refundRef,
-                function () use ($row, $transactionId, $providerCaptureId, $reasonCode): int {
-                    return $this->recoveryCases->insert(RefundRecoveryCase::open(
+                function () use ($row, $transactionId, $providerCaptureId, $reasonCode, $detail): int {
+                    $caseId = $this->recoveryCases->insert(RefundRecoveryCase::open(
                         refundId: (int) $row->id,
                         refundRef: $row->refundRef,
                         paymentTransactionId: $transactionId,
@@ -460,35 +481,140 @@ final class RetryRefundOperation
                         currency: $row->currency,
                         reasonCode: $reasonCode,
                     ));
+
+                    $this->audit->record(
+                        'payment.refund_recovery_opened',
+                        'refund',
+                        (int) $row->id,
+                        [
+                            'refund_ref'    => $row->refundRef,
+                            'reason_code'  => $reasonCode,
+                            'case_id'      => $caseId,
+                            'amount_minor' => $row->amountMinor,
+                            'currency'     => $row->currency,
+                            'detail'       => $detail,
+                        ],
+                    );
+
+                    return $caseId;
                 },
             );
-        } catch (\Throwable $collision) {
-            // The UNIQUE (refund_id) anchor already carries an open case
-            // for this operation (a concurrent lane created it): the case
-            // EXISTS — the outcome stands, never a second row.
-            $caseId = null;
+        } catch (\Throwable $failure) {
+            // (2) The narrow classification: ONLY the unique-anchor
+            // duplicate may proceed to verification — every other shape
+            // (connection, transaction begin/commit, FK violation, lock
+            // timeout, malformed statement) is an OPERATION FAILURE.
+            if (! UniqueKeyViolation::onTable($failure, 'refund_recovery_cases')) {
+                $this->auditPersistenceFailure($row, $reasonCode, $failure);
+
+                throw RecoveryCasePersistenceFailed::forFailure($row->refundRef, $failure);
+            }
+
+            // (3) The existing case must be VERIFIED as this operation's
+            // own still-open case — a unique hit alone is never proof.
+            $existing = $this->recoveryCases->findForRefund((int) $row->id);
+
+            if ($existing === null
+                || $existing->refundId !== (int) $row->id
+                || $existing->refundRef !== $row->refundRef
+                || (int) $existing->paymentTransactionId !== $transactionId
+                || (int) $existing->orderId !== (int) $row->orderId
+            ) {
+                $this->auditPersistenceFailure(
+                    $row,
+                    $reasonCode,
+                    $failure,
+                    'unique conflict, but the existing row is not this operation\'s case',
+                );
+
+                throw RecoveryCasePersistenceFailed::forUnverifiableDuplicate(
+                    $row->refundRef,
+                    $existing === null
+                        ? 'the conflicting row vanished on re-read'
+                        : 'identity disagreement (refund id / ref / transaction / order)',
+                );
+            }
+
+            if (! $existing->isOpen()) {
+                $this->auditPersistenceFailure(
+                    $row,
+                    $reasonCode,
+                    $failure,
+                    'the existing case is already resolved',
+                );
+
+                throw RecoveryCasePersistenceFailed::forAlreadyResolved(
+                    $row->refundRef,
+                    $existing->resolution ?? 'unknown',
+                    $existing->resolvedAt,
+                );
+            }
+
+            // The VERIFIED idempotent duplicate: the case exists, is OPEN,
+            // and belongs to exactly this operation — the outcome answers
+            // the EXISTING case (never a second row), with the honest
+            // 'duplicate verified' audit trail.
+            $this->audit->record(
+                'payment.refund_recovery_duplicate_verified',
+                'refund',
+                (int) $row->id,
+                [
+                    'refund_ref'       => $row->refundRef,
+                    'reason_code'     => $reasonCode,
+                    'existing_case_id' => $existing->id,
+                    'detail'          => $detail,
+                ],
+            );
+
+            log_message(
+                'error',
+                '[payment] refund {ref} routed to manual review (EXISTING case {case} verified as this operation\'s case): {detail} — the reservation still holds its cap.',
+                ['ref' => $row->refundRef, 'case' => (string) ($existing->id ?? 'existing'), 'detail' => $detail],
+            );
+
+            return RetryRefundOutcome::manualReview($reasonCode);
         }
 
         log_message(
             'error',
             '[payment] refund {ref} routed to manual review (case {case}): {detail} — the reservation still holds its cap.',
-            ['ref' => $row->refundRef, 'case' => $caseId !== null ? (string) $caseId : 'existing', 'detail' => $detail],
-        );
-
-        $this->audit->record(
-            'payment.refund_recovery_opened',
-            'refund',
-            (int) $row->id,
-            [
-                'refund_ref'    => $row->refundRef,
-                'reason_code'  => $reasonCode,
-                'amount_minor' => $row->amountMinor,
-                'currency'     => $row->currency,
-                'detail'       => $detail,
-            ],
+            ['ref' => $row->refundRef, 'case' => (string) $caseId, 'detail' => $detail],
         );
 
         return RetryRefundOutcome::manualReview($reasonCode);
+    }
+
+    /**
+     * The honest failure-side audit (P1-FIN-RR-02 §6.3): records that the
+     * case PERSISTENCE FAILED — an audit row that claims nothing beyond
+     * the failure itself. A failing audit write here must never mask the
+     * original failure: log-and-continue.
+     */
+    private function auditPersistenceFailure(
+        Refund $row,
+        string $reasonCode,
+        \Throwable $failure,
+        ?string $detail = null,
+    ): void {
+        try {
+            $this->audit->record(
+                'payment.refund_recovery_persist_failed',
+                'refund',
+                (int) $row->id,
+                [
+                    'refund_ref'   => $row->refundRef,
+                    'reason_code'  => $reasonCode,
+                    'failure'      => $failure::class,
+                    'detail'       => $detail,
+                ],
+            );
+        } catch (\Throwable $auditFailure) {
+            log_message(
+                'error',
+                '[payment] refund {ref} recovery-case persistence failure could not be audited ({audit}): the case is NOT confirmed open.',
+                ['ref' => $row->refundRef, 'audit' => $auditFailure->getMessage()],
+            );
+        }
     }
 
     // ------------------------------------------------------------------

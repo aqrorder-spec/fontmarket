@@ -272,6 +272,93 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-FIN-RR-02 — durable manual-review case persistence (real
+    // schema): verified duplicate, atomic case+audit, conflicting row
+    // ----------------------------------------------------------------
+
+    public function testASecondManualRouteVerifiesTheExistingCaseAgainstTheRealSchema(): void
+    {
+        $refundId = $this->seedReservation(['first_provider_request_at' => '2026-11-01 12:00:00']);
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        $first = $this->retryCommand()->handle($refundRef);
+        $this->assertSame('manual-review', $first->outcome);
+
+        // The second route: the REAL SQLite UNIQUE (refund_id) anchor
+        // fires with the driver's physical exception shape; the existing
+        // row is re-read, VERIFIED, and answered — never a second row.
+        $second = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('manual-review', $second->outcome);
+        $this->assertSame(1, (int) db()->table('refund_recovery_cases')->where('refund_id', $refundId)->countAllResults(), 'ONE case row for one operation.');
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_opened')->countAllResults(), 'The opened audit fired exactly once.');
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_duplicate_verified')->countAllResults(), 'The verified duplicate has its own honest audit.');
+        $this->assertSame('requested', $this->refundRow($refundId)['status']);
+    }
+
+    public function testAnAuditFailureInsideTheCaseBoundaryRollsTheCaseInsertBack(): void
+    {
+        $refundId = $this->seedReservation(['first_provider_request_at' => '2026-11-01 12:00:00']);
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        // A poisoned audit writer INSIDE the case boundary: the case row
+        // and its audit row must commit TOGETHER or not at all — the
+        // rolled-back insert leaves NO case and NO claimed audit.
+        $spyAudit = new \Tests\Support\Payment\SpyAuditWriter();
+        $spyAudit->failOnRecord = true;
+
+        try {
+            $this->retryCommand($spyAudit)->handle($refundRef);
+            $this->fail('The poisoned case boundary must fail loud.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed) {
+            // the typed failure: the manual-review outcome is NOT confirmed
+        }
+
+        $this->assertSame(0, (int) db()->table('refund_recovery_cases')->countAllResults(), 'The case insert rolled back with the failed audit — never a half-claimed success.');
+        $this->assertSame(0, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_opened')->countAllResults(), 'No audit row claims the case was opened.');
+        $this->assertSame('requested', $this->refundRow($refundId)['status'], 'The reservation still holds the cap.');
+        $this->assertSame(0, $this->outboxRefundEvents());
+    }
+
+    public function testAConflictingExistingCaseRowIsRefusedNotAssumed(): void
+    {
+        $refundId = $this->seedReservation(['first_provider_request_at' => '2026-11-01 12:00:00']);
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        // A hand-planted conflicting row: the SAME refund_id anchor but a
+        // FOREIGN refund_ref — the unique conflict is real, the row is NOT
+        // this operation's case: refuse, never an assumed duplicate.
+        db()->table('refund_recovery_cases')->insert([
+            'refund_id'               => $refundId,
+            'refund_ref'              => 'RF-FOREIGN-INTEGRATION',
+            'payment_transaction_id'  => $this->transactionId,
+            'order_id'               => self::ORDER_ID,
+            'provider'               => 'fake',
+            'provider_capture_id'    => null,
+            'amount_minor'           => 1000,
+            'currency'               => 'USD',
+            'reason_code'            => 'retention_expired_unknown_movement',
+            'status'                 => 'open',
+            'created_at'             => '2026-12-24 12:00:00',
+            'updated_at'             => '2026-12-24 12:00:00',
+        ]);
+
+        try {
+            $this->retryCommand()->handle($refundRef);
+            $this->fail('The conflicting row must be refused.');
+        } catch (\Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed $failure) {
+            $this->assertStringContainsString('could not be VERIFIED', $failure->getMessage());
+        }
+
+        // The planted row stands untouched; no duplicate was verified; the
+        // honest persistence-failure audit fired.
+        $this->assertSame(1, (int) db()->table('refund_recovery_cases')->where('refund_id', $refundId)->countAllResults());
+        $this->assertSame(0, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_duplicate_verified')->countAllResults());
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_persist_failed')->countAllResults());
+        $this->assertSame('requested', $this->refundRow($refundId)['status']);
+    }
+
+    // ----------------------------------------------------------------
     // Finalization atomicity: an audit failure rolls EVERYTHING back
     // ----------------------------------------------------------------
 
