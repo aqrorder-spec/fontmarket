@@ -119,10 +119,13 @@ final class UploadLifecycleWithFakesTest extends TestCase
         // STR-006: a passed scan result row exists for the version.
         self::assertTrue($this->scans->hasPassedScan((int) $session->versionId));
 
-        // The promoted bytes exist under the final key; the quarantine
-        // copy also still exists (promotion copies — cleanup owns removal).
+        // The promoted bytes exist under the final key. AST-DC-03(a): the
+        // promotion now deletes the STAGED quarantine copy in the same step
+        // (its only DB anchor is gone with the ready row) — successful
+        // uploads stop leaking quarantine bytes forever.
         self::assertTrue($this->storage->exists($promoted->objectKey->value));
         self::assertSame(self::SFNT_BYTES, $this->storage->get($promoted->objectKey->value));
+        self::assertFalse($this->storage->exists($version->objectKey->value), 'The staging copy is cleaned at promotion (AST-DC-03).');
 
         // Asset row now points at the ready version.
         $asset = $this->assets->findById((int) $session->assetId);

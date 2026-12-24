@@ -8,6 +8,7 @@ use Modules\Asset\Application\Commands\AttachProductAsset;
 use Modules\Asset\Application\Commands\CompleteUploadSession;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
+use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\Queries\AssetQuery;
@@ -155,6 +156,16 @@ final class DatabaseProvider
             self::assetValidator(),
             self::storageAdapter(),
             service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function purgeExpiredUploadSessions(): PurgeExpiredUploadSessions
+    {
+        return new PurgeExpiredUploadSessions(
+            self::assetUploadSessionRepository(),
+            self::storageAdapter(),
             service('auditWriter'),
             service('clock'),
         );

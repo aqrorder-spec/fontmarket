@@ -130,6 +130,13 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
         return $path;
     }
 
+    public function releaseLocalPath(string $path): void
+    {
+        // AST-DC-04: the local adapter's readable path IS the live object —
+        // releasing it must be a no-op (unconditional unlink would destroy
+        // the stored bytes).
+    }
+
     /**
      * Local dev posture: no presign capability — the server mediates bytes
      * (app-layer limits stay enforceable; PRD §6.8 presigned cautions).

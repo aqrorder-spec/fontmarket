@@ -47,6 +47,9 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
 {
     private const KEY_PATTERN = '#^[a-z0-9-]+/[0-9A-Za-z]{22}\.[a-z0-9]{1,8}$#';
 
+    /** Temp-file prefix for localReadablePath() materializations (AST-DC-04 release guard). */
+    private const TEMP_PREFIX = 'fm-s3-';
+
     private const DEFAULT_ENDPOINT_REGION_PREFIX = 's3.';
 
     private const DEFAULT_ENDPOINT_SUFFIX = '.amazonaws.com';
@@ -206,13 +209,32 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
             throw StorageAdapterException::missingObject($objectKey);
         }
 
-        $path = tempnam(sys_get_temp_dir(), 'fm-s3-');
+        $path = tempnam(sys_get_temp_dir(), self::TEMP_PREFIX);
 
         if ($path === false || file_put_contents($path, $bytes) === false) {
             throw StorageAdapterException::readFailed($objectKey, 'could not materialize a local temp file');
         }
 
         return (string) $path;
+    }
+
+    public function releaseLocalPath(string $path): void
+    {
+        // AST-DC-04: release ONLY the temp files THIS adapter materialized
+        // (prefix + inside the system temp dir) — a foreign path is a
+        // no-op, never a delete, and the local-adapter live-object path
+        // contract is untouched (each adapter interprets its own paths).
+        if ($path === '' || ! str_starts_with(basename($path), self::TEMP_PREFIX)) {
+            return;
+        }
+
+        $tempBase = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+
+        if (! str_starts_with($path, $tempBase)) {
+            return;
+        }
+
+        @unlink($path);
     }
 
     // ----------------------------------------------------------------

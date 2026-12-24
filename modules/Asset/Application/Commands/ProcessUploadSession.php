@@ -133,13 +133,23 @@ final class ProcessUploadSession
 
         // ---- STR-006: run the scanner seam and RECORD the outcome -----------
         if ($session->status === UploadStatus::SCANNING) {
-            $outcome = $this->scanner->scan(new ScanSubject(
-                stagingPath: $this->storage->localReadablePath($version->objectKey->value),
-                objectKey: $version->objectKey->value,
-                checksumSha256: $version->checksumSha256,
-                sizeBytes: $version->sizeBytes,
-                contentType: $version->contentType,
-            ));
+            $stagingPath = $this->storage->localReadablePath($version->objectKey->value);
+
+            try {
+                $outcome = $this->scanner->scan(new ScanSubject(
+                    stagingPath: $stagingPath,
+                    objectKey: $version->objectKey->value,
+                    checksumSha256: $version->checksumSha256,
+                    sizeBytes: $version->sizeBytes,
+                    contentType: $version->contentType,
+                ));
+            } finally {
+                // AST-DC-04: adapters that MATERIALIZED a temp copy (S3) delete
+                // it here; local adapters no-op (the path is the live object).
+                // The old leak: every S3-hosted scan dropped a full-size
+                // /tmp/fm-s3-* file that nothing ever removed.
+                $this->storage->releaseLocalPath($stagingPath);
+            }
 
             $this->scans->insert(AssetScanResult::record(
                 assetVersionId: (int) $version->id,
@@ -266,11 +276,23 @@ final class ProcessUploadSession
 
             $db->transCommit();
 
+            // AST-DC-03(a): the staging object's DB anchor is GONE with the
+            // promotion (the committed row carries the FINAL key) — delete
+            // the quarantine bytes now so successful uploads stop leaking
+            // them forever. Best-effort: the promotion is already durable;
+            // a failed delete is logged for the operator, never thrown.
+            $this->deleteQuietly($version->objectKey->value);
+
             return $session;
         } catch (\Throwable $exception) {
             $db->transRollback();
 
-            // Orphaned final object stays for cleanup; DB never claims ready.
+            // AST-DC-03(b): the fresh FINAL key was minted by THIS attempt
+            // and is referenced by no committed row — delete it so a failed
+            // promotion stops leaking the copy (the DB never claimed ready;
+            // a retry mints a fresh key, STR-007 intact).
+            $this->deleteQuietly($finalKey->value);
+
             throw $exception;
         }
     }
@@ -356,6 +378,24 @@ final class ProcessUploadSession
             $db->transRollback();
 
             throw $exception;
+        }
+    }
+
+    /**
+     * Best-effort orphan cleanup (AST-DC-03): never throws — the caller's
+     * durable outcome (committed promotion / typed failure) stands, and a
+     * failed byte delete surfaces in the log for the operator instead.
+     */
+    private function deleteQuietly(string $objectKey): void
+    {
+        try {
+            $this->storage->delete($objectKey);
+        } catch (\Throwable $failure) {
+            log_message('error', sprintf(
+                '[asset] orphaned-object cleanup failed for key "%s": %s',
+                $objectKey,
+                $failure->getMessage(),
+            ));
         }
     }
 

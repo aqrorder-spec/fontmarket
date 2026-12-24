@@ -95,6 +95,35 @@ final class FakeUploadSessionRepository implements AssetUploadSessionRepositoryI
         unset($this->rows[$id]);
     }
 
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        $expired = array_values(array_filter(
+            $this->rows,
+            static fn (AssetUploadSession $session): bool => in_array($session->status->value, ['initiated', 'uploading'], true)
+                && $session->expiresAt < $cutoff,
+        ));
+
+        usort($expired, static fn (AssetUploadSession $a, AssetUploadSession $b): int => ($a->id ?? 0) <=> ($b->id ?? 0));
+
+        return $expired;
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        $session = $this->rows[$id] ?? null;
+
+        if ($session === null
+            || ! in_array($session->status->value, ['initiated', 'uploading'], true)
+            || ! ($session->expiresAt < $cutoff)
+        ) {
+            return false; // The conditional delete matched nothing.
+        }
+
+        unset($this->rows[$id]);
+
+        return true;
+    }
+
     public function purgeExpired(string $olderThanDatetime): int
     {
         $preCompletion = ['initiated', 'uploading'];

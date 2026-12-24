@@ -84,6 +84,12 @@ final class CountingStorageAdapter implements StorageAdapterInterface
         return '/dev/null';
     }
 
+    public function releaseLocalPath(string $path): void
+    {
+        self::tap(__FUNCTION__);
+        // No-op spy (the local-adapter live-object contract).
+    }
+
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         self::tap(__FUNCTION__);

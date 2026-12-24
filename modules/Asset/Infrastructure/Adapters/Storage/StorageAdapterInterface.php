@@ -58,6 +58,16 @@ interface StorageAdapterInterface
     public function localReadablePath(string $objectKey): string;
 
     /**
+     * Release a path obtained from localReadablePath() once the caller is
+     * done reading it (AST-DC-04): adapters that MATERIALIZED a temp copy
+     * delete it; adapters whose path is the live object no-op. Callers
+     * wrap scanner/validator reads in try/finally over this seam — the
+     * caller must never unlink() on its own (for local adapters the path
+     * IS the object).
+     */
+    public function releaseLocalPath(string $path): void;
+
+    /**
      * Presigned short-TTL URL for the key + HTTP method, or NULL when the
      * adapter cannot presign (LocalFilesystemAdapter — app-mediated/proxied
      * posture). Presigned URLs are BEARER credentials until expiry — see

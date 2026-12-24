@@ -26,6 +26,10 @@ class Tasks extends BaseTasks
         // Asset pipeline: queued scans are drained
         $scheduler->command('asset:process-queue')->everyMinute();
 
+        // Asset TTL hygiene (STR-005 / AST-DC-01): expired pre-completion
+        // upload sessions are purged WITH their staged bytes.
+        $scheduler->command('asset:purge-sessions')->hourly();
+
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 

@@ -50,4 +50,21 @@ interface AssetUploadSessionRepositoryInterface
      * was purged) — the caller must re-read and must NOT retry blindly.
      */
     public function updateWhenStatus(int $id, UploadStatus $expected, AssetUploadSession $next): bool;
+
+    /**
+     * AST-DC-01: expired pre-completion sessions (initiated/uploading past
+     * their TTL) with their staging keys — the purge use case's candidate
+     * list. Post-completion and terminal rows NEVER appear here.
+     *
+     * @return list<AssetUploadSession>
+     */
+    public function findExpiredPreCompletion(string $cutoff): array;
+
+    /**
+     * AST-DC-01: conditional single-row purge — deletes the row ONLY while
+     * it is still a pre-completion session past the cutoff (the
+     * complete-vs-purge race resolves here: a row that completed between
+     * the select and the delete is NOT deleted). Affected-rows === 1 → true.
+     */
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool;
 }

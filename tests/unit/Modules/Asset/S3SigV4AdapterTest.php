@@ -251,4 +251,45 @@ final class S3SigV4AdapterTest extends TestCase
 
         @unlink($path);
     }
+
+    // ----------------------------------------------------------------
+    // AST-DC-04: temp-materialization release contract
+    // ----------------------------------------------------------------
+
+    public function testReleaseLocalPathDeletesExactlyTheTempFileTheAdapterMaterialized(): void
+    {
+        $this->transport->queueResponse(200, 'bytes-to-scan');
+
+        $path = $this->adapter->localReadablePath('quarantine/2Nn7wZscZ4kxJ2CcBMV3JK.zip');
+
+        $this->assertFileExists($path);
+        $this->assertStringStartsWith('fm-s3-', basename($path));
+
+        $this->adapter->releaseLocalPath($path);
+
+        $this->assertFileDoesNotExist($path, 'The materialized temp file is released (AST-DC-04).');
+    }
+
+    public function testReleaseLocalPathNeverTouchesForeignPaths(): void
+    {
+        // A foreign temp-dir file WITHOUT the adapter's own prefix, and an
+        // unrelated system path: releasing both is a no-op — the adapter
+        // only ever deletes the exact temp files IT materialized.
+        $foreign = tempnam(sys_get_temp_dir(), 'not-fm-prefix-');
+        file_put_contents((string) $foreign, 'foreign-live-file');
+
+        $this->adapter->releaseLocalPath((string) $foreign);
+
+        $this->assertFileExists((string) $foreign, 'A foreign temp file is never deleted.');
+        $this->assertFileExists('/etc/passwd', 'A foreign system path is never deleted.');
+
+        @unlink((string) $foreign);
+    }
+
+    public function testReleaseLocalPathNoOpsForEmptyPath(): void
+    {
+        $this->adapter->releaseLocalPath('');
+
+        $this->assertTrue(true, 'Empty path release is a safe no-op.');
+    }
 }

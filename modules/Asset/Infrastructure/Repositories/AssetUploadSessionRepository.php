@@ -120,4 +120,34 @@ final class AssetUploadSessionRepository implements AssetUploadSessionRepository
             return 0;
         }
     }
+
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        $rows = $this->model->builder()
+            ->select(self::PROJECTION)
+            ->where('expires_at <', $cutoff)
+            ->whereIn('status', [UploadStatus::INITIATED->value, UploadStatus::UPLOADING->value])
+            ->orderBy('id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): AssetUploadSession => AssetUploadSession::fromRow($row),
+            $rows,
+        );
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        // AST-DC-01: the conditional delete carries the pre-completion +
+        // expiry guards in the WHERE — a session that completed between the
+        // candidate select and this delete is NOT deleted (affected 0).
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('expires_at <', $cutoff)
+            ->whereIn('status', [UploadStatus::INITIATED->value, UploadStatus::UPLOADING->value])
+            ->delete();
+
+        return $this->model->db()->affectedRows() === 1;
+    }
 }

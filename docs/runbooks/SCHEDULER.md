@@ -13,6 +13,10 @@ crontab (OWNER). CI proves each command's behavior; cron proves cadence.
 # Asset pipeline — upload processing (quarantine → scan → checksum → versions)
 * * * * *  php /<path>/spark asset:process-queue 2>> writable/logs/cron.log
 
+# Asset TTL hygiene — expired pre-completion upload sessions purged WITH
+# their staged bytes (STR-005 / AST-DC-01; hourly matches Tasks.php)
+0 * * * *  php /<path>/spark asset:purge-sessions 2>> writable/logs/cron.log
+
 # Expiration sweeps (each bounded, idempotent)
 */5 * * * * php /<path>/spark delivery:expire-grants 2>> writable/logs/cron.log
 */5 * * * * php /<path>/spark checkout:expire-sessions 2>> writable/logs/cron.log

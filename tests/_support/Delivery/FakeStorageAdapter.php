@@ -54,6 +54,11 @@ final class FakeStorageAdapter implements StorageAdapterInterface
         return sys_get_temp_dir() . '/fontmarket-delivery-fake-' . hash('sha256', $objectKey);
     }
 
+    public function releaseLocalPath(string $path): void
+    {
+        // No-op (Delivery never materializes temp copies).
+    }
+
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         if (! $this->canPresign || $method !== 'GET') {
