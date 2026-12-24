@@ -374,6 +374,17 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
      * null (unknown movement — NOT proof no refund happened); a
      * well-formed-looking response missing a mandatory identity/amount/
      * currency/status field fails CLOSED as GatewayUnavailable.
+     *
+     * P1-FIN-RR-04 (strict provider resource identity): the resource's
+     * identity fields come ONLY from the RESPONSE body — the request path
+     * id is NEVER echoed into the DTO. The response's `id` is the
+     * movement identity the caller compares (a response answering a
+     * DIFFERENT id than requested carries that ACTUAL id, so the
+     * recovery/webhook lanes' exact-match verification refuses it —
+     * never a tautological match); a response without `id` fails closed
+     * as a malformed resource contract (an identity never fabricated
+     * from the request); custom_id stays null when the response carries
+     * none (never substituted).
      */
     public function refundResource(string $providerRefundId): ?RefundGatewayResource
     {
@@ -399,6 +410,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing amount');
         }
 
+        // P1-FIN-RR-04: the ACTUAL movement identity — parsed from the
+        // response, never the request path.
+        $actualId = $this->stringAt($json, 'id');
+
+        if ($actualId === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing id');
+        }
+
         $rawStatus = $this->stringAt($json, 'status');
 
         if ($rawStatus === '') {
@@ -417,7 +436,7 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
         $customId = $this->stringAt($json, 'custom_id');
 
         return new RefundGatewayResource(
-            refundId: $refundId,
+            refundId: $actualId,
             customId: $customId !== '' ? $customId : null,
             captureId: $this->captureIdFromLinks($json),
             amountMinor: $this->minorFromAmount($amount),

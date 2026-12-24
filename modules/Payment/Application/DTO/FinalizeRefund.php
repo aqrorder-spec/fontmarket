@@ -22,6 +22,16 @@ use Modules\Payment\Domain\Enums\RefundStatus;
  *                          provider amounts (null when the caller's answer
  *                          carries no amounts, e.g. a POST response — the
  *                          row's own persisted identity then stands);
+ *   expectedCustomId     — P1-FIN-RR-04: the provider resource's custom_id
+ *                          correlation the caller holds (recovery origin):
+ *                          the finalizer refuses it unless it equals the
+ *                          row's OWN refundRef — the expected LOCAL
+ *                          identity carried INTO the finalization boundary,
+ *                          never a caller-asserted boolean. Null when the
+ *                          caller's answer is not a provider-resource
+ *                          recovery (a POST answer, a webhook whose
+ *                          ladder already correlated the reference, a
+ *                          manual resolution acting on operator evidence);
  *   providerCaptureId    — the movement's original capture (verified
  *                          against the locked transaction when present);
  *   webhookEventId       — the webhook-row lock + disposition anchor
@@ -42,6 +52,7 @@ final class FinalizeRefund
         public readonly RefundStatus $to,
         public readonly ?int $expectedAmountMinor = null,
         public readonly ?string $expectedCurrency = null,
+        public readonly ?string $expectedCustomId = null,
         public readonly ?string $providerCaptureId = null,
         public readonly ?int $webhookEventId = null,
         public readonly ?string $leaseToken = null,

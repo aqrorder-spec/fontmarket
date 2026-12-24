@@ -190,6 +190,12 @@ final class FinalizeRefundOperation
                     $reason = 'capture-mismatch';
                 } elseif ($refund->providerRefundId !== null && $refund->providerRefundId !== $command->providerRefundId) {
                     $reason = 'movement-conflict';
+                } elseif ($command->expectedCustomId !== null && $command->expectedCustomId !== $refund->refundRef) {
+                    // P1-FIN-RR-04 §C: the provider resource's custom_id
+                    // correlation MUST equal the row's OWN refundRef — a
+                    // foreign or assumed correlation never reaches the
+                    // terminal writes from inside this boundary.
+                    $reason = 'custom-id-mismatch';
                 } elseif ($command->expectedAmountMinor !== null && (int) $refund->amountMinor !== $command->expectedAmountMinor) {
                     $reason = 'amount-mismatch';
                 } elseif ($command->expectedCurrency !== null && $refund->currency !== $command->expectedCurrency) {

@@ -461,6 +461,174 @@ final class RetryRefundOperationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-FIN-RR-04 — strict provider resource identity on the known
+    // movement recovery lane
+    // ----------------------------------------------------------------
+
+    public function testAKnownMovementRecoveryWithoutACustomIdCorrelationRoutesToManualReviewWithoutAnyLedgerMutation(): void
+    {
+        $seeded = $this->seedOpenReservation('approved', 'RFK-NOCUSTOM-1');
+
+        // The provider resource carries NO custom_id: amount, currency,
+        // capture all agree — and the correlation is still refused (never
+        // an amount-only acceptance).
+        $this->gateway->scriptedRefundResources['RFK-NOCUSTOM-1'] = new RefundGatewayResource(
+            refundId: 'RFK-NOCUSTOM-1',
+            customId: null,
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame(RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY, $outcome->reason);
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('approved', $row->statusValue(), 'A missing correlation never converges the row.');
+        $this->assertSame([], $this->outbox->eventNames(), 'NO ledger event for an unverified resource.');
+        $this->assertCount(1, $this->recoveryCases->rows, 'The durable case owns the disposition.');
+    }
+
+    public function testAKnownMovementRecoveryWithAForeignCustomIdIsRefusedForTheOperation(): void
+    {
+        $seeded = $this->seedOpenReservation('approved', 'RFK-FOREIGN-1');
+
+        // The resource's custom_id belongs to ANOTHER operation — the
+        // identity is foreign no matter how well the amounts agree.
+        $this->gateway->scriptedRefundResources['RFK-FOREIGN-1'] = new RefundGatewayResource(
+            refundId: 'RFK-FOREIGN-1',
+            customId: 'RF-' . str_pad(substr(md5('someone-else'), 0, 22), 22, '0'),
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame(RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY, $outcome->reason);
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('approved', $row->statusValue(), 'A foreign correlation never converges the row.');
+        $this->assertSame('RFK-FOREIGN-1', $row->providerRefundId, 'The recorded movement stays UNVERIFIED — never associated as confirmed.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No ledger mutation for an identity mismatch.');
+    }
+
+    public function testAKnownMovementRecoveryAnsweringADifferentMovementIdNeverFinalizes(): void
+    {
+        $seeded = $this->seedOpenReservation('approved', 'RFK-REQUESTED-1');
+
+        // The provider's RESPONSE answers a different movement id than
+        // the one requested (the adapter carries the ACTUAL id): the
+        // recovery lane refuses before any finalization.
+        $this->gateway->scriptedRefundResources['RFK-REQUESTED-1'] = new RefundGatewayResource(
+            refundId: 'RFK-ACTUAL-DIFFERENT',
+            customId: $seeded->refundRef,
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame(RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY, $outcome->reason);
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('approved', $row->statusValue(), 'The row never finalizes on a mismatched movement id.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    public function testAnAmountOnlyCollisionNeverAssociatesAForeignResource(): void
+    {
+        // TWO same-amount, same-currency operations; the resource looked
+        // up for operation 1 carries operation 2's correlation — amount
+        // agreement alone must NEVER associate it.
+        $seeded = $this->seedOpenReservation('approved', 'RFK-COLLIDE-1');
+
+        $sibling = $this->seedOpenReservation('approved', 'RFK-COLLIDE-2');
+
+        $this->assertSame(1000, $sibling->amountMinor, 'The sibling shares the amount (the collision premise).');
+
+        $this->gateway->scriptedRefundResources['RFK-COLLIDE-1'] = new RefundGatewayResource(
+            refundId: 'RFK-COLLIDE-1',
+            customId: $sibling->refundRef, // the FOREIGN correlation
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome, 'The foreign correlation is refused — amount agreement is not identity.');
+
+        // The CORRECT correlation recovers the right operation.
+        $this->gateway->scriptedRefundResources['RFK-COLLIDE-1'] = new RefundGatewayResource(
+            refundId: 'RFK-COLLIDE-1',
+            customId: $seeded->refundRef,
+            captureId: 'ftxn-retry-basis',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('recovered', $outcome->outcome, 'The exact correlation recovers its own operation.');
+        $this->assertSame('processed', $outcome->view?->status);
+        $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames(), 'ONE event for the ONE right operation.');
+        $this->assertSame('approved', $this->refunds->find((int) $sibling->id)->statusValue(), 'The sibling stays untouched.');
+    }
+
+    public function testTheFinalizerRefusesAConvergingResourceWhoseCustomIdDisagreesWithTheRow(): void
+    {
+        $seeded = $this->seedOpenReservation('approved', 'RFK-CONTRACT-1');
+
+        $finalizer = new FinalizeRefundOperation(
+            $this->transactions,
+            new InMemoryPaymentWebhookEventRepository(),
+            $this->refunds,
+            $this->recoveryCases,
+            $this->orderStatus,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $finalizer->finalize(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-CONTRACT-1',
+                to: RefundStatus::PROCESSED,
+                expectedAmountMinor: 1000,
+                expectedCurrency: 'USD',
+                expectedCustomId: 'RF-' . str_pad(substr(md5('someone-else'), 0, 22), 22, '0'),
+                providerCaptureId: 'ftxn-retry-basis',
+                origin: 'recovery',
+            ));
+            $this->fail('A disagreeing custom_id correlation must be refused at the finalization boundary.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('custom-id-mismatch', $mismatch->getMessage());
+        }
+
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('approved', $row->statusValue(), 'Nothing converged.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    // ----------------------------------------------------------------
     // The fencing invariant (finalizer level)
     // ----------------------------------------------------------------
 

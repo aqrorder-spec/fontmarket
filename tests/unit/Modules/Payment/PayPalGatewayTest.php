@@ -917,6 +917,75 @@ final class PayPalGatewayTest extends TestCase
         $this->gateway->refundResource('REFUND-ID-NOCUR');
     }
 
+    // ----------------------------------------------------------------
+    // P1-FIN-RR-04 — strict provider resource identity (the response is
+    // the ONLY identity source; the request path id is never echoed)
+    // ----------------------------------------------------------------
+
+    /**
+     * A response answering a DIFFERENT movement id than requested carries
+     * that ACTUAL id — the DTO never masquerades as the requested one,
+     * so the callers' exact-match verification refuses it (Test B).
+     */
+    public function testRefundResourceCarriesTheActualResponseIdNeverTheRequestEcho(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => 'REFUND-ID-ACTUAL-9',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000RR4',
+            'links'     => [
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAPTURE-RR4-1'],
+            ],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-REQUESTED-9');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('REFUND-ID-ACTUAL-9', $resource->refundId, 'The ACTUAL response id — never the request echo.');
+        $this->assertNotSame('REFUND-ID-REQUESTED-9', $resource->refundId);
+        $this->assertSame('RF-00000000000000000000RR4', $resource->customId);
+        $this->assertSame('CAPTURE-RR4-1', $resource->captureId);
+        $this->assertSame(1000, $resource->amountMinor, 'Amount value parsed from the response.');
+        $this->assertSame('USD', $resource->currency, 'Currency parsed from the response.');
+        $this->assertSame('processed', $resource->status);
+        $this->assertSame('COMPLETED', $resource->rawStatus);
+    }
+
+    /** A response WITHOUT an id is a malformed resource contract — the identity is never fabricated from the request (Test C). */
+    public function testRefundResourceLookupWithoutAnIdFailsClosed(): void
+    {
+        $this->queueToken();
+
+        $body = $this->refundResourceBody('COMPLETED');
+        unset($body['id']);
+
+        $this->transport->queueJson(200, $body);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('missing id');
+
+        $this->gateway->refundResource('REFUND-ID-REQUESTED-C');
+    }
+
+    /** A response without custom_id leaves the correlation NULL — never substituted with the request's expectation (Test D shape). */
+    public function testRefundResourceLookupWithoutACustomIdLeavesTheCorrelationNull(): void
+    {
+        $this->queueToken();
+
+        $body = $this->refundResourceBody('COMPLETED');
+        unset($body['custom_id']);
+
+        $this->transport->queueJson(200, $body);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-BODY');
+
+        $this->assertNotNull($resource);
+        $this->assertNull($resource->customId, 'The correlation stays null — the caller refuses it (no fallback).');
+        $this->assertSame('REFUND-ID-BODY', $resource->refundId, 'The movement id still carries the response\'s actual value.');
+    }
+
     /** The refund POST maps an UNKNOWN provider status to 'unresolved' (never a rejection guess). */
     public function testRefundPostMapsAnUnknownRefundStatusToUnresolved(): void
     {

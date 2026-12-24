@@ -289,6 +289,49 @@ final class RetryRefundOperation
             );
         }
 
+        // P1-FIN-RR-04 — STRICT provider resource identity, verified
+        // BEFORE any finalization write. The resource's ACTUAL movement id
+        // (parsed from the provider's RESPONSE, never the request echo)
+        // must equal the row's recorded movement; the provider's custom_id
+        // correlation must equal the operation's OWN refundRef EXACTLY —
+        // never null, never a foreign reference, never an amount-only or
+        // capture-only fallback. Any disagreement: no terminal state, no
+        // ledger movement, no movement marked verified — a durable manual
+        // case with safe diagnostics owns the resolution.
+        if ($resource->refundId !== (string) $row->providerRefundId) {
+            $this->releaseLease((int) $row->id, $leaseToken);
+
+            return $this->openManualReviewCase(
+                $row,
+                $transactionId,
+                $resource->captureId,
+                RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY,
+                sprintf(
+                    'the provider resource answered movement id "%s" while the reservation recorded "%s" — the resource identity is not this operation\'s movement',
+                    $resource->refundId,
+                    (string) $row->providerRefundId,
+                ),
+            );
+        }
+
+        if ($resource->customId === null || $resource->customId !== $row->refundRef) {
+            $this->releaseLease((int) $row->id, $leaseToken);
+
+            return $this->openManualReviewCase(
+                $row,
+                $transactionId,
+                $resource->captureId,
+                RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY,
+                $resource->customId === null
+                    ? 'the provider resource carries no custom_id correlation for this operation'
+                    : sprintf(
+                        'the provider resource\'s custom_id correlation ("%s") is not this operation\'s refundRef ("%s")',
+                        $resource->customId,
+                        $row->refundRef,
+                    ),
+            );
+        }
+
         if ($resource->status === 'unresolved') {
             // Unknown provider vocabulary: never a terminal guess — the
             // reservation stays open, the outcome is visible.
@@ -318,6 +361,7 @@ final class RetryRefundOperation
             to: $to,
             expectedAmountMinor: $resource->amountMinor,
             expectedCurrency: $resource->currency,
+            expectedCustomId: $resource->customId,
             providerCaptureId: $resource->captureId,
             leaseToken: $leaseToken,
             origin: 'recovery',
