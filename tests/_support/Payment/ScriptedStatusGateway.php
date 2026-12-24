@@ -40,6 +40,12 @@ final class ScriptedStatusGateway implements PaymentGatewayInterface
     /** @var \Throwable|null when set, capture() throws this instead of answering */
     public ?\Throwable $captureFailure = null;
 
+    /** @var array<string, ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource> movement id => scripted refund-resource answer (P2-RR-09 lanes; null = the 404 posture) */
+    public array $refundResourceScript = [];
+
+    /** @var list<string> every movement id refundResource() was asked for, in order */
+    public array $refundResourceLookups = [];
+
     public function __construct(private readonly string $providerId = 'paypal')
     {
     }
@@ -90,9 +96,17 @@ final class ScriptedStatusGateway implements PaymentGatewayInterface
         throw new \LogicException('ScriptedStatusGateway serves status inquiries only.');
     }
 
-    /** P1-RF-02: the refund-resource lookup is refund-lane-only territory. */
+    /** P1-RF-02: the refund-resource lookup is refund-lane-only territory — P2-RR-09: scripted answers for the recovery-identity lanes (no scripted answer = a lane bug, never a guess). */
     public function refundResource(string $providerRefundId): ?\Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource
     {
-        throw new \LogicException('ScriptedStatusGateway serves status inquiries only.');
+        $this->refundResourceLookups[] = $providerRefundId;
+
+        if (array_key_exists($providerRefundId, $this->refundResourceScript)) {
+            return $this->refundResourceScript[$providerRefundId];
+        }
+
+        throw new \LogicException(
+            'ScriptedStatusGateway: no scripted refund-resource answer for movement ' . $providerRefundId . '.',
+        );
     }
 }

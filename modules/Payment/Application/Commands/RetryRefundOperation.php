@@ -25,6 +25,7 @@ use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\RecoveryCasePersistenceFailed;
 use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
 use Modules\Payment\Domain\Exceptions\RetryClaimStale;
+use Modules\Payment\Domain\Services\RefundCaptureIdentityPolicy;
 use Modules\Payment\Domain\Services\RefundRetryPolicy;
 
 /**
@@ -356,6 +357,34 @@ final class RetryRefundOperation
                 $resource->captureId,
                 RefundRecoveryCase::REASON_PROVIDER_STATUS_UNRESOLVED,
                 'the provider resource carries an unknown refund status (' . $resource->rawStatus . ')',
+            );
+        }
+
+        // P2-RR-09: the provider-specific recovery contract — PayPal's
+        // refund resource proves its ORIGINAL capture ONLY through the
+        // documented up link (the resource field list carries no
+        // alternate authoritative capture identity; see
+        // RefundCaptureIdentityPolicy for the citations). When the
+        // provider REQUIRES that relationship and this resource cannot
+        // carry it (missing, blank, malformed, or foreign up link), the
+        // recovery CANNOT verify the original-capture identity: durable
+        // manual review BEFORE any finalization — no terminal refund
+        // status, no order mutation, no finance.refund_processed outbox
+        // event, no Finance ledger booking may follow from a resource
+        // that never proved which capture it refunds. The policy stays
+        // provider-specific (never imposed on providers whose contracts
+        // express the capture identity differently — constraint #9).
+        if (RefundCaptureIdentityPolicy::forProvider($row->provider)->recoveryRequiresCaptureIdentity()
+            && ($resource->captureId === null || $resource->captureId === '')
+        ) {
+            $this->releaseLease((int) $row->id, $leaseToken);
+
+            return $this->openManualReviewCase(
+                $row,
+                $transactionId,
+                null,
+                RefundRecoveryCase::REASON_CAPTURE_IDENTITY_MISSING,
+                'the provider resource carries no authoritative original-capture identity (missing, blank, or malformed up link) — the original-capture relationship this provider\'s refund-recovery contract requires cannot be proven',
             );
         }
 

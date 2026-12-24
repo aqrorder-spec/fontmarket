@@ -1102,4 +1102,195 @@ final class RetryRefundOperationTest extends TestCase
         $this->assertSame('unknown-reference', $outcome->reason);
         $this->assertSame([], $this->gateway->refundCalls);
     }
+
+    // ----------------------------------------------------------------
+    // P2-RR-09 — PayPal refund recovery must PROVE the original capture
+    // ----------------------------------------------------------------
+
+    /** Seed an OPEN paypal reservation with a KNOWN movement against a paypal verified transaction. */
+    private function seedPaypalKnownMovementReservation(string $providerRefundId, string $status = 'requested'): Refund
+    {
+        $attemptId = (new \Tests\Support\Payment\InMemoryPaymentAttemptRepository())->insert(
+            \Modules\Payment\Domain\Entities\PaymentAttempt::initiate(
+                attemptRef: 'PA-' . str_pad(substr(md5('paypal-' . $providerRefundId), 0, 22), 22, '0'),
+                orderId: self::ORDER_ID,
+                provider: 'paypal',
+                amountMinor: 4500,
+                currency: 'USD',
+                redirectUrl: '/webhooks/fake/pay-sandbox?ref=paypal-1',
+                returnUrl: '/account/orders',
+                cancelUrl: null,
+                idempotencyKey: 'paypal-key-' . substr(md5($providerRefundId), 0, 8),
+                expiresAt: '2026-12-25 12:00:00',
+            ),
+        );
+
+        $txnId = $this->transactions->insert(PaymentTransaction::recordVerified(
+            attemptId: $attemptId,
+            provider: 'paypal',
+            providerTxnId: 'ftxn-paypal-cap',
+            providerEventId: 'evt-paypal-cap',
+            orderId: self::ORDER_ID,
+            amountMinor: 4500,
+            currency: 'USD',
+            verifiedAt: '2026-12-24 11:00:00',
+        ));
+
+        $refundRef = 'RF-' . str_pad(substr(md5($providerRefundId), 0, 22), 22, '0');
+
+        $refundId = $this->refunds->insert(Refund::request(
+            refundRef: $refundRef,
+            paymentTransactionId: $txnId,
+            orderId: self::ORDER_ID,
+            amountMinor: 1000,
+            currency: 'USD',
+            provider: 'paypal',
+            reason: 'the original operation',
+            actorId: 9,
+            firstProviderRequestAt: '2026-12-24 11:30:00',
+        ));
+
+        $this->refunds->updateStatus($refundId, RefundStatus::from($status), $providerRefundId, null);
+
+        return $this->refunds->findByReference($refundRef) ?? throw new \RuntimeException('seeded paypal reservation vanished');
+    }
+
+    private function paypalCommand(\Modules\Payment\Domain\Contracts\PaymentGatewayInterface $gateway): RetryRefundOperation
+    {
+        return new RetryRefundOperation(
+            $gateway,
+            $this->transactions,
+            $this->refunds,
+            new FinalizeRefundOperation(
+                $this->transactions,
+                new InMemoryPaymentWebhookEventRepository(),
+                $this->refunds,
+                $this->recoveryCases,
+                $this->orderStatus,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(self::NOW),
+            ),
+            $this->recoveryCases,
+            RefundRetryPolicy::forProvider('paypal'),
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+    }
+
+    public function testAPayPalRecoveryWithoutACaptureIdentityRoutesToDurableManualReviewNotFinalization(): void
+    {
+        $seeded  = $this->seedPaypalKnownMovementReservation('RFK-P2RR09-1');
+        $gateway = new \Tests\Support\Payment\ScriptedStatusGateway('paypal');
+        $gateway->refundResourceScript['RFK-P2RR09-1'] = new RefundGatewayResource(
+            refundId: 'RFK-P2RR09-1',
+            customId: $seeded->refundRef,
+            captureId: null, // the missing up link: the resource CANNOT prove the original capture
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->paypalCommand($gateway)->handle($seeded->refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame('capture_identity_missing', $outcome->reason, 'The durable manual-review reason is the stable capture_identity_missing code.');
+
+        // The durable case: open, provider-specific reason, no capture asserted.
+        $this->assertCount(1, $this->recoveryCases->rows);
+        $case = \reset($this->recoveryCases->rows);
+        $this->assertSame(RefundRecoveryCase::REASON_CAPTURE_IDENTITY_MISSING, $case->reasonCode);
+        $this->assertSame((int) $seeded->id, (int) $case->refundId);
+        $this->assertNull($case->providerCaptureId, 'No capture is guessed onto the case.');
+
+        // NOTHING finalized: the row stays OPEN with its recorded movement,
+        // the lease released, zero order mutation, zero outbox events.
+        $row = $this->refunds->findByReference($seeded->refundRef) ?? throw new \RuntimeException('row vanished');
+        $this->assertSame('requested', $row->statusValue());
+        $this->assertSame('RFK-P2RR09-1', $row->providerRefundId, 'The recorded movement identity stands.');
+        $this->assertNull($row->retryLeaseToken, 'The manual-review outcome released the lease.');
+
+        $this->assertSame([], $this->outbox->eventNames(), 'No finance.refund_processed event — no Finance ledger booking may follow.');
+        $this->assertSame([], $this->orderStatus->calls, 'No order mutation.');
+        $this->assertContains('payment.refund_recovery_opened', $this->audit->actions());
+    }
+
+    public function testAPayPalRecoveryWithTheExactCaptureIdentityCompletesThroughTheCanonicalFinalizer(): void
+    {
+        $seeded  = $this->seedPaypalKnownMovementReservation('RFK-P2RR09-2');
+        $gateway = new \Tests\Support\Payment\ScriptedStatusGateway('paypal');
+        $gateway->refundResourceScript['RFK-P2RR09-2'] = new RefundGatewayResource(
+            refundId: 'RFK-P2RR09-2',
+            customId: $seeded->refundRef,
+            captureId: 'ftxn-paypal-cap', // the EXACT original capture of the locked transaction
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->paypalCommand($gateway)->handle($seeded->refundRef);
+
+        $this->assertSame('recovered', $outcome->outcome);
+        $this->assertSame('processed', $outcome->view?->status);
+
+        $row = $this->refunds->findByReference($seeded->refundRef) ?? throw new \RuntimeException('row vanished');
+        $this->assertSame('processed', $row->statusValue());
+        $this->assertSame('RFK-P2RR09-2', $row->providerRefundId);
+        $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames());
+        $this->assertSame([], $this->recoveryCases->rows, 'No manual case on the proven-identity recovery.');
+    }
+
+    public function testAPayPalRecoveryWithAForeignCaptureIdentityIsRefusedNotFinalized(): void
+    {
+        $seeded  = $this->seedPaypalKnownMovementReservation('RFK-P2RR09-3');
+        $gateway = new \Tests\Support\Payment\ScriptedStatusGateway('paypal');
+        $gateway->refundResourceScript['RFK-P2RR09-3'] = new RefundGatewayResource(
+            refundId: 'RFK-P2RR09-3',
+            customId: $seeded->refundRef,
+            captureId: 'ftxn-FOREIGN-cap', // a DIFFERENT capture than the locked transaction's
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->paypalCommand($gateway)->handle($seeded->refundRef);
+
+        // The finalizer's capture-mismatch refusal routes to the durable
+        // manual-review case — no terminal transition, no outbox event.
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame(RefundRecoveryCase::REASON_RESOURCE_CONTRADICTORY, \reset($this->recoveryCases->rows)->reasonCode);
+
+        $row = $this->refunds->findByReference($seeded->refundRef) ?? throw new \RuntimeException('row vanished');
+        $this->assertSame('requested', $row->statusValue(), 'A foreign capture never finalizes the operation.');
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    public function testANonPayPalRecoveryWithoutACaptureIdentityStillConverges(): void
+    {
+        // The policy is provider-specific: a provider whose contract does
+        // NOT require the original-capture proof (the fake) still converges
+        // with a resource that carries no capture id — the PayPal
+        // requirement is never imposed blindly on every provider.
+        $seeded = $this->seedOpenReservation('approved', 'RFK-NONPP-CAP-1');
+
+        $this->gateway->scriptedRefundResources['RFK-NONPP-CAP-1'] = new RefundGatewayResource(
+            refundId: 'RFK-NONPP-CAP-1',
+            customId: $seeded->refundRef,
+            captureId: null,
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->command()->handle($seeded->refundRef);
+
+        $this->assertSame('recovered', $outcome->outcome);
+        $this->assertSame('processed', $outcome->view?->status);
+        $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames());
+        $this->assertSame([], $this->recoveryCases->rows);
+    }
 }

@@ -596,6 +596,17 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
         return db()->table('refund_recovery_cases')->select('status, resolution, resolved_by, evidence_ref, resolved_at')->where('refund_id', $refundId)->get()->getRowArray();
     }
 
+    /** P2-RR-09: the FULL case row (reason code + provider capture + status) — null when no case exists. @return array<string, mixed>|null */
+    private function caseRowFor(int $refundId): ?array
+    {
+        return db()->table('refund_recovery_cases')
+            ->select('refund_id, refund_ref, provider, provider_capture_id, reason_code, status, resolution, created_at')
+            ->where('refund_id', $refundId)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+    }
+
     public function testAResolvedCaseDisagreeingWithTheTerminalRefundConflictsOnTheRealSchema(): void
     {
         [$refundId, $refundRef] = $this->seedTerminalWithResolvedCase('processed', 'rejected');
@@ -646,5 +657,164 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
         $this->assertSame($caseBefore, $this->caseRow($refundId), 'No stamp moved through the idempotent replay.');
         $this->assertSame($resolutionAuditsBefore, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults(), 'The replay duplicated no resolution audit.');
         $this->assertSame(0, $this->outboxRefundEvents(), 'The replay duplicated no finance event.');
+    }
+
+    // ----------------------------------------------------------------
+    // P2-RR-09 — PayPal refund recovery must PROVE the original capture
+    // (the real-schema evidence: the durable case, no finalization)
+    // ----------------------------------------------------------------
+
+    /** Seed an OPEN paypal-provider reservation with a KNOWN movement against a paypal verified transaction. */
+    private function seedPaypalReservation(array $overrides = []): array
+    {
+        $attemptId  = PaymentTestDatabase::attempt(self::ORDER_ID, 'pay-rr09-int-1');
+        $txnId      = PaymentTestDatabase::transaction($attemptId, self::ORDER_ID, [
+            'provider'        => 'paypal',
+            'provider_txn_id' => 'ftxn-paypal-int',
+        ]);
+        $refundId   = PaymentTestDatabase::refund($txnId, self::ORDER_ID, array_merge([
+            'amount_minor'              => 1000,
+            'provider'                  => 'paypal',
+            'status'                    => 'approved',
+            'provider_refund_id'        => 'RFK-RR09-INT-1',
+            'first_provider_request_at' => '2026-12-24 11:30:00',
+            'retry_attempts'            => 1,
+            'last_attempt_at'           => '2026-12-24 11:30:00',
+        ], $overrides));
+
+        return [$refundId, $txnId, (string) $this->refundRow($refundId)['refund_ref']];
+    }
+
+    private function paypalRetryCommand(\Tests\Support\Payment\ScriptedStatusGateway $gateway): RetryRefundOperation
+    {
+        return new RetryRefundOperation(
+            $gateway,
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::refundRepository(),
+            $this->finalizer(),
+            DatabaseProvider::refundRecoveryCaseRepository(),
+            RefundRetryPolicy::forProvider('paypal'),
+            service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+    }
+
+    private function scriptedPaypalResource(string $movementId, string $refundRef, ?string $captureId): \Tests\Support\Payment\ScriptedStatusGateway
+    {
+        $gateway = new \Tests\Support\Payment\ScriptedStatusGateway('paypal');
+        $gateway->refundResourceScript[$movementId] = new RefundGatewayResource(
+            refundId: $movementId,
+            customId: $refundRef,
+            captureId: $captureId,
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        return $gateway;
+    }
+
+    public function testAPayPalRecoveryWithAMissingCaptureIdentityOpensTheDurableCaseAndNeverFinalizes(): void
+    {
+        [$refundId, $txnId, $refundRef] = $this->seedPaypalReservation();
+
+        // The resource carries NO authoritative original-capture identity
+        // (the missing up link): exact movement id + custom id +
+        // amount/currency are NOT enough when the provider's recovery
+        // contract requires the original-capture relationship.
+        $gateway = $this->scriptedPaypalResource('RFK-RR09-INT-1', $refundRef, null);
+
+        $outcome = $this->paypalRetryCommand($gateway)->handle($refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame('capture_identity_missing', $outcome->reason);
+
+        // The durable manual-review case on the REAL schema.
+        $case = $this->caseRowFor($refundId);
+
+        $this->assertNotNull($case, 'The durable refund_recovery_cases row exists.');
+        $this->assertSame('capture_identity_missing', (string) $case['reason_code']);
+        $this->assertSame('open', (string) $case['status']);
+        $this->assertNull($case['provider_capture_id'], 'No capture is guessed onto the case.');
+
+        // NOTHING finalized: the refund stays open, no finance event, no
+        // order mutation, no terminal audit.
+        $this->assertSame('approved', (string) $this->refundRow($refundId)['status']);
+        $this->assertSame(0, $this->outboxRefundEvents(), 'No finance.refund_processed outbox event — no Finance ledger booking may follow.');
+        $this->assertSame(0, (int) db()->table('audit_logs')->where('action', 'finance.refund_processed')->countAllResults(), 'No terminal audit row.');
+
+        $order = db()->table('orders')->select('status')->where('id', self::ORDER_ID)->limit(1)->get()->getRowArray();
+        $this->assertSame('paid', (string) $order['status'], 'No order mutation from an unproven recovery.');
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_opened')->countAllResults(), 'The case opening is audited atomically with the row.');
+    }
+
+    public function testAPayPalRecoveryWithTheExactCaptureIdentityConvergesThroughTheCanonicalFinalizer(): void
+    {
+        [$refundId, $txnId, $refundRef] = $this->seedPaypalReservation();
+
+        $gateway = $this->scriptedPaypalResource('RFK-RR09-INT-1', $refundRef, 'ftxn-paypal-int');
+
+        $outcome = $this->paypalRetryCommand($gateway)->handle($refundRef);
+
+        $this->assertSame('recovered', $outcome->outcome);
+        $this->assertSame('processed', $outcome->view?->status);
+
+        $this->assertSame('processed', (string) $this->refundRow($refundId)['status']);
+        $this->assertSame(1, $this->outboxRefundEvents());
+        $this->assertNull($this->caseRowFor($refundId), 'No manual case on the proven-identity recovery.');
+    }
+
+    public function testAPayPalRecoveryWithAForeignCaptureIdentityIsRefusedOnTheRealSchema(): void
+    {
+        [$refundId, $txnId, $refundRef] = $this->seedPaypalReservation();
+
+        $gateway = $this->scriptedPaypalResource('RFK-RR09-INT-1', $refundRef, 'ftxn-FOREIGN-int');
+
+        $outcome = $this->paypalRetryCommand($gateway)->handle($refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+
+        $case = $this->caseRowFor($refundId);
+
+        $this->assertNotNull($case, 'The foreign-capture refusal routes to the durable case.');
+        $this->assertSame('resource_contradictory', (string) $case['reason_code']);
+
+        $this->assertSame('approved', (string) $this->refundRow($refundId)['status'], 'A foreign capture never finalizes the operation.');
+        $this->assertSame(0, $this->outboxRefundEvents());
+    }
+
+    public function testAMalformedCaptureLinkIsTreatedAsAMissingIdentityNotAMatch(): void
+    {
+        // The REAL PayPal adapter parses the resource through the strict
+        // documented-shape up-link parser: a malformed link (the
+        // refunds-path trap) yields NO capture identity — the same
+        // capture_identity_missing manual-review posture as an absent
+        // link. The adapter is driven through the fake HTTP transport
+        // (the contract-test seam of PayPalGatewayTest) and its resource
+        // projection feeds the retry lane below.
+        [$refundId, $txnId, $refundRef] = $this->seedPaypalReservation();
+
+        $resource = new RefundGatewayResource(
+            refundId: 'RFK-RR09-INT-1',
+            customId: $refundRef,
+            captureId: null, // the strict parser's answer for a malformed up link
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $gateway = new \Tests\Support\Payment\ScriptedStatusGateway('paypal');
+        $gateway->refundResourceScript['RFK-RR09-INT-1'] = $resource;
+
+        $outcome = $this->paypalRetryCommand($gateway)->handle($refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame('capture_identity_missing', $outcome->reason);
+
+        $this->assertSame('approved', (string) $this->refundRow($refundId)['status']);
+        $this->assertSame(0, $this->outboxRefundEvents());
+        $this->assertSame('capture_identity_missing', (string) $this->caseRowFor($refundId)['reason_code']);
     }
 }

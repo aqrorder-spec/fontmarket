@@ -686,8 +686,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     /**
      * The ORIGINAL capture id behind a refund resource: the documented
      * `up` link relationship (…/v2/payments/captures/{id}). Null when the
-     * resource carries no up link — the lane treats that as missing
+     * resource carries no VALID up link — the lane treats that as missing
      * correlation metadata (held for reconciliation), never a guess.
+     *
+     * P2-RR-09: a missing, blank, malformed (non-captures path), or
+     * FOREIGN-host up link yields null exactly like an absent one — a
+     * resource that cannot PROVE its original-capture relationship is
+     * never treated as a match (the recovery lane's provider-specific
+     * capture-identity requirement consumes this posture).
      *
      * @param array<string, mixed> $resource
      */
@@ -717,14 +723,28 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     /** Trailing path segment of an up link: …/v2/payments/captures/{id}. */
     private function captureIdFromUpLinkHref(string $href): string
     {
-        $path  = (string) parse_url($href, PHP_URL_PATH);
-        $slash = strrpos($path, '/');
+        // P2-RR-09: the up link's DOCUMENTED shape is the captures
+        // resource path on a PayPal API host — the official refund-resource
+        // sample response carries {"rel":"up","method":"GET",
+        // "href":"https://api-m.paypal.com/v2/payments/captures/{id}"}
+        // (developer.paypal.com/api/payments/v2/refunds-get, checked
+        // 2026-12-25). Anything else — a foreign host, a refunds path, a
+        // trailing token that is not a capture resource id, relative junk
+        // — is NOT an authoritative original-capture identity: '' (never
+        // a guessed trailing segment; the href is never fetched, no
+        // arbitrary-URL trust).
+        $host = (string) parse_url($href, PHP_URL_HOST);
+        $path = (string) parse_url($href, PHP_URL_PATH);
 
-        if ($slash === false || $slash === strlen($path) - 1) {
+        if ($host !== '' && preg_match('/(^|\.)paypal\.com$/i', $host) !== 1) {
             return '';
         }
 
-        return rawurldecode(substr($path, $slash + 1));
+        if (preg_match('#^/v2/payments/captures/([A-Za-z0-9_-]+)$#', $path, $match) !== 1) {
+            return '';
+        }
+
+        return rawurldecode($match[1]);
     }
 
     /** PayPal event_type -> VerifiedPaymentEvent kind vocabulary. */

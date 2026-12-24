@@ -48,6 +48,9 @@ final class RefundRecoveryCase
 
     public const REASON_MANUAL_HOLD = 'manual_hold';
 
+    /** P2-RR-09: the resource cannot prove the provider-required original-capture identity (missing/blank/malformed/foreign up link). */
+    public const REASON_CAPTURE_IDENTITY_MISSING = 'capture_identity_missing';
+
     public function __construct(
         public readonly ?int $id,
         public readonly int $refundId,

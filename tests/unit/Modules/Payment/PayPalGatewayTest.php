@@ -830,6 +830,124 @@ final class PayPalGatewayTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P2-RR-09 — the up link: the ONLY authoritative original-capture
+    // identity on a refund resource (documented-shape parsing)
+    // ----------------------------------------------------------------
+
+    /** @param list<array<string, mixed>> $links */
+    private function queueRefundResourceBodyWithLinks(array $links, string $movementId = 'REFUND-ID-CAP'): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => $movementId,
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000CA',
+            'links'     => $links,
+        ]);
+    }
+
+    /** A well-formed `up` relationship parses the EXACT expected capture id (sandbox + live API hosts both documented). */
+    public function testAWellFormedUpLinkParsesTheExactCaptureId(): void
+    {
+        foreach (['https://api-m.sandbox.paypal.com', 'https://api-m.paypal.com'] as $base) {
+            $this->setUp();
+
+            $this->queueRefundResourceBodyWithLinks([
+                ['rel' => 'self', 'href' => $base . '/v2/payments/refunds/REFUND-ID-CAP'],
+                ['rel' => 'up', 'href' => $base . '/v2/payments/captures/2GG279541U471931P'],
+            ]);
+
+            $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+            $this->assertNotNull($resource, $base);
+            $this->assertSame('2GG279541U471931P', $resource->captureId, $base . ': the documented up-link shape parses the exact capture id.');
+        }
+    }
+
+    /** A missing `up` relationship produces captureId = null — never a guessed value. */
+    public function testAMissingUpRelationshipProducesANullCaptureId(): void
+    {
+        $this->queueRefundResourceBodyWithLinks([
+            ['rel' => 'self', 'href' => 'https://api-m.paypal.com/v2/payments/refunds/REFUND-ID-CAP'],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+        $this->assertNotNull($resource);
+        $this->assertNull($resource->captureId, 'No up link — no capture identity, never a guess.');
+    }
+
+    /** An empty/blank `up` href produces the null/invalid posture. */
+    public function testABlankUpLinkHrefProducesANullCaptureId(): void
+    {
+        foreach (['', '   '] as $blank) {
+            $this->setUp();
+
+            $this->queueRefundResourceBodyWithLinks([
+                ['rel' => 'up', 'href' => $blank],
+                ['rel' => 'up', 'href' => ''],
+            ]);
+
+            $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+            $this->assertNotNull($resource, $blank);
+            $this->assertNull($resource->captureId, sprintf('href "%s" is not an authoritative capture identity.', $blank));
+        }
+    }
+
+    /**
+     * A MALFORMED path never yields its trailing segment as a capture id —
+     * the refunds-path "…/refunds/{id}/up" trap answers null, not "up"
+     * and not the refund id.
+     */
+    public function testAMalformedUpLinkPathProducesANullCaptureIdNeverATrailingToken(): void
+    {
+        foreach ([
+            'https://api-m.paypal.com/v2/payments/refunds/REFUND-ID-CAP/up',
+            'https://api-m.paypal.com/v2/payments/captures/CAP-1/captures/CAP-2',
+            'https://api-m.paypal.com/v2/payments/captures/',
+            'v2/payments/captures/CAPTURE-9',
+        ] as $href) {
+            $this->setUp();
+
+            $this->queueRefundResourceBodyWithLinks([
+                ['rel' => 'up', 'href' => $href],
+            ]);
+
+            $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+            $this->assertNotNull($resource, $href);
+            $this->assertNull($resource->captureId, sprintf('href "%s" is not the documented captures-resource shape — never a capture id.', $href));
+        }
+    }
+
+    /**
+     * A FOREIGN host on the up link is rejected: the documented shape is
+     * the captures resource path on a PayPal API host, and no arbitrary
+     * URL supplied in a resource payload is ever trusted or fetched.
+     */
+    public function testAForeignUpLinkHostIsRejected(): void
+    {
+        foreach ([
+            'https://evil.example.com/v2/payments/captures/CAPTURE-9',
+            'https://notpaypal.com/v2/payments/captures/CAPTURE-9',
+            'https://paypal.com.evil.example.com/v2/payments/captures/CAPTURE-9',
+        ] as $href) {
+            $this->setUp();
+
+            $this->queueRefundResourceBodyWithLinks([
+                ['rel' => 'up', 'href' => $href],
+            ]);
+
+            $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+            $this->assertNotNull($resource, $href);
+            $this->assertNull($resource->captureId, sprintf('href "%s" is a foreign host — never an authoritative capture identity.', $href));
+        }
+    }
+
+    // ----------------------------------------------------------------
     // P1-RF-02 follow-up: refund resource STATUS projection (WP-2)
     // ----------------------------------------------------------------
 
