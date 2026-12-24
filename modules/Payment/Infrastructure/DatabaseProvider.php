@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Infrastructure;
 
+use Modules\Payment\Application\Commands\FinalizeRefundOperation;
 use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Application\Commands\RetryRefundOperation;
 use Modules\Payment\Application\Commands\CapturePendingPayment;
 use Modules\Payment\Application\Commands\ExpireAttempts;
 use Modules\Payment\Application\Commands\ProcessWebhook;
@@ -26,6 +28,7 @@ use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
+use Modules\Payment\Domain\Services\RefundRetryPolicy;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
 use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
@@ -235,6 +238,7 @@ final class DatabaseProvider
             self::paymentTransactionRepository(),
             self::paymentWebhookEventRepository(),
             self::refundRepository(),
+            self::finalizeRefundOperation(),
             service('outbox'),
             service('auditWriter'),
             service('clock'),
@@ -245,11 +249,50 @@ final class DatabaseProvider
     {
         return new ProcessRefund(
             OrderSeamProvider::orderSnapshotQuery(),
-            OrderSeamProvider::orderStatusMutation(),
             self::paymentGateway(),
             self::paymentTransactionRepository(),
             self::refundRepository(),
+            self::finalizeRefundOperation(),
             service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * THE canonical refund finalization path (P1-RF-02 follow-up, WP-4):
+     * every refund terminal transition — manual settle, webhook
+     * convergence, same-operation retry, provider-resource recovery —
+     * flows through this one service.
+     */
+    public static function finalizeRefundOperation(): FinalizeRefundOperation
+    {
+        return new FinalizeRefundOperation(
+            self::paymentTransactionRepository(),
+            self::paymentWebhookEventRepository(),
+            self::refundRepository(),
+            OrderSeamProvider::orderStatusMutation(),
+            service('outbox'),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * P1-RF-02 follow-up (WP-1): the same-operation retry command —
+     * existing refundRef in, exact replay / GET-recovery / manual case
+     * out; never a new reservation. The retention policy is the
+     * selected gateway's own documented capability.
+     */
+    public static function retryRefundOperation(): RetryRefundOperation
+    {
+        return new RetryRefundOperation(
+            self::paymentGateway(),
+            self::paymentTransactionRepository(),
+            self::refundRepository(),
+            self::finalizeRefundOperation(),
+            self::refundRecoveryCaseRepository(),
+            RefundRetryPolicy::forProvider(self::paymentGateway()->provider()),
             service('auditWriter'),
             service('clock'),
         );

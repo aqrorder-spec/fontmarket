@@ -174,7 +174,7 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
         }
 
         $this->rows[$refundId] = Refund::fromRow(
-            $refund->toArray() + ['provider_refund_id' => $providerRefundId],
+            array_merge($refund->toArray(), ['provider_refund_id' => $providerRefundId]),
         );
     }
 

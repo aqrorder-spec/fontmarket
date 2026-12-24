@@ -116,6 +116,12 @@ final class FakePaymentGateway implements PaymentGatewayInterface
     /** P1-RF-02: scripted lookup failure for the redelivery posture. */
     public bool $failNextRefundResource = false;
 
+    /** P1-RF-02 follow-up (retry & recovery): scripted refund POST answer — the exact RefundGatewayResult a retry settles through (null = the default COMPLETED posture). */
+    public ?RefundGatewayResult $scriptedRefundResult = null;
+
+    /** P1-RF-02 follow-up (retry & recovery): scripted refund POST transport failure (the ambiguous timeout posture). */
+    public bool $failNextRefund = false;
+
     public function provider(): string
     {
         return self::PROVIDER_ID;
@@ -218,6 +224,16 @@ final class FakePaymentGateway implements PaymentGatewayInterface
             'amount_minor'        => $request->amountMinor,
             'currency'            => $request->currency,
         ];
+
+        if ($this->failNextRefund) {
+            $this->failNextRefund = false;
+
+            throw GatewayUnavailable::forProvider(self::PROVIDER_ID . ' refund transport failed (scripted)');
+        }
+
+        if ($this->scriptedRefundResult !== null) {
+            return $this->scriptedRefundResult;
+        }
 
         // Provider-side idempotency: the SAME operation key replays the
         // SAME movement (never a second provider refund); distinct keys

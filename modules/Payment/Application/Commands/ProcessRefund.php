@@ -7,11 +7,9 @@ namespace Modules\Payment\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
-use Common\State\InvalidTransitionException;
-use Common\State\TransitionGuard;
 use Common\Time\Clock;
 use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
-use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
+use Modules\Payment\Application\DTO\FinalizeRefund;
 use Modules\Payment\Application\DTO\RefundView;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
@@ -19,8 +17,6 @@ use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
 use Modules\Payment\Domain\Entities\Refund;
 use Modules\Payment\Domain\Enums\RefundStatus;
-use Modules\Payment\Domain\Events\RefundApproved;
-use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Exceptions\OrderNotPayable;
 use Modules\Payment\Domain\Exceptions\RefundNotPossible;
@@ -89,10 +85,10 @@ final class ProcessRefund
 
     public function __construct(
         private readonly OrderSnapshotQueryInterface $orderSnapshot,
-        private readonly OrderStatusMutationInterface $orderStatus,
         private readonly PaymentGatewayInterface $gateway,
         private readonly PaymentTransactionRepositoryInterface $transactions,
         private readonly RefundRepositoryInterface $refunds,
+        private readonly FinalizeRefundOperation $finalizer,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
@@ -235,24 +231,27 @@ final class ProcessRefund
             throw GatewayUnavailable::forFailure($this->gateway->provider(), $failure->getMessage());
         }
 
-        // (6) Settlement in a SECOND transaction.
-        return $this->settle($refundId, $refund, $orderId, $amountMinor, $paidTotalMinor, $transaction->currency, $result->refundId, $result->status);
+        // (6) Settlement through THE canonical finalization path
+        // (P1-RF-02 follow-up, WP-4): FinalizeRefundOperation owns the
+        // F-04 lock order, the identity agreement, the guarded transition,
+        // the order mutation, the outbox event, the audit row, and the
+        // idempotent no-op when a CONVERGING webhook closed the row while
+        // our provider call was in flight.
+        return $this->settle($refundId, $refund, $transaction->id, $result->refundId, $result->status);
     }
 
     /**
-     * Settlement: refund status transition + order-side mutation +
-     * outbox event + audit row, all inside ONE database transaction.
-     * A row already closed by a CONVERGING refund webhook (the same
-     * provider movement confirmed while our provider call was in flight)
-     * settles as a no-op — one refund operation, one movement, never two.
+     * Settlement: delegates to the shared FinalizeRefundOperation — the
+     * one canonical finalization every refund terminal transition flows
+     * through (manual settle, webhook convergence, same-operation retry,
+     * provider-resource recovery). A row already closed by a
+     * CONVERGING refund webhook settles as a no-op — one refund
+     * operation, one movement, never two rows.
      */
     private function settle(
         int $refundId,
         Refund $refund,
-        int $orderId,
-        int $amountMinor,
-        int $paidTotalMinor,
-        string $currency,
+        int $paymentTransactionId,
         string $providerRefundId,
         string $gatewayStatus,
     ): RefundView {
@@ -261,7 +260,13 @@ final class ProcessRefund
         // stays OPEN with the movement id anchored (a later recovery GETs
         // the exact resource); never a terminal guess (spec §3.2).
         if ($gatewayStatus === 'unresolved') {
-            return $this->holdUnresolved($refundId, $refund, $orderId, $amountMinor, $currency, $providerRefundId);
+            return $this->finalizer->anchorUnresolved(new FinalizeRefund(
+                refundRef: $refund->refundRef,
+                paymentTransactionId: $paymentTransactionId,
+                providerRefundId: $providerRefundId,
+                to: RefundStatus::REQUESTED,
+                origin: 'manual',
+            ));
         }
 
         $to = match ($gatewayStatus) {
@@ -270,175 +275,12 @@ final class ProcessRefund
             default     => RefundStatus::REJECTED,
         };
 
-        return AtomicTransaction::run(
-            'refunds#' . (string) $refundId,
-            function () use ($refundId, $refund, $orderId, $amountMinor, $paidTotalMinor, $currency, $providerRefundId, $to): RefundView {
-                // F-04 convergence re-read: a refund webhook for the SAME
-                // provider movement may have closed this row while our
-                // provider call was in flight — the canonical row decides,
-                // never the in-memory copy.
-                $current = $this->refunds->find($refundId) ?? $refund;
-
-                if ($current->statusValue() === $to->value) {
-                    log_message(
-                        'info',
-                        '[payment] refund {ref} already settled as "{status}" by a converging webhook; the manual settle is a no-op.',
-                        ['ref' => $refund->refundRef, 'status' => $to->value],
-                    );
-
-                    return new RefundView(
-                        refundId: $refundId,
-                        refundRef: $refund->refundRef,
-                        orderId: $orderId,
-                        amountMinor: $amountMinor,
-                        currency: $currency,
-                        status: $to->value,
-                        processedAt: $current->processedAt,
-                    );
-                }
-
-                TransitionGuard::assert(
-                    $current->statusValue(),
-                    $to->value,
-                    RefundStatus::MAP,
-                    'refunds#' . (string) $refundId,
-                );
-
-                $processedAt = $to === RefundStatus::PROCESSED ? $this->clock->nowString() : null;
-                $this->refunds->updateStatus($refundId, $to, $providerRefundId, $processedAt);
-
-                if ($to === RefundStatus::PROCESSED) {
-                    // Full refund closes the order's refund flow; partial
-                    // keeps it open (PRD §6.6). An order raced into a refund
-                    // state by a concurrent webhook is logged and skipped —
-                    // the refund row itself stands.
-                    try {
-                        if ($amountMinor >= $paidTotalMinor) {
-                            $this->orderStatus->markRefundFull($orderId, 'refund processed via provider');
-                        } else {
-                            $this->orderStatus->markRefundPartial($orderId, 'refund processed via provider');
-                        }
-                    } catch (InvalidTransitionException $exception) {
-                        log_message(
-                            'info',
-                            '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
-                            ['id' => $orderId, 'msg' => $exception->getMessage()],
-                        );
-                    }
-
-                    $this->outbox->append(new RefundProcessed(
-                        $refund->refundRef,
-                        $orderId,
-                        $amountMinor,
-                        $currency,
-                        $this->clock->now(),
-                    ));
-
-                    $auditAction = 'finance.refund_processed';
-                } elseif ($to === RefundStatus::APPROVED) {
-                    $this->outbox->append(new RefundApproved(
-                        $refund->refundRef,
-                        $orderId,
-                        $amountMinor,
-                        $currency,
-                        $this->clock->now(),
-                    ));
-
-                    $auditAction = 'finance.refund_approved';
-                } else {
-                    $auditAction = 'finance.refund_rejected';
-                }
-
-                $this->audit->record(
-                    $auditAction,
-                    'refund',
-                    $refundId,
-                    [
-                        'order_id'           => $orderId,
-                        'refund_ref'          => $refund->refundRef,
-                        'provider_refund_id'  => $providerRefundId,
-                        'amount_minor'        => $amountMinor,
-                        'currency'            => $currency,
-                    ],
-                );
-
-                return new RefundView(
-                    refundId: $refundId,
-                    refundRef: $refund->refundRef,
-                    orderId: $orderId,
-                    amountMinor: $amountMinor,
-                    currency: $currency,
-                    status: $to->value,
-                    processedAt: $processedAt,
-                );
-            },
-        );
-    }
-
-    /**
-     * P1-RF-02 follow-up: the UNRESOLVED posture — an unknown provider
-     * status leaves the reservation OPEN (conservative: over-reservation
-     * is safe, an unjustified release is not) while anchoring the provider
-     * movement id the response carried, so the recovery lane can later
-     * GET the exact resource and converge it without a second POST.
-     * Order mutation: none (no money provably moved). Outbox: none (the
-     * finance events are terminal-state effects only).
-     */
-    private function holdUnresolved(
-        int $refundId,
-        Refund $refund,
-        int $orderId,
-        int $amountMinor,
-        string $currency,
-        string $providerRefundId,
-    ): RefundView {
-        return AtomicTransaction::run(
-            'refunds#' . (string) $refundId,
-            function () use ($refundId, $refund, $orderId, $amountMinor, $currency, $providerRefundId): RefundView {
-                $current = $this->refunds->find($refundId) ?? $refund;
-
-                // A CONVERGING webhook may have closed the row while the
-                // provider call was in flight — the canonical row decides.
-                if ($current->statusValue() !== 'requested' && $current->statusValue() !== 'approved') {
-                    return new RefundView(
-                        refundId: $refundId,
-                        refundRef: $refund->refundRef,
-                        orderId: $orderId,
-                        amountMinor: $amountMinor,
-                        currency: $currency,
-                        status: $current->statusValue(),
-                        processedAt: $current->processedAt,
-                    );
-                }
-
-                if ($providerRefundId !== '' && $current->providerRefundId === null) {
-                    $this->refunds->recordProviderRefundId($refundId, $providerRefundId);
-                }
-
-                $this->audit->record(
-                    'payment.refund_unresolved',
-                    'refund',
-                    $refundId,
-                    [
-                        'order_id'            => $orderId,
-                        'refund_ref'          => $refund->refundRef,
-                        'provider_refund_id'  => $providerRefundId !== '' ? $providerRefundId : null,
-                        'amount_minor'        => $amountMinor,
-                        'currency'            => $currency,
-                        'reason'              => 'provider answered an unknown refund status; reservation held open',
-                    ],
-                );
-
-                return new RefundView(
-                    refundId: $refundId,
-                    refundRef: $refund->refundRef,
-                    orderId: $orderId,
-                    amountMinor: $amountMinor,
-                    currency: $currency,
-                    status: $current->statusValue(),
-                    processedAt: null,
-                );
-            },
-        );
+        return $this->finalizer->finalize(new FinalizeRefund(
+            refundRef: $refund->refundRef,
+            paymentTransactionId: $paymentTransactionId,
+            providerRefundId: $providerRefundId,
+            to: $to,
+            origin: 'manual',
+        ));
     }
 }

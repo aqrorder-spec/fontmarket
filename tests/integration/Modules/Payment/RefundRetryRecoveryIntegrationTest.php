@@ -1,0 +1,406 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration\Modules\Payment;
+
+use Modules\Payment\Application\Commands\FinalizeRefundOperation;
+use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Application\Commands\ProcessWebhook;
+use Modules\Payment\Application\Commands\RetryRefundOperation;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
+use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
+use Modules\Payment\Domain\Services\RefundRetryPolicy;
+use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use Modules\Payment\Infrastructure\DatabaseProvider;
+use Modules\Payment\Infrastructure\OrderSeamProvider;
+use Tests\Support\Payment\FixedClock;
+use Tests\Support\Payment\PaymentTestDatabase;
+use Tests\Support\TestCase;
+
+/**
+ * Refund retry & recovery integration lane (P1-RF-02 follow-up — retry &
+ * recovery; spec §5.2): the REAL migrated schema (refunds +
+ * payment_transactions + payment_webhook_events + refund_recovery_cases +
+ * audit + outbox), the REAL repositories, and the REAL commands
+ * (ProcessRefund / ProcessWebhook / RetryRefundOperation) on the SQLite
+ * lane — integration evidence only; the MySQL 8.4 concurrency lane
+ * carries the true multi-process proof.
+ *
+ * @covers PAY-007 P1-RF-02
+ */
+final class RefundRetryRecoveryIntegrationTest extends TestCase
+{
+    private const BUYER = 21;
+
+    private const ORDER_ID = 905;
+
+    private const ORDER_NUMBER = 'FM-PayRetryInt00000001';
+
+    private const NOW = '2026-12-24 12:00:00';
+
+    private FakePaymentGateway $gateway;
+
+    private int $transactionId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // The module registrar is boot-once (pre_system); a standalone
+        // phpunit invocation may not have booted it yet — this lane is
+        // self-sufficient (the Checkout capture lane's pattern).
+        try {
+            \Modules\Payment\Config\Services::paymentStatusQuery(true);
+        } catch (\RuntimeException $notRegistered) {
+            \Config\Services::registerModules();
+        }
+
+        PaymentTestDatabase::stageAll([self::BUYER]);
+
+        PaymentTestDatabase::order(self::BUYER, self::ORDER_NUMBER, [
+            'id'             => self::ORDER_ID,
+            'order_number'   => self::ORDER_NUMBER,
+            'status'         => 'paid',
+            'paid_at'        => '2026-12-24 11:00:00',
+            'currency'       => 'USD',
+            'subtotal_minor' => 4500,
+            'total_minor'    => 4500,
+        ]);
+
+        $attemptId = PaymentTestDatabase::attempt(self::ORDER_ID, 'pay-retry-int-1');
+        $this->transactionId = PaymentTestDatabase::transaction($attemptId, self::ORDER_ID, [
+            'provider_txn_id' => 'ftxn-retry-int',
+        ]);
+
+        $this->gateway = new FakePaymentGateway();
+    }
+
+    protected function tearDown(): void
+    {
+        PaymentTestDatabase::regressAll();
+
+        parent::tearDown();
+    }
+
+    /**
+     * @param \Common\Contracts\AuditWriterInterface|null $audit override the audit writer (failure injection)
+     */
+    private function retryCommand(?\Common\Contracts\AuditWriterInterface $audit = null): RetryRefundOperation
+    {
+        return new RetryRefundOperation(
+            $this->gateway,
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::refundRepository(),
+            $this->finalizer($audit),
+            DatabaseProvider::refundRecoveryCaseRepository(),
+            RefundRetryPolicy::forProvider('paypal'),
+            $audit ?? service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+    }
+
+    /**
+     * @param \Common\Contracts\AuditWriterInterface|null $audit override the audit writer (failure injection)
+     */
+    private function finalizer(?\Common\Contracts\AuditWriterInterface $audit = null): FinalizeRefundOperation
+    {
+        return new FinalizeRefundOperation(
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::paymentWebhookEventRepository(),
+            DatabaseProvider::refundRepository(),
+            OrderSeamProvider::orderStatusMutation(),
+            service('outbox'),
+            $audit ?? service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+    }
+
+    private function processRefundCommand(): ProcessRefund
+    {
+        return new ProcessRefund(
+            OrderSeamProvider::orderSnapshotQuery(),
+            $this->gateway,
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::refundRepository(),
+            $this->finalizer(),
+            service('outbox'),
+            service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+    }
+
+    /**
+     * Seed an OPEN refund reservation on the real schema.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    private function seedReservation(array $overrides = []): int
+    {
+        return PaymentTestDatabase::refund($this->transactionId, self::ORDER_ID, array_merge([
+            'amount_minor' => 1000,
+            'first_provider_request_at' => '2026-12-24 11:30:00',
+            'retry_attempts' => 1,
+            'last_attempt_at' => '2026-12-24 11:30:00',
+        ], $overrides));
+    }
+
+    private function refundRow(int $refundId): array
+    {
+        return db()->table('refunds')->where('id', $refundId)->limit(1)->get()->getRowArray();
+    }
+
+    private function outboxRefundEvents(): int
+    {
+        return (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults();
+    }
+
+    // ----------------------------------------------------------------
+    // Failed provider call -> the SAME reservation retries and converges
+    // ----------------------------------------------------------------
+
+    public function testAFailedProviderCallThenRetryConvergesTheSameReservation(): void
+    {
+        // The ORIGINAL operation: reservation committed, provider call
+        // fails ambiguously (timeout posture — GatewayUnavailable).
+        $this->gateway->failNextRefund = true;
+
+        try {
+            $this->processRefundCommand()->handle(self::BUYER, self::ORDER_ID, 1000, 'the original operation');
+            $this->fail('The ambiguous provider failure must surface.');
+        } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable) {
+            // the conservative posture
+        }
+
+        $rows = db()->table('refunds')->where('payment_transaction_id', $this->transactionId)->get()->getResultArray();
+        $this->assertCount(1, $rows, 'ONE reservation row through the failure.');
+        $this->assertSame('requested', $rows[0]['status']);
+
+        $refundId = (int) $rows[0]['id'];
+        $refundRef = (string) $rows[0]['refund_ref'];
+
+        $this->assertNotNull($rows[0]['first_provider_request_at'], 'The retention-window anchor was committed with the reservation.');
+
+        // The retry of the SAME operation: no new row, exact key replay.
+        $outcome = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('retried', $outcome->outcome);
+        $this->assertSame('processed', $outcome->view?->status);
+
+        // TWO provider calls total (the failed ORIGINAL + the retry) —
+        // both carrying the EXACT same operation identity: the retry is
+        // semantically the same provider request.
+        $this->assertCount(2, $this->gateway->refundCalls);
+        foreach ($this->gateway->refundCalls as $call) {
+            $this->assertSame($refundRef, $call['refund_ref']);
+            $this->assertSame('refund-' . $refundRef, $call['provider_request_id'], 'Every attempt of the operation carries the SAME derived key.');
+        }
+
+        // ONE row, ONE movement, ONE finance event — the F-04 cap held.
+        $this->assertSame(1, (int) db()->table('refunds')->where('payment_transaction_id', $this->transactionId)->countAllResults());
+        $this->assertSame(1, $this->outboxRefundEvents());
+        $this->assertNotNull($this->refundRow($refundId)['provider_refund_id']);
+
+        // The order reached the refunded state exactly once.
+        $order = db()->table('orders')->select('status')->where('id', self::ORDER_ID)->limit(1)->get()->getRowArray();
+        $this->assertSame('partially_refunded', $order['status']);
+    }
+
+    // ----------------------------------------------------------------
+    // Known movement: GET-only recovery
+    // ----------------------------------------------------------------
+
+    public function testAKnownMovementIsRecoveredByLookupOnly(): void
+    {
+        $refundId = $this->seedReservation([
+            'status' => 'approved',
+            'provider_refund_id' => 'RFK-INT-RECOVER',
+        ]);
+
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        $this->gateway->scriptedRefundResources['RFK-INT-RECOVER'] = new RefundGatewayResource(
+            refundId: 'RFK-INT-RECOVER',
+            customId: $refundRef,
+            captureId: 'ftxn-retry-int',
+            amountMinor: 1000,
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        );
+
+        $outcome = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('recovered', $outcome->outcome);
+        $this->assertSame([], $this->gateway->refundCalls, 'Known movement recovery NEVER posts.');
+        $this->assertSame('processed', $this->refundRow($refundId)['status']);
+        $this->assertSame(1, $this->outboxRefundEvents());
+
+        $order = db()->table('orders')->select('status')->where('id', self::ORDER_ID)->limit(1)->get()->getRowArray();
+        $this->assertSame('partially_refunded', $order['status']);
+    }
+
+    // ----------------------------------------------------------------
+    // Expired window + unknown movement: the manual case
+    // ----------------------------------------------------------------
+
+    public function testAnExpiredWindowWithAnUnknownMovementOpensAManualCaseAndNeverPosts(): void
+    {
+        $refundId = $this->seedReservation([
+            'first_provider_request_at' => '2026-11-01 12:00:00',
+        ]);
+
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        $outcome = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('manual-review', $outcome->outcome);
+        $this->assertSame([], $this->gateway->refundCalls, 'No automatic POST after the window expires.');
+
+        $case = db()->table('refund_recovery_cases')->where('refund_id', $refundId)->limit(1)->get()->getRowArray();
+        $this->assertNotNull($case, 'The durable manual-reconciliation case exists.');
+        $this->assertSame('open', $case['status']);
+        $this->assertSame($refundRef, $case['refund_ref']);
+        $this->assertSame('retention_expired_unknown_movement', $case['reason_code']);
+
+        // The reservation still consumes the cap; nothing settled.
+        $this->assertSame('requested', $this->refundRow($refundId)['status']);
+        $this->assertSame(0, $this->outboxRefundEvents());
+
+        $order = db()->table('orders')->select('status')->where('id', self::ORDER_ID)->limit(1)->get()->getRowArray();
+        $this->assertSame('paid', $order['status']);
+    }
+
+    // ----------------------------------------------------------------
+    // Finalization atomicity: an audit failure rolls EVERYTHING back
+    // ----------------------------------------------------------------
+
+    public function testAFinalizationFailureRollsBackRowOrderAuditAndOutboxTogether(): void
+    {
+        $refundId = $this->seedReservation();
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        // A poisoned audit writer INSIDE the finalizer boundary: the
+        // three-valued commit must roll back the whole convergence.
+        $spyAudit = new \Tests\Support\Payment\SpyAuditWriter();
+        $spyAudit->failOnRecord = true;
+
+        try {
+            $this->retryCommand($spyAudit)->handle($refundRef);
+            $this->fail('The poisoned boundary must fail loud.');
+        } catch (\Throwable) {
+            // rolled back / refused — never a partial commit
+        }
+
+        $row = $this->refundRow($refundId);
+        $this->assertSame('requested', $row['status'], 'The refund transition rolled back.');
+        $this->assertNull($row['provider_refund_id']);
+        $this->assertSame(0, $this->outboxRefundEvents(), 'The outbox append rolled back.');
+
+        $order = db()->table('orders')->select('status')->where('id', self::ORDER_ID)->limit(1)->get()->getRowArray();
+        $this->assertSame('paid', $order['status'], 'The order mutation rolled back.');
+
+        $this->assertSame(0, (int) db()->table('refund_recovery_cases')->countAllResults(), 'No case fired — the operation simply failed.');
+    }
+
+    // ----------------------------------------------------------------
+    // Unmatched webhook (no local anchor): atomic disposition + replay
+    // ----------------------------------------------------------------
+
+    public function testAnUnmatchedNoAnchorWebhookIsAtomicAndReplaySafe(): void
+    {
+        $processWebhook = new ProcessWebhook(
+            $this->gateway,
+            DatabaseProvider::settlePaymentSucceeded(),
+            OrderSeamProvider::orderSnapshotQuery(),
+            OrderSeamProvider::orderStatusMutation(),
+            DatabaseProvider::paymentAttemptRepository(),
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::paymentWebhookEventRepository(),
+            DatabaseProvider::refundRepository(),
+            $this->finalizer(),
+            service('outbox'),
+            service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+
+        $payload = (string) json_encode([
+            'event_id'       => 'evt-int-unmatched-1',
+            'transaction_id' => 'M-FOREIGN-INT-1',
+            'event_kind'    => 'refund_processed',
+            'order_reference' => 'RF-FOREIGN-OPERATION',
+            'refund_ref'     => 'RF-FOREIGN-OPERATION',
+            'capture_id'     => 'ftxn-foreign-int',
+            'amount_minor'  => 1000,
+            'currency'      => 'USD',
+        ], JSON_THROW_ON_ERROR);
+
+        $headers = ['X-Fake-Signature' => $this->gateway->sign($payload)];
+
+        // A foreign refund movement with NO local anchor: the unmatched arm.
+        $outcome = $processWebhook->handle('fake', $headers, $payload);
+        $this->assertFalse($outcome->processed);
+        $this->assertFalse($outcome->duplicate);
+
+        // ONE disposition + ONE audit row, committed together.
+        $eventRow = db()->table('payment_webhook_events')
+            ->where('provider_event_id', 'evt-int-unmatched-1')
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+        $this->assertNotNull($eventRow['processed_at'], 'The disposition is committed.');
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_unmatched')->countAllResults());
+
+        // The redelivery is a duplicate — never a second audit row.
+        $replay = $processWebhook->handle('fake', $headers, $payload);
+        $this->assertTrue($replay->duplicate);
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_unmatched')->countAllResults());
+
+        // No refund row was EVER created by a webhook.
+        $this->assertSame(0, (int) db()->table('refunds')->where('payment_transaction_id', $this->transactionId)->countAllResults());
+    }
+
+    // ----------------------------------------------------------------
+    // Duplicate retry: never a second event
+    // ----------------------------------------------------------------
+
+    public function testADuplicateRetryOfATerminalOperationNeverAppendsASecondEvent(): void
+    {
+        $refundId = $this->seedReservation();
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        $first = $this->retryCommand()->handle($refundRef);
+        $this->assertSame('retried', $first->outcome);
+
+        $second = $this->retryCommand()->handle($refundRef);
+        $this->assertSame('already-closed', $second->outcome);
+        $this->assertSame([], $this->gateway->refundCalls[1] ?? [], 'The terminal retry never reaches the provider.');
+
+        $this->assertSame(1, $this->outboxRefundEvents(), 'Exactly ONE finance event per operation — duplicates never append.');
+        $this->assertSame('processed', $this->refundRow($refundId)['status']);
+    }
+
+    // ----------------------------------------------------------------
+    // Lease lifecycle on the real schema
+    // ----------------------------------------------------------------
+
+    public function testTheLeaseSurvivesProcessDeathAndIsReclaimableAfterExpiry(): void
+    {
+        $refundId = $this->seedReservation();
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        // A dead worker's claim (expired BEFORE the retry's NOW).
+        db()->table('refunds')->where('id', $refundId)->update([
+            'retry_lease_token'     => 'LEASE-DEAD-INT',
+            'retry_lease_expires_at' => '2026-12-24 11:00:00',
+        ]);
+
+        $outcome = $this->retryCommand()->handle($refundRef);
+
+        $this->assertSame('retried', $outcome->outcome, 'The expired lease was reclaimed with a fresh token.');
+
+        $row = $this->refundRow($refundId);
+        $this->assertNull($row['retry_lease_token'], 'The finalizer cleared the lease with the committed outcome.');
+        $this->assertSame(2, (int) $row['retry_attempts'], 'The attempt bookkeeping advanced (the seeded original + the reclaim).');
+    }
+}

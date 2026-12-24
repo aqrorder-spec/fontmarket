@@ -44,6 +44,8 @@ final class RefundRecoveryCase
 
     public const REASON_RESOURCE_CONTRADICTORY = 'resource_contradictory';
 
+    public const REASON_PROVIDER_STATUS_UNRESOLVED = 'provider_status_unresolved';
+
     public const REASON_MANUAL_HOLD = 'manual_hold';
 
     public function __construct(

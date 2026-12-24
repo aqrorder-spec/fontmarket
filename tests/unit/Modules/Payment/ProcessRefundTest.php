@@ -94,10 +94,18 @@ final class ProcessRefundTest extends TestCase
     {
         return new ProcessRefund(
             $this->orders,
-            $this->orderStatus,
             new FakePaymentGateway(),
             $this->transactions,
             $this->refunds,
+            new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                $this->transactions,
+                new \Tests\Support\Payment\InMemoryPaymentWebhookEventRepository(),
+                $this->refunds,
+                $this->orderStatus,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(),
+            ),
             $this->outbox,
             $this->audit,
             new FixedClock(),
@@ -237,10 +245,18 @@ final class ProcessRefundTest extends TestCase
         // over-reservation is safe, under-reservation is not).
         $command = new ProcessRefund(
             $this->orders,
-            $this->orderStatus,
             new FailingRefundGateway(),
             $this->transactions,
             $this->refunds,
+            new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                $this->transactions,
+                new \Tests\Support\Payment\InMemoryPaymentWebhookEventRepository(),
+                $this->refunds,
+                $this->orderStatus,
+                $this->outbox,
+                $this->audit,
+                new FixedClock(),
+            ),
             $this->outbox,
             $this->audit,
             new FixedClock(),

@@ -10,6 +10,7 @@ use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
 use Modules\Payment\Application\Commands\ResolveLateRecovery;
+use Modules\Payment\Application\Commands\RetryRefundOperation;
 use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
 use Modules\Payment\Application\Contracts\PaymentAdminQueryInterface;
@@ -115,6 +116,12 @@ final class Services
             'processRefund',
             static fn (): ProcessRefund
                 => DatabaseProvider::processRefund(),
+        );
+
+        self::factory(
+            'retryRefundOperation',
+            static fn (): RetryRefundOperation
+                => DatabaseProvider::retryRefundOperation(),
         );
 
         self::factory(
@@ -228,6 +235,16 @@ final class Services
     public static function processRefund(bool $fresh = false): ProcessRefund
     {
         return self::resolve('processRefund', ProcessRefund::class, $fresh);
+    }
+
+    /**
+     * Same-operation refund retry seam (P1-RF-02 follow-up; the
+     * payment:retry-refund CLI + future Admin surface). Existing
+     * refundRef in — never a new reservation.
+     */
+    public static function retryRefundOperation(bool $fresh = false): RetryRefundOperation
+    {
+        return self::resolve('retryRefundOperation', RetryRefundOperation::class, $fresh);
     }
 
     /** Reconciliation command (spark payment:reconcile; PAY-006). */

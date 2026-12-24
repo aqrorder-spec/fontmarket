@@ -12,7 +12,9 @@ use Common\State\TransitionGuard;
 use Common\Time\Clock;
 use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
 use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
+use Modules\Payment\Application\Commands\FinalizeRefundOperation;
 use Modules\Payment\Application\Commands\SettlePaymentSucceeded;
+use Modules\Payment\Application\DTO\FinalizeRefund;
 use Modules\Payment\Application\DTO\SettlementStatus;
 use Modules\Payment\Application\DTO\WebhookOutcome;
 use Modules\Payment\Domain\Contracts\Gateway\IncomingWebhook;
@@ -29,7 +31,6 @@ use Modules\Payment\Domain\Enums\PaymentAttemptStatus;
 use Modules\Payment\Domain\Enums\PaymentTransactionStatus;
 use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Events\PaymentFailed;
-use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Common\Tx\AtomicTransaction;
 use Throwable;
@@ -97,9 +98,6 @@ final class ProcessWebhook
 
     private const KINDS = [self::KIND_SUCCEEDED, self::KIND_FAILED, self::KIND_REFUND_PROCESSED];
 
-    /** Refund reason carried into the order status history (refs only). */
-    private const REFUND_REASON = 'refund_processed webhook';
-
     public function __construct(
         private readonly PaymentGatewayInterface $gateway,
         private readonly SettlePaymentSucceeded $settlement,
@@ -109,6 +107,7 @@ final class ProcessWebhook
         private readonly PaymentTransactionRepositoryInterface $transactions,
         private readonly PaymentWebhookEventRepositoryInterface $webhookEvents,
         private readonly RefundRepositoryInterface $refunds,
+        private readonly FinalizeRefundOperation $finalizer,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
@@ -609,6 +608,12 @@ final class ProcessWebhook
             // amount matching; a transient lookup failure rethrows so the
             // provider redelivers the whole event (the intake row stays
             // undispositioned — the resume protocol owns the re-run).
+            //
+            // P1-RF-02 follow-up (WP-6): the resource is only usable when
+            // it EXACTLY agrees with the verified webhook event — movement
+            // id, amount, currency, and (when both carry it) the original
+            // capture. A contradictory resource is UNMATCHED (never
+            // accepted because the local amount happens to agree).
             try {
                 $resource = $this->gateway->refundResource($movementId);
             } catch (GatewayUnavailable $unavailable) {
@@ -622,6 +627,33 @@ final class ProcessWebhook
             }
 
             if ($resource !== null) {
+                $resourceContradictory = $resource->refundId !== $movementId
+                    || $resource->amountMinor !== $event->amountMinor
+                    || $resource->currency !== $event->currency
+                    || ($resource->captureId !== null && $captureId !== null && $resource->captureId !== $captureId);
+
+                if ($resourceContradictory) {
+                    // A contradictory resource is held as an unmatched case
+                    // — the movement stays visible for reconciliation; the
+                    // disposition + audit commit atomically with the
+                    // no-local-anchor boundary below.
+                    log_message(
+                        'error',
+                        '[payment] refund resource for movement {refund} contradicts the webhook event {eventId} (amount/currency/capture/identity) — unmatched.',
+                        ['refund' => $movementId, 'eventId' => $event->providerEventId],
+                    );
+
+                    return $this->disposeUnmatchedRefund(
+                        $webhookEventId,
+                        $event,
+                        $movementId,
+                        null, // the resource's custom id stays UNTRUSTED
+                        $captureId,
+                        'resource-contradictory',
+                        null, // no transaction anchor was trusted
+                    );
+                }
+
                 $customId  = $resource->customId;
                 $captureId = $captureId ?? $resource->captureId;
             }
@@ -646,8 +678,20 @@ final class ProcessWebhook
 
         if ($transactionId === null) {
             // No local anchor at all (unknown reference, unknown capture):
-            // the unmatched reconciliation arm without opening a boundary.
-            return $this->recordUnmatchedRefund($webhookEventId, $event, $movementId, $customId, $captureId, 'no-local-anchor');
+            // the unmatched reconciliation arm — disposition + audit
+            // commit together inside their own boundary (P1-RF-02 follow-up,
+            // WP-5: atomic even with no local payment-transaction anchor; a
+            // failed audit write rolls the disposition back so provider
+            // redelivery can resume).
+            return $this->disposeUnmatchedRefund(
+                $webhookEventId,
+                $event,
+                $movementId,
+                $customId,
+                $captureId,
+                'no-local-anchor',
+                null,
+            );
         }
 
         return AtomicTransaction::run(
@@ -724,67 +768,55 @@ final class ProcessWebhook
                 }
 
                 if ($matched === null) {
-                    return $this->recordUnmatchedRefund($webhookEventId, $event, $movementId, $customId, $captureId, $reason);
-                }
-
-                // Convergence: the matched OPEN operation closes with the
-                // provider movement — requested OR approved are the legal
-                // origins (TransitionGuard runs on the row's ACTUAL state).
-                TransitionGuard::assert(
-                    $matched->statusValue(),
-                    RefundStatus::PROCESSED->value,
-                    RefundStatus::MAP,
-                    'refunds#' . (string) $matched->id,
-                );
-
-                $this->refunds->updateStatus(
-                    (int) $matched->id,
-                    RefundStatus::PROCESSED,
-                    $movementId,
-                    $this->clock->nowString(),
-                );
-
-                // Order side: full refund closes the flow, partial keeps it
-                // open (PRD §6.6) — judged against the LOCKED transaction's
-                // own paid total; already-refunded orders log and skip.
-                $orderId = (int) $lockedTransaction->orderId;
-
-                try {
-                    if ($event->amountMinor >= (int) $lockedTransaction->amountMinor) {
-                        $this->orderStatus->markRefundFull($orderId, self::REFUND_REASON);
-                    } else {
-                        $this->orderStatus->markRefundPartial($orderId, self::REFUND_REASON);
-                    }
-                } catch (InvalidTransitionException $exception) {
-                    log_message(
-                        'info',
-                        '[payment] order #{id} already in a refund state ({msg}); refund row stands.',
-                        ['id' => $orderId, 'msg' => $exception->getMessage()],
+                    // Inside the open boundary (payment-transaction anchor
+                    // held): the disposition + audit commit with it — the
+                    // atomic unmatched arm (WP-5).
+                    return $this->writeUnmatchedDisposition(
+                        $webhookEventId,
+                        $event,
+                        $movementId,
+                        $customId,
+                        $captureId,
+                        $reason,
                     );
                 }
 
-                $this->webhookEvents->markProcessed($webhookEventId, $this->clock->nowString());
+                // (d) Convergence through THE canonical finalization path
+                // (WP-4): the finalizer owns the guarded transition, the
+                // order mutation, the ONE outbox event, the audit row, and
+                // the webhook disposition — inside THIS boundary (nested
+                // AtomicTransaction joins the outer one), with the event's
+                // verified amount/currency + capture as the expected
+                // identity. Its typed correlation refusal (defense in
+                // depth beyond the ladder above) lands in the unmatched arm.
+                try {
+                    $this->finalizer->finalize(new FinalizeRefund(
+                        refundRef: $matched->refundRef,
+                        paymentTransactionId: (int) $lockedTransaction->id,
+                        providerRefundId: $movementId,
+                        to: RefundStatus::PROCESSED,
+                        expectedAmountMinor: $event->amountMinor,
+                        expectedCurrency: $event->currency,
+                        providerCaptureId: $captureId,
+                        webhookEventId: $webhookEventId,
+                        origin: 'webhook',
+                    ));
+                } catch (Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch $mismatch) {
+                    log_message(
+                        'error',
+                        '[payment] finalizer refused webhook convergence for movement {movement} on event {eventId}: {msg}',
+                        ['movement' => $movementId, 'eventId' => $event->providerEventId, 'msg' => $mismatch->getMessage()],
+                    );
 
-                $this->outbox->append(new RefundProcessed(
-                    $matched->refundRef,
-                    $orderId,
-                    $event->amountMinor,
-                    $event->currency,
-                    $this->clock->now(),
-                ));
-
-                $this->audit->record(
-                    'finance.refund_processed',
-                    'refund',
-                    (int) $matched->id,
-                    [
-                        'refund_ref'         => $matched->refundRef,
-                        'order_id'           => $orderId,
-                        'provider_refund_id' => $movementId,
-                        'amount_minor'       => $event->amountMinor,
-                        'currency'           => $event->currency,
-                    ],
-                );
+                    return $this->writeUnmatchedDisposition(
+                        $webhookEventId,
+                        $event,
+                        $movementId,
+                        $customId,
+                        $captureId,
+                        'finalizer-identity-mismatch',
+                    );
+                }
 
                 return WebhookOutcome::processed($event->eventKind, $event->orderReference);
             },
@@ -793,14 +825,60 @@ final class ProcessWebhook
 
     /**
      * The VISIBLE unmatched-provider-refund reconciliation arm (P1-RF-02,
-     * instruction §3.4 #6): correlation metadata missing or contradictory —
-     * the webhook is dispositioned recorded-only with a dedicated audit row
-     * carrying the provider movement/capture identities (opaque ids and
-     * marketplace references ONLY — never payloads, secrets, or buyer
-     * data). No refund row, no order mutation, no outbox event:
-     * reconciliation owns the resolution, nothing is guessed here.
+     * instruction §3.4 #6; follow-up WP-5): correlation metadata missing or
+     * contradictory — the webhook is dispositioned recorded-only with a
+     * dedicated audit row carrying the provider movement/capture identities
+     * (opaque ids and marketplace references ONLY — never payloads,
+     * secrets, or buyer data). No refund row, no order mutation, no outbox
+     * event: reconciliation owns the resolution, nothing is guessed here.
+     *
+     * disposeUnmatchedRefund() is the NO-LOCAL-ANCHOR entry: it opens its
+     * OWN small AtomicTransaction (webhook-row lock -> processed_at
+     * re-check -> disposition + audit commit TOGETHER) so an audit-write
+     * failure rolls the disposition back and provider redelivery can
+     * resume — the duplicate-delivery re-check makes it replay-safe.
+     * When a local payment-transaction anchor EXISTS, the caller runs
+     * inside the lane's boundary (txn lock -> webhook lock) and uses
+     * writeUnmatchedDisposition() directly — the F-04 order preserved.
      */
-    private function recordUnmatchedRefund(
+    private function disposeUnmatchedRefund(
+        int $webhookEventId,
+        VerifiedPaymentEvent $event,
+        string $movementId,
+        ?string $customId,
+        ?string $captureId,
+        string $reason,
+        ?int $transactionId,
+    ): WebhookOutcome {
+        return AtomicTransaction::run(
+            'payment_webhook_events#' . $webhookEventId,
+            function () use ($webhookEventId, $event, $movementId, $customId, $captureId, $reason): WebhookOutcome {
+                $lockedEvent = $this->webhookEvents->lockForUpdate($webhookEventId);
+
+                if ($lockedEvent !== null && $lockedEvent->processedAt !== null) {
+                    // A parallel delivery already dispositioned this event:
+                    // duplicate, ZERO effects re-run (including the audit).
+                    return WebhookOutcome::duplicate($event->eventKind, $event->orderReference);
+                }
+
+                return $this->writeUnmatchedDisposition(
+                    $webhookEventId,
+                    $event,
+                    $movementId,
+                    $customId,
+                    $captureId,
+                    $reason,
+                );
+            },
+        );
+    }
+
+    /**
+     * The unmatched disposition WRITE (inside an open boundary only):
+     * processed_at stamp + payment.refund_unmatched audit row commit
+     * together — atomicity belongs to the caller's boundary.
+     */
+    private function writeUnmatchedDisposition(
         int $webhookEventId,
         VerifiedPaymentEvent $event,
         string $movementId,
