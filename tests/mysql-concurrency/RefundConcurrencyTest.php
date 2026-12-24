@@ -309,11 +309,25 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
             $byRef[(string) $row['refund_ref']] = $row;
         }
 
+        // CI-feedback fix (run 51520126983): the sibling's expected
+        // movement is derived from the CHILD OUTPUTS (each child echoes
+        // its own reservation refundRef), NOT from the row order — the
+        // two children RACE for reservation-row insert order, so the
+        // second row by id ASC is not necessarily child B's.
+        $movementByRef = [
+            (string) $outA['refundRef'] => 'RFK-R4-A',
+            (string) $outB['refundRef'] => 'RFK-R4-B',
+        ];
+
         $this->assertCount(2, $byRef);
         $this->assertSame('processed', (string) $byRef[$target]['status'], 'The identified operation is closed.');
         $this->assertSame('M-R4-WEBHOOK', (string) $byRef[$target]['provider_refund_id'], 'The webhook movement lands on the operation it identified — never the sibling.');
         $this->assertSame('processed', (string) $byRef[$sibling]['status']);
-        $this->assertSame('RFK-R4-B', (string) $byRef[$sibling]['provider_refund_id'], 'The sibling keeps its own movement — no cross-convergence.');
+        $this->assertSame(
+            $movementByRef[$sibling],
+            (string) $byRef[$sibling]['provider_refund_id'],
+            'The sibling keeps its own movement — no cross-convergence.',
+        );
 
         // Cap held; two events; no unmatched case.
         $reserved = (int) db()->table('refunds')
