@@ -335,6 +335,149 @@ final class PayPalHttpTransportLaneTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-RF-02 follow-up — refund STATUS + the R6 drop-after-commit
+    // posture over the REAL transport (mock server)
+    // ----------------------------------------------------------------
+
+    /** A scripted PENDING movement maps 'approved' end-to-end over the wire. */
+    public function testAPendingRefundStatusMapsApprovedOverTheRealTransport(): void
+    {
+        $this->launchServer('completed', 'PENDING');
+
+        $refundRef = 'RF-00000000000000000000P1';
+
+        $posted = $this->gateway()->refund(new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'pending posture',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        ));
+
+        $this->assertSame('approved', $posted->status, 'PENDING is the in-flight movement — never a terminal guess.');
+        $this->assertSame('PENDING', $posted->rawStatus);
+
+        $resource = $this->gateway()->refundResource($posted->refundId);
+
+        $this->assertNotNull($resource);
+        $this->assertSame('approved', $resource->status);
+        $this->assertSame('PENDING', $resource->rawStatus);
+        $this->assertSame($refundRef, $resource->customId);
+    }
+
+    /** A scripted CANCELLED movement maps the definitive 'rejected'. */
+    public function testACancelledRefundStatusMapsRejectedOverTheRealTransport(): void
+    {
+        $this->launchServer('completed', 'CANCELLED');
+
+        $refundRef = 'RF-00000000000000000000C1';
+
+        $posted = $this->gateway()->refund(new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'cancelled posture',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        ));
+
+        $this->assertSame('rejected', $posted->status);
+        $this->assertSame('CANCELLED', $posted->rawStatus);
+    }
+
+    /** An UNKNOWN provider vocabulary is UNRESOLVED end-to-end — never a rejection guess. */
+    public function testAnUnknownRefundStatusStaysUnresolvedOverTheRealTransport(): void
+    {
+        $this->launchServer('completed', 'SOME_FUTURE_STATE');
+
+        $refundRef = 'RF-00000000000000000000U1';
+
+        $posted = $this->gateway()->refund(new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'unknown posture',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        ));
+
+        $this->assertSame('unresolved', $posted->status, 'Unknown vocabulary never becomes a terminal verdict.');
+        $this->assertSame('SOME_FUTURE_STATE', $posted->rawStatus);
+
+        $resource = $this->gateway()->refundResource($posted->refundId);
+
+        $this->assertNotNull($resource);
+        $this->assertSame('unresolved', $resource->status);
+        $this->assertSame('SOME_FUTURE_STATE', $resource->rawStatus);
+    }
+
+    /**
+     * THE R6 protocol posture: the provider commits the movement then the
+     * response is LOST (connection dropped after the server-side commit).
+     * The replay with the SAME operation key answers the SAME movement —
+     * one operation, one movement, no double refund — and the byte-level
+     * journal proves both POSTs carried the identical PayPal-Request-Id
+     * and an identical semantic body.
+     */
+    public function testADropAfterCommitReplayWithTheSameKeyAnswersTheSameMovement(): void
+    {
+        $this->launchServer('refund-drop', 'COMPLETED');
+
+        $refundRef = 'RF-00000000000000000000R6';
+        $request   = new RefundGatewayRequest(
+            'CAPTURE-HTTP-LANE',
+            4500,
+            'USD',
+            'ambiguous drop-after-commit',
+            $refundRef,
+            RefundGatewayRequest::deriveProviderRequestId($refundRef),
+        );
+
+        $gateway = $this->gateway();
+
+        // The FIRST POST: the movement is committed server-side, the
+        // response is dropped — the ambiguous outcome.
+        try {
+            $gateway->refund($request);
+            $this->fail('The dropped response must surface as GatewayUnavailable.');
+        } catch (GatewayUnavailable) {
+            // the conservative ambiguous posture
+        }
+
+        // The REPLAY with the SAME key: the provider answers the SAME
+        // committed movement.
+        $replayed = $gateway->refund($request);
+
+        $this->assertNotSame('', $replayed->refundId);
+        $this->assertSame('processed', $replayed->status);
+
+        $journal = $this->journal();
+
+        // OAuth + the dropped POST + the replayed POST.
+        $this->assertCount(3, $journal);
+
+        $this->assertSame('POST', $journal[1]['method']);
+        $this->assertSame('POST', $journal[2]['method']);
+        $this->assertSame('/v2/payments/captures/CAPTURE-HTTP-LANE/refund', $journal[1]['path']);
+        $this->assertSame('/v2/payments/captures/CAPTURE-HTTP-LANE/refund', $journal[2]['path']);
+
+        // The byte-level identity: the SAME operation key + the SAME
+        // semantic body on both attempts of the SAME operation.
+        $this->assertSame('refund-' . $refundRef, $journal[1]['headers']['PayPal-Request-Id']);
+        $this->assertSame('refund-' . $refundRef, $journal[2]['headers']['PayPal-Request-Id']);
+        $this->assertSame($journal[1]['body'], $journal[2]['body'], 'The replayed request is byte-identical to the original.');
+
+        // The resource lookup answers the SAME committed movement.
+        $resource = $gateway->refundResource($replayed->refundId);
+        $this->assertNotNull($resource);
+        $this->assertSame($replayed->refundId, $resource->refundId);
+        $this->assertSame($refundRef, $resource->customId);
+        $this->assertSame('CAPTURE-HTTP-LANE', $resource->captureId);
+        $this->assertSame('processed', $resource->status);
+    }
+
+    // ----------------------------------------------------------------
     // Server lifecycle (fake clamd server pattern)
     // ----------------------------------------------------------------
 
@@ -345,7 +488,7 @@ final class PayPalHttpTransportLaneTest extends TestCase
      * clearstatcache() every poll: phpunit's stat cache would otherwise
      * keep answering the cached negative forever.
      */
-    private function launchServer(string $mode): void
+    private function launchServer(string $mode, string $refundStatus = 'COMPLETED'): void
     {
         $this->stopServer();
 
@@ -360,7 +503,7 @@ final class PayPalHttpTransportLaneTest extends TestCase
         }
 
         $this->server = proc_open(
-            [PHP_BINARY, (string) $serverScript, (string) $this->port, $mode],
+            [PHP_BINARY, (string) $serverScript, (string) $this->port, $mode, $refundStatus],
             [
                 1 => ['file', '/dev/null', 'w'], // stdout: discarded
                 2 => ['file', '/dev/null', 'w'], // stderr: server self-logs to .err instead

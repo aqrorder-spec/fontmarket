@@ -7,6 +7,8 @@ namespace Modules\Payment\Infrastructure;
 use Modules\Payment\Application\Commands\FinalizeRefundOperation;
 use Modules\Payment\Application\Commands\InitiatePayment;
 use Modules\Payment\Application\Commands\ProcessRefund;
+use Modules\Payment\Application\Commands\ReconcileRefunds;
+use Modules\Payment\Application\Commands\ResolveRefundManually;
 use Modules\Payment\Application\Commands\RetryRefundOperation;
 use Modules\Payment\Application\Commands\CapturePendingPayment;
 use Modules\Payment\Application\Commands\ExpireAttempts;
@@ -293,6 +295,39 @@ final class DatabaseProvider
             self::finalizeRefundOperation(),
             self::refundRecoveryCaseRepository(),
             RefundRetryPolicy::forProvider(self::paymentGateway()->provider()),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * P1-RF-02 follow-up (WP-3): the OPEN-refund reconciliation scan —
+     * the §3.2 state table walked over the open reservations through
+     * the SAME per-operation retry path (no drift between the two).
+     */
+    public static function reconcileRefunds(): ReconcileRefunds
+    {
+        return new ReconcileRefunds(
+            self::refundRepository(),
+            self::refundRecoveryCaseRepository(),
+            self::retryRefundOperation(),
+            RefundRetryPolicy::forProvider(self::paymentGateway()->provider()),
+            service('clock'),
+        );
+    }
+
+    /**
+     * P1-RF-02 follow-up (WP-3/WP-8): the separately authorized manual
+     * resolution of a recovery case — actor + evidence captured, the
+     * SAME reservation converged, never another provider refund.
+     */
+    public static function resolveRefundManually(): ResolveRefundManually
+    {
+        return new ResolveRefundManually(
+            self::paymentTransactionRepository(),
+            self::refundRepository(),
+            self::refundRecoveryCaseRepository(),
+            self::finalizeRefundOperation(),
             service('auditWriter'),
             service('clock'),
         );

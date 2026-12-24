@@ -195,7 +195,14 @@ final class FinalizeRefundOperation
 
                 $processedAt = $command->to === RefundStatus::PROCESSED ? $this->clock->nowString() : null;
 
-                $this->refunds->updateStatus((int) $refund->id, $command->to, $command->providerRefundId, $processedAt);
+                // An EMPTY movement id (a manual resolution of a never-recorded
+                // movement) must never overwrite the column with '' — null wins.
+                $this->refunds->updateStatus(
+                    (int) $refund->id,
+                    $command->to,
+                    $command->providerRefundId !== '' ? $command->providerRefundId : null,
+                    $processedAt,
+                );
 
                 // (8) Order mutation exactly once — judged against the
                 // LOCKED transaction's captured amount; an order already

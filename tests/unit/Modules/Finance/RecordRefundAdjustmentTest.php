@@ -589,4 +589,43 @@ final class RecordRefundAdjustmentTest extends TestCase
 
         return $sum;
     }
+
+    // ----------------------------------------------------------------
+    // P1-RF-02 follow-up (WP-6): the fail-closed currency guard
+    // ----------------------------------------------------------------
+
+    public function testARefundEventOfAMismatchedSnapshotCurrencyIsHeld(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshot()); // USD snapshot
+
+        // An IDR event against a USD order: fail-closed HELD — no ledger
+        // entry, no anchor creation, no allocation state advance.
+        self::assertSame(0, $this->command->handle('RF-P1Rf02Cur00000001', 77, 1000, 'IDR'));
+
+        self::assertSame([], $this->ledger->transactions, 'A currency-mismatched event books nothing.');
+        self::assertContains('finance.refund_adjustment_held_currency_mismatch', $this->audit->actions());
+
+        // The anchor was NEVER created for the mismatched currency.
+        $anchor = $this->allocations->lockForOrder(77);
+        self::assertNull($anchor, 'No allocation anchor exists for a mismatched-currency event.');
+    }
+
+    public function testARefundEventOfAMismatchedAnchorCurrencyIsHeldOnReplay(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshot());
+
+        // The FIRST event creates the USD anchor.
+        self::assertSame(2, $this->command->handle('RF-P1Rf02Anc00000001', 77, 1000, 'USD'));
+
+        // A SECOND event of a different currency never advances another
+        // currency's anchor (the replay edge of the currency guard).
+        self::assertSame(0, $this->command->handle('RF-P1Rf02Anc00000002', 77, 500, 'EUR'));
+
+        self::assertContains('finance.refund_adjustment_held_currency_mismatch', $this->audit->actions());
+        self::assertCount(1, $this->ledger->transactions, 'Still exactly ONE booked adjustment — the USD one.');
+
+        // The anchor's cumulative state was NOT advanced by the EUR event.
+        $anchor = $this->allocations->lockForOrder(77);
+        self::assertSame(1000, $anchor->cumulativeBuyerRefundMinor, 'The anchor advanced only by its own currency\'s events.');
+    }
 }

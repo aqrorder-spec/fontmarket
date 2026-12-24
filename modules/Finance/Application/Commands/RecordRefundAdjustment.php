@@ -122,6 +122,23 @@ final class RecordRefundAdjustment
             return 0;
         }
 
+        // (2b) P1-RF-02 follow-up (WP-6) — the currency guard, FIRST
+        // edge: the event's currency must agree with the immutable order
+        // snapshot's currency (canonicalized uppercase ISO code) BEFORE
+        // any anchor work; a mismatch is fail-closed HELD — no ledger
+        // entry, no allocation state advance, never a cross-currency
+        // anchor.
+        $orderCurrency = strtoupper(trim((string) ($snapshot->order['currency'] ?? '')));
+
+        if ($orderCurrency !== '' && strtoupper(trim($currency)) !== $orderCurrency) {
+            return $this->hold($orderId, $refundRef, 'currency_mismatch', [
+                'order_id'           => $orderId,
+                'refund_ref'         => $refundRef,
+                'event_currency'    => strtoupper(trim($currency)),
+                'snapshot_currency'  => $orderCurrency,
+            ], 'the refund event currency disagrees with the order snapshot currency');
+        }
+
         // (3) The per-creator basis over the frozen items (pure
         // aggregation; couponed orders allocate on the payable basis,
         // non-couponed on the gross basis — the existing economics).
@@ -142,6 +159,19 @@ final class RecordRefundAdjustment
         // the F-06 snapshot-poisoning discipline) — the serialization
         // point for every concurrent refund event of this order.
         $allocation = $this->lockOrCreateAnchor($orderId, $currency, $capturedTotal, $discountMinor);
+
+        // (4b) P1-RF-02 follow-up (WP-6) — the currency guard, REPLAY
+        // edge: the EXISTING allocation anchor's currency is checked on
+        // replay exactly like first insert — an event of a different
+        // currency never advances another currency's anchor.
+        if ($allocation->currency !== strtoupper(trim($currency))) {
+            return $this->hold($orderId, $refundRef, 'currency_mismatch', [
+                'order_id'          => $orderId,
+                'refund_ref'        => $refundRef,
+                'event_currency'    => strtoupper(trim($currency)),
+                'anchor_currency'   => $allocation->currency,
+            ], 'the refund event currency disagrees with the allocation anchor currency');
+        }
 
         // (5) Fail-closed gates (DEC-010 scope): a couponed snapshot with
         // fees or taxes has NO approved formula — HOLD, never guess. A

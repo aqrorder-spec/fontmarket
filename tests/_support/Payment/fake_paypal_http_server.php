@@ -22,7 +22,13 @@
  *     distinct key -> DISTINCT movement) and the custom_id echoes the
  *     request body; the up link points at the refunded capture.
  *   GET  /v2/payments/refunds/{id} (P1-RF-02): the stored movement's
- *     resource (custom_id + up link + amount).
+ *     resource (custom_id + up link + amount + the scripted status).
+ *   P1-RF-02 follow-up (retry & recovery): argv[3] scripts the refund
+ *     movement STATUS (default COMPLETED — PENDING / CANCELLED / an
+ *     unknown vocabulary are exercised end-to-end over the real
+ *     transport); mode 'refund-drop' commits the FIRST refund movement
+ *     server-side then DROPS its response — the R6 drop-after-commit
+ *     posture (a replay with the same key answers the SAME movement).
  *   token-fail mode: the OAuth endpoint answers 500 instead.
  *
  * Every request is journaled (JSON line: method, path, Authorization +
@@ -39,9 +45,10 @@ declare(strict_types=1);
 
 $port = (int) ($argv[1] ?? 0);
 $mode = (string) ($argv[2] ?? 'completed');
+$refundStatus = (string) ($argv[3] ?? 'COMPLETED'); // P1-RF-02 follow-up: the scripted movement status
 
 if ($port <= 0) {
-    fwrite(STDERR, "usage: fake_paypal_http_server.php <port> <completed|declined|unapproved|garbage|drop|token-fail>\n");
+    fwrite(STDERR, "usage: fake_paypal_http_server.php <port> <completed|declined|unapproved|garbage|drop|refund-drop|token-fail> [refundStatus]\n");
     exit(1);
 }
 
@@ -100,7 +107,25 @@ while (true) {
         continue;
     }
 
-    $response = response_for($request, $mode);
+    // P1-RF-02 follow-up (retry & recovery): the R6 drop-after-commit
+    // posture — the FIRST refund POST commits its movement server-side
+    // but its RESPONSE is dropped; every later request is served
+    // normally.
+    if ($mode === 'refund-drop') {
+        $isRefundPost = $request['method'] === 'POST'
+            && str_starts_with((string) $request['path'], '/v2/payments/captures/')
+            && str_ends_with((string) $request['path'], '/refund');
+
+        // ONLY a refund POST consumes the drop-after-commit flag (the
+        // OAuth token request must be answered first).
+        if ($isRefundPost && drop_next_refund_response()) {
+            commit_refund_movement($request, $refundStatus);
+            fclose($connection); // committed server-side, response dropped
+            continue;
+        }
+    }
+
+    $response = response_for($request, $mode, $refundStatus);
 
     [$status, $body] = $response;
 
@@ -216,9 +241,64 @@ function refund_movement_id(string $key): string
 }
 
 /**
+ * The drop-after-commit flag (mode refund-drop): drops ONLY the first
+ * refund POST's response — the movement itself is already committed.
+ */
+function drop_next_refund_response(): bool
+{
+    static $dropNext = true;
+
+    $shouldDrop = $dropNext;
+    $dropNext   = false;
+
+    return $shouldDrop;
+}
+
+/**
+ * Commit (or replay) the refund movement server-side WITHOUT answering —
+ * the R6 half of the protocol: the movement exists from now on, keyed by
+ * the PayPal-Request-Id operation key.
+ *
+ * @return array<string, mixed> the committed movement
+ */
+function commit_refund_movement(array $request, string $refundStatus): array
+{
+    $path = (string) $request['path'];
+    $prefixLen = strlen('/v2/payments/captures/');
+    $captureId = substr($path, $prefixLen, -strlen('/refund'));
+
+    $body  = json_decode((string) ($request['body'] ?? ''), true);
+    $body  = is_array($body) ? $body : [];
+
+    $key = (string) ($request['headers']['paypal-request-id'] ?? '');
+
+    if ($key === '') {
+        $key = 'keyless:' . sha1((string) ($request['body'] ?? ''));
+    }
+
+    $movements = &refund_movements();
+
+    if (isset($movements[$key])) {
+        return $movements[$key];
+    }
+
+    $movement = [
+        'id'          => refund_movement_id($key),
+        'status'      => $refundStatus,
+        'amount'      => is_array($body['amount'] ?? null) ? $body['amount'] : ['currency_code' => 'USD', 'value' => '45.00'],
+        'custom_id'   => (string) ($body['custom_id'] ?? ''),
+        'capture_id'  => $captureId,
+    ];
+
+    $movements[$key] = $movement;
+
+    return $movement;
+}
+
+/**
  * @return array{int, string}
  */
-function response_for(array $request, string $mode): array
+function response_for(array $request, string $mode, string $refundStatus = 'COMPLETED'): array
 {
     $path = (string) $request['path'];
 
@@ -262,7 +342,7 @@ function response_for(array $request, string $mode): array
         } else {
             $movement = [
                 'id'          => refund_movement_id($key),
-                'status'      => 'COMPLETED',
+                'status'      => $refundStatus,
                 'amount'      => is_array($body['amount'] ?? null) ? $body['amount'] : ['currency_code' => 'USD', 'value' => '45.00'],
                 'custom_id'   => (string) ($body['custom_id'] ?? ''),
                 'capture_id'  => $captureId,

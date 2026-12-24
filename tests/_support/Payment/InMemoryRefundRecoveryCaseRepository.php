@@ -85,12 +85,12 @@ final class InMemoryRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
             return;
         }
 
-        $this->rows[$caseId] = RefundRecoveryCase::fromRow($case->toArray() + [
+        $this->rows[$caseId] = RefundRecoveryCase::fromRow(array_merge($case->toArray(), [
             'status'       => RefundRecoveryCase::STATUS_RESOLVED,
             'resolution'   => $resolution,
             'resolved_by'  => $resolvedBy,
             'evidence_ref' => $evidenceRef,
             'resolved_at'  => $resolvedAt,
-        ]);
+        ]));
     }
 }

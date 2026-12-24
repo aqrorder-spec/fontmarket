@@ -637,6 +637,38 @@ final class ProcessWebhookTest extends TestCase
         $this->assertSame(['finance.refund_processed'], $this->outbox->eventNames());
     }
 
+    /**
+     * P1-RF-02 follow-up (WP-6): a resource lookup that CONTRADICTS the
+     * verified webhook event (amount/currency/capture/identity) is
+     * unmatched — the correlation fields are never accepted because the
+     * local amount happens to agree.
+     */
+    public function testAContradictoryRefundResourceIsUnmatchedNeverAccepted(): void
+    {
+        $this->gateway->scriptRefundResource('M-IDEN-CONTRA', new \Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource(
+            refundId: 'M-IDEN-CONTRA',
+            customId: 'RF-0000000000000000000CTR',
+            captureId: 'ftxn-paid-1',
+            amountMinor: 9999, // CONTRADICTS the event's 1000
+            currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
+        ));
+
+        $webhook = $this->webhook([
+            'event_kind'     => 'refund_processed',
+            'transaction_id' => 'M-IDEN-CONTRA',
+            'amount_minor'  => 1000,
+        ]);
+
+        $outcome = $this->command()->handle('fake', $webhook['headers'], $webhook['rawBody']);
+
+        $this->assertFalse($outcome->processed, 'A contradictory resource never converges.');
+        $this->assertSame([], $this->refunds->rows, 'No refund row is booked from a contradictory resource.');
+        $this->assertContains('payment.refund_unmatched', $this->audit->actions());
+        $this->assertSame([], $this->outbox->eventNames());
+    }
+
     /** A transient refund-resource lookup failure redelivers — never dispositioned as unmatched. */
     public function testAResourceLookupFailureOnTheRefundLaneRedeliversInsteadOfHolding(): void
     {

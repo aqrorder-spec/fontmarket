@@ -10,6 +10,8 @@ use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
 use Modules\Payment\Application\Commands\ReconcilePayments;
 use Modules\Payment\Application\Commands\ResolveLateRecovery;
+use Modules\Payment\Application\Commands\ReconcileRefunds;
+use Modules\Payment\Application\Commands\ResolveRefundManually;
 use Modules\Payment\Application\Commands\RetryRefundOperation;
 use Modules\Payment\Application\Contracts\CapturePendingPaymentInterface;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
@@ -122,6 +124,18 @@ final class Services
             'retryRefundOperation',
             static fn (): RetryRefundOperation
                 => DatabaseProvider::retryRefundOperation(),
+        );
+
+        self::factory(
+            'reconcileRefunds',
+            static fn (): ReconcileRefunds
+                => DatabaseProvider::reconcileRefunds(),
+        );
+
+        self::factory(
+            'resolveRefundManually',
+            static fn (): ResolveRefundManually
+                => DatabaseProvider::resolveRefundManually(),
         );
 
         self::factory(
@@ -245,6 +259,18 @@ final class Services
     public static function retryRefundOperation(bool $fresh = false): RetryRefundOperation
     {
         return self::resolve('retryRefundOperation', RetryRefundOperation::class, $fresh);
+    }
+
+    /** OPEN-refund reconciliation scan seam (payment:reconcile-refunds CLI). */
+    public static function reconcileRefunds(bool $fresh = false): ReconcileRefunds
+    {
+        return self::resolve('reconcileRefunds', ReconcileRefunds::class, $fresh);
+    }
+
+    /** Manual recovery-case resolution seam (payment:resolve-refund CLI). */
+    public static function resolveRefundManually(bool $fresh = false): ResolveRefundManually
+    {
+        return self::resolve('resolveRefundManually', ResolveRefundManually::class, $fresh);
     }
 
     /** Reconciliation command (spark payment:reconcile; PAY-006). */
