@@ -152,5 +152,23 @@ connection/transaction.
 
 ## Evidence
 
-See `docs/plans/2026-12-24-financial-p1-refund-retry-recovery.md` for the
-batch ledger (F/G/H/I commits, CI run URLs, and test counts).
+- **Final green run (`73d1d7a`, GitHub Actions `51598123423` SUCCESS):**
+  migrations:gate inventory/pre/post PASSED; Tests 1593/7346 (25
+  env-gated MySQL-only skips in the SQLite lane); Security 255/823;
+  **MysqlConcurrency OK — 25 tests / 1240 assertions, ZERO skips on the
+  mysql:8.4 service (R11 + R12 executed)**; composer audit exit 0; vite
+  build ok. Schema Contract Matrix `51598123346` SUCCESS. Subsequent
+  housekeeping commits stayed green (`d3e5e39` → `51598161033`, `f88ad08`
+  → `51598188583`).
+- **CI feedback the lane actually caught (two rounds, both turned into
+  fixes):** round 1 — the R11/R12 audit assertions queried a nonexistent
+  `entity_id` column (audit_logs keys are `target_type`/`target_id`);
+  round 2 — R12 exposed that `resolveIfOpen` misread a FAILED update
+  (zero affected rows with the case still open — the `resolved_by` users
+  FK had killed the statement) as a 'conflict' verdict. The fix added the
+  still-open guard (a database failure is never a resolution verdict) and
+  real operator users in the lane.
+- Batches: F `d476374` (RR-01), G `d3714ed` (RR-02), H `5bc1633`
+  (RR-03), I `2c0a02e` (RR-04); see
+  `docs/plans/2026-12-24-financial-p1-refund-retry-recovery.md` for the
+  full batch ledger with every run URL.

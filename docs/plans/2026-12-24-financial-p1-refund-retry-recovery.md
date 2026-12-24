@@ -55,13 +55,31 @@ refund retry & recovery hardening) · **ADR:** ADR-0035
 
 ## Batch ledger
 
-| Batch | Finding | Commit | CI run | Status |
+| Batch | Finding | Commit | First CI run | Resolved evidence |
 |---|---|---|---|---|
-| F | RR-01 lease fencing | `d476374` | `51591071729` (MySQL lane: R11 audit assertion used a nonexistent `entity_id` column — CI-feedback fix `35a67c8`) | CLOSED |
-| G | RR-02 durable recovery case | `d3714ed` | `51592254151` (same entity_id CI feedback — resolved by `35a67c8`) | CLOSED |
-| H | RR-03 case lifecycle | `5bc1633` | `51595115544` + Schema Contract Matrix `51595115482` GREEN | CLOSED |
-| I | RR-04 provider identity | `2c0a02e` | `51596160769` | CLOSED |
-| CI-feedback | R11/R12 audit columns | `35a67c8` | final full-CI evidence recorded in ADR-0035 | — |
+| F | RR-01 lease fencing | `d476374` | `51591071729` FAILED — R11's audit assertions queried a nonexistent `entity_id` column (audit_logs keys are `target_type`/`target_id`) | fix `35a67c8` |
+| G | RR-02 durable recovery case | `d3714ed` | `51592254151` FAILED — same `entity_id` column | fix `35a67c8` |
+| H | RR-03 case lifecycle | `5bc1633` | `51595115544` FAILED (same column) + Schema Contract Matrix `51595115482` SUCCESS | fix `35a67c8` |
+| I | RR-04 provider identity | `2c0a02e` | `51596160769` FAILED (same column) | fix `35a67c8` |
+| CI-feedback r1 | audit column fix | `35a67c8` | `51596374251` FAILED — R12 exposed TWO real defects: (1) the operator actor ids had no `users` rows, so the `resolved_by` FK killed the resolution UPDATE; (2) `resolveIfOpen` misread the FAILED update (zero affected rows, case still open) as a 'conflict' verdict | fix `73d1d7a` |
+| CI-feedback r2 | resolveIfOpen still-open guard (a failed update is never a verdict) + R12 real operator users | `73d1d7a` | **CI `51598123423` SUCCESS** + **Schema Contract Matrix `51598123346` SUCCESS** | CLOSED |
+
+Post-implementation housekeeping on the green tree: `d3e5e39` (dropped a
+stray SQLite journal artifact) → `51598161033` SUCCESS; `f88ad08`
+(gitignored the tests lane's SQLite side-files) → `51598188583` SUCCESS —
+the final full-CI evidence from the final branch.
+
+### Final green run contents (`73d1d7a`, run `51598123423`)
+
+| Check | Result |
+|---|---|
+| migrations:gate inventory / pre / post | PASSED |
+| Unit tests (Tests) | 1593 tests, 7346 assertions (25 MySQL-env-gated skips) |
+| Security | 255 tests, 823 assertions — OK |
+| **MySQL concurrency (mysql:8.4 service)** | **25 tests, 1240 assertions — OK, ZERO skips (R11 + R12 executed)** |
+| Composer audit | exit 0 |
+| Vite build | built ok |
+| GitHub Actions | SUCCESS |
 
 ## Root causes fixed (per finding)
 
