@@ -234,6 +234,13 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
      * transactions -> payout_requests -> accounts, ALL before users
      * (ledger_accounts/payout_requests FK users; a missed table leaves
      * rows behind and every LATER test's teardown dies on the same FK).
+     *
+     * P1-RF-02 retry/recovery batch E CI feedback (run 51577797366): the
+     * R8 lane deliberately leaves a durable refund_recovery_cases row —
+     * it must precede refunds (FK refunds.id) or the teardown dies on
+     * the FK, and the stale rows ALSO poison later reconcile scans (S1
+     * counted 7 stale already-settled attempts). Same lesson class as
+     * F-06 above: every table a lane writes, child-first.
      */
     private function cleanConcurrencyTables(): void
     {
@@ -247,6 +254,7 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'ledger_transactions',
             'payout_requests',
             'ledger_accounts',
+            'refund_recovery_cases',
             'refunds',
             'payment_late_recoveries',
             'payment_transactions',
