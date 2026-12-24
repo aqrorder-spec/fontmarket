@@ -6,6 +6,7 @@ namespace Modules\Finance\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
+use Common\Money\SupportedCurrencies;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
 use Modules\Finance\Config\FinanceRules;
@@ -61,6 +62,23 @@ use RuntimeException;
  * exists; non-couponed orders keep the gross-share basis and the
  * dormant-fee NEEDS_REVIEW posture (NOT reopened per the P1 instruction).
  *
+ * P2-RR-08 (financial P2 follow-up, 2026-12-25; docs/plans/
+ * 2026-12-25-financial-p2-rr07-rr09-remediation.md; ADR-0036): both
+ * currencies (event + immutable order snapshot) are canonicalized
+ * EXACTLY ONCE and validated against the canonical marketplace policy
+ * (Common\Money\SupportedCurrencies — reused, never a second
+ * allowlist) BEFORE the idempotency check, the allocation anchor, and
+ * every ledger write. Missing/empty/whitespace/malformed/unsupported
+ * currencies and canonical disagreements fail CLOSED as auditable
+ * held outcomes (currency_missing / currency_invalid /
+ * currency_mismatch): no anchor, no cumulative advance, no ledger
+ * transaction/entries, no account side effects — never a silent
+ * reinterpretation of a missing snapshot currency as the event currency
+ * (the old first-guard bypass). The canonical value is the ONLY value
+ * that flows downstream (anchor, accounts, entries, transaction,
+ * audit, comparisons); the anchor replay guard stays as defense in
+ * depth.
+ *
  * Idempotent per (refund_ref, 'refund_adjustment') (invariant 6; the
  * physical backstop is the ledger source_key UNIQUE). Audited:
  * 'finance.refund_adjustment_recorded'; held outcomes audit
@@ -89,7 +107,14 @@ final class RecordRefundAdjustment
      */
     public function handle(string $refundRef, int $orderId, int $amountMinor, string $currency): int
     {
-        if ($refundRef === '' || $orderId <= 0 || $amountMinor <= 0 || $currency === '') {
+        // P2-RR-08: an EMPTY event currency is no longer part of the
+        // malformed-payload silent skip — with an order id and refund
+        // reference available the outcome must be an AUDITABLE held
+        // event inside the boundary (adjust() validates and holds
+        // currency_missing). Only a payload with no actionable anchors
+        // (no refund reference, no order id, non-positive amount) skips
+        // silently.
+        if ($refundRef === '' || $orderId <= 0 || $amountMinor <= 0) {
             log_message('error', '[finance] refund adjustment skipped: incomplete refund payload.');
 
             return 0;
@@ -115,28 +140,55 @@ final class RecordRefundAdjustment
             return 0;
         }
 
+        // (1b) P2-RR-08 — the canonical currency validation, BEFORE the
+        // idempotency check and ALL allocation-anchor/ledger work: both
+        // currencies canonicalize EXACTLY ONCE here and validate against
+        // THE canonical marketplace policy (Common\Money\SupportedCurrencies
+        // — the IDR+USD owner decision of 2026-12-22 — reused, never a
+        // second allowlist; PayPal's provider currency list is a PROVIDER
+        // capability set, NOT the Finance policy). Missing, malformed, and
+        // unsupported currencies and any canonical disagreement fail
+        // CLOSED as auditable held outcomes — no anchor, no cumulative
+        // advance, no ledger transaction/entries, no account side effects,
+        // never a silent reinterpretation of a missing currency as the
+        // event currency (the old first-guard bypass: an empty snapshot
+        // currency sailed past a `!== ''` short-circuit into the anchor
+        // path).
+        $eventCurrency     = strtoupper(trim($currency));
+        $snapshotCurrency = strtoupper(trim((string) ($snapshot->order['currency'] ?? '')));
+
+        if ($eventCurrency === '' || $snapshotCurrency === '') {
+            return $this->hold($orderId, $refundRef, 'currency_missing', [
+                'order_id'          => $orderId,
+                'refund_ref'        => $refundRef,
+                'event_currency'    => $eventCurrency,
+                'snapshot_currency' => $snapshotCurrency,
+            ], 'a currency required by the refund adjustment is missing (the event currency or the order snapshot currency is absent, null, empty, or whitespace-only)');
+        }
+
+        if (! SupportedCurrencies::isSupported($eventCurrency) || ! SupportedCurrencies::isSupported($snapshotCurrency)) {
+            return $this->hold($orderId, $refundRef, 'currency_invalid', [
+                'order_id'          => $orderId,
+                'refund_ref'        => $refundRef,
+                'event_currency'    => $eventCurrency,
+                'snapshot_currency' => $snapshotCurrency,
+            ], 'a currency required by the refund adjustment is malformed or unsupported by the canonical marketplace currency policy (IDR, USD)');
+        }
+
+        if ($eventCurrency !== $snapshotCurrency) {
+            return $this->hold($orderId, $refundRef, 'currency_mismatch', [
+                'order_id'          => $orderId,
+                'refund_ref'        => $refundRef,
+                'event_currency'    => $eventCurrency,
+                'snapshot_currency' => $snapshotCurrency,
+            ], 'the refund event currency disagrees with the order snapshot currency');
+        }
+
         // (2) Idempotency (invariant 6): one adjustment per (refund_ref,
         // kind) — INSIDE the boundary; the source_key UNIQUE is the
         // physical backstop when a racing duplicate slips past this read.
         if ($this->transactions->findByRefAndKind($refundRef, LedgerTransactionKind::REFUND_ADJUSTMENT) !== null) {
             return 0;
-        }
-
-        // (2b) P1-RF-02 follow-up (WP-6) — the currency guard, FIRST
-        // edge: the event's currency must agree with the immutable order
-        // snapshot's currency (canonicalized uppercase ISO code) BEFORE
-        // any anchor work; a mismatch is fail-closed HELD — no ledger
-        // entry, no allocation state advance, never a cross-currency
-        // anchor.
-        $orderCurrency = strtoupper(trim((string) ($snapshot->order['currency'] ?? '')));
-
-        if ($orderCurrency !== '' && strtoupper(trim($currency)) !== $orderCurrency) {
-            return $this->hold($orderId, $refundRef, 'currency_mismatch', [
-                'order_id'           => $orderId,
-                'refund_ref'         => $refundRef,
-                'event_currency'    => strtoupper(trim($currency)),
-                'snapshot_currency'  => $orderCurrency,
-            ], 'the refund event currency disagrees with the order snapshot currency');
         }
 
         // (3) The per-creator basis over the frozen items (pure
@@ -157,18 +209,21 @@ final class RecordRefundAdjustment
         // (4) THE ANCHOR: the identity locking read (UNIQUE order_id + FOR
         // UPDATE on MySQLi, allocation row AND per-creator applied rows —
         // the F-06 snapshot-poisoning discipline) — the serialization
-        // point for every concurrent refund event of this order.
-        $allocation = $this->lockOrCreateAnchor($orderId, $currency, $capturedTotal, $discountMinor);
+        // point for every concurrent refund event of this order. The
+        // anchor (and every later write) carries the CANONICAL currency
+        // value (P2-RR-08 — the only value that flows downstream).
+        $allocation = $this->lockOrCreateAnchor($orderId, $eventCurrency, $capturedTotal, $discountMinor);
 
         // (4b) P1-RF-02 follow-up (WP-6) — the currency guard, REPLAY
-        // edge: the EXISTING allocation anchor's currency is checked on
-        // replay exactly like first insert — an event of a different
-        // currency never advances another currency's anchor.
-        if ($allocation->currency !== strtoupper(trim($currency))) {
+        // edge (defense in depth, kept): the EXISTING allocation anchor's
+        // currency is checked on replay against the canonical event
+        // currency — an event of a different currency never advances
+        // another currency's anchor.
+        if ($allocation->currency !== $eventCurrency) {
             return $this->hold($orderId, $refundRef, 'currency_mismatch', [
                 'order_id'          => $orderId,
                 'refund_ref'        => $refundRef,
-                'event_currency'    => strtoupper(trim($currency)),
+                'event_currency'    => $eventCurrency,
                 'anchor_currency'   => $allocation->currency,
             ], 'the refund event currency disagrees with the allocation anchor currency');
         }
@@ -291,8 +346,8 @@ final class RecordRefundAdjustment
         // here re-reads the pre-lock snapshot and races the concurrent
         // winner's account creation (the F-06 snapshot-poisoning class;
         // the lock ORDER stays anchor row -> account rows, so no cycle).
-        $platform = $this->accounts->lockPlatformAccountForUpdate($currency)
-            ?? $this->accounts->findOrCreatePlatformAccount($currency);
+        $platform = $this->accounts->lockPlatformAccountForUpdate($eventCurrency)
+            ?? $this->accounts->findOrCreatePlatformAccount($eventCurrency);
         $createdAt = $this->clock->now();
         $entries   = [];
 
@@ -301,11 +356,11 @@ final class RecordRefundAdjustment
                 continue;
             }
 
-            $creator = $this->accounts->lockCreatorAccountForUpdate($creatorId, $currency)
-                ?? $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
+            $creator = $this->accounts->lockCreatorAccountForUpdate($creatorId, $eventCurrency)
+                ?? $this->accounts->findOrCreateCreatorAccount($creatorId, $eventCurrency);
 
-            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);
-            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $deltaMinor, $currency, $createdAt);
+            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $deltaMinor, $eventCurrency, $createdAt);
+            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $deltaMinor, $eventCurrency, $createdAt);
         }
 
         if ($subsidyDelta > 0) {
@@ -314,7 +369,7 @@ final class RecordRefundAdjustment
                 LedgerEntry::DIRECTION_CREDIT,
                 LedgerEntryCategory::PROMOTION_EXPENSE,
                 $subsidyDelta,
-                $currency,
+                $eventCurrency,
                 $createdAt,
             );
         }
@@ -329,7 +384,7 @@ final class RecordRefundAdjustment
         $transaction = LedgerTransaction::new(
             'LT-' . OpaqueId::generate()->__toString(),
             LedgerTransactionKind::REFUND_ADJUSTMENT,
-            $currency,
+            $eventCurrency,
             $orderId,
             $refundRef,
             null,
@@ -353,7 +408,7 @@ final class RecordRefundAdjustment
                 'refund_ref'                   => $refundRef,
                 'order_id'                     => $orderId,
                 'amount_minor'                 => $amountMinor,
-                'currency'                     => $currency,
+                'currency'                     => $eventCurrency,
                 'creators'                     => count($allocBasis),
                 'cumulative_buyer_refund_before' => $cumulativeBefore,
                 'cumulative_buyer_refund_after'  => $cumulativeAfter,

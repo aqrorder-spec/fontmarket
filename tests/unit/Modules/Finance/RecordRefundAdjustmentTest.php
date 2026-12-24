@@ -617,15 +617,164 @@ final class RecordRefundAdjustmentTest extends TestCase
         // The FIRST event creates the USD anchor.
         self::assertSame(2, $this->command->handle('RF-P1Rf02Anc00000001', 77, 1000, 'USD'));
 
-        // A SECOND event of a different currency never advances another
-        // currency's anchor (the replay edge of the currency guard).
-        self::assertSame(0, $this->command->handle('RF-P1Rf02Anc00000002', 77, 500, 'EUR'));
+        // A SECOND event of a different VALID currency never advances
+        // another currency's anchor (the replay edge of the currency
+        // guard). P2-RR-08: IDR (canonical, supported) — an unsupported
+        // code would hold as currency_invalid before comparison.
+        self::assertSame(0, $this->command->handle('RF-P1Rf02Anc00000002', 77, 500, 'IDR'));
 
         self::assertContains('finance.refund_adjustment_held_currency_mismatch', $this->audit->actions());
         self::assertCount(1, $this->ledger->transactions, 'Still exactly ONE booked adjustment — the USD one.');
 
-        // The anchor's cumulative state was NOT advanced by the EUR event.
+        // The anchor's cumulative state was NOT advanced by the IDR event.
         $anchor = $this->allocations->lockForOrder(77);
         self::assertSame(1000, $anchor->cumulativeBuyerRefundMinor, 'The anchor advanced only by its own currency\'s events.');
+    }
+
+    // ----------------------------------------------------------------
+    // P2-RR-08 — canonical currency validation BEFORE the allocation
+    // anchor: the missing / invalid / whitespace fail-closed edges
+    // (the old first guard's `!== ''` bypass closed)
+    // ----------------------------------------------------------------
+
+    /** @param array<string, mixed> $order */
+    private function snapshotWithOrder(array $order): void
+    {
+        $this->orders->setSnapshot(new OrderWithItems(77, 'FM-P2RR08Snap00000001', $order, [
+            ['creator_id' => self::CREATOR_A, 'total_minor' => 3000, 'fee_minor' => 300],
+            ['creator_id' => self::CREATOR_B, 'total_minor' => 2000, 'fee_minor' => 200],
+        ]));
+    }
+
+    public function testASnapshotWithoutACurrencyKeyIsHeldNotBooked(): void
+    {
+        // The RR-08 repro: the snapshot's currency key MISSING — the old
+        // first guard's `!== ''` bypassed and the anchor path ran with an
+        // untrusted currency; now the outcome is an auditable HELD.
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid']);
+
+        self::assertSame(0, $this->command->handle('RF-P2RR08Miss000001', 77, 1000, 'USD'));
+
+        self::assertContains('finance.refund_adjustment_held_currency_missing', $this->audit->actions());
+        self::assertSame([], $this->ledger->transactions, 'No ledger transaction — the untrusted currency never reaches the anchor path.');
+        self::assertNull($this->allocations->lockForOrder(77), 'No allocation anchor was created for a currency-less snapshot.');
+    }
+
+    public function testASnapshotWithANullCurrencyIsHeldNotBooked(): void
+    {
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid', 'currency' => null]);
+
+        self::assertSame(0, $this->command->handle('RF-P2RR08Null0000001', 77, 1000, 'USD'));
+
+        self::assertContains('finance.refund_adjustment_held_currency_missing', $this->audit->actions());
+        self::assertSame([], $this->ledger->transactions);
+        self::assertNull($this->allocations->lockForOrder(77));
+    }
+
+    public function testASnapshotWithAnEmptyOrWhitespaceCurrencyIsHeldNotBooked(): void
+    {
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid', 'currency' => '']);
+        self::assertSame(0, $this->command->handle('RF-P2RR08Empty0000001', 77, 1000, 'USD'));
+
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid', 'currency' => '   ']);
+        self::assertSame(0, $this->command->handle('RF-P2RR08Wsp0000001', 77, 1000, 'USD'));
+
+        $held = array_values(array_filter($this->audit->actions(), static fn (string $a): bool => $a === 'finance.refund_adjustment_held_currency_missing'));
+
+        self::assertCount(2, $held, 'Each whitespace-only snapshot currency is an auditable held event.');
+        self::assertSame([], $this->ledger->transactions);
+        self::assertNull($this->allocations->lockForOrder(77));
+    }
+
+    public function testAnEmptyOrWhitespaceEventCurrencyIsAnAuditableHeldOutcome(): void
+    {
+        // P2-RR-08: the empty event currency is no longer the silent
+        // payload skip — with an order id + refund reference available the
+        // outcome is an auditable HELD event (currency_missing).
+        $this->orders->setSnapshot($this->paidSnapshot());
+
+        self::assertSame(0, $this->command->handle('RF-P2RR08EvtEmpty001', 77, 1000, ''));
+        self::assertSame(0, $this->command->handle('RF-P2RR08EvtWsp0001', 77, 1000, '   '));
+
+        $held = array_values(array_filter($this->audit->actions(), static fn (string $a): bool => $a === 'finance.refund_adjustment_held_currency_missing'));
+
+        self::assertCount(2, $held, 'The empty/whitespace event currency holds with a durable audit signal — never a silent drop.');
+        self::assertSame([], $this->ledger->transactions);
+        self::assertNull($this->allocations->lockForOrder(77), 'No anchor from an event whose currency is missing.');
+    }
+
+    public function testAMalformedOrUnsupportedEventCurrencyIsHeldNotBooked(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshot()); // USD snapshot
+
+        foreach (['RF-P2RR08Inv10000001', 'RF-P2RR08Inv10000002', 'RF-P2RR08Inv10000003'] as $i => $eventRef) {
+            $currency = ['EURO', 'US', 'XYZ'][$i];
+
+            self::assertSame(0, $this->command->handle($eventRef, 77, 1000, $currency), sprintf('The %s event currency is held.', $currency));
+        }
+
+        $held = array_values(array_filter($this->audit->actions(), static fn (string $a): bool => $a === 'finance.refund_adjustment_held_currency_invalid'));
+
+        self::assertCount(3, $held, 'Malformed (EURO/US) and unsupported-but-shaped (XYZ) codes hold as currency_invalid.');
+        self::assertSame([], $this->ledger->transactions);
+        self::assertNull($this->allocations->lockForOrder(77));
+    }
+
+    public function testAMalformedOrUnsupportedSnapshotCurrencyIsHeldNotBooked(): void
+    {
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid', 'currency' => 'EURO']);
+
+        self::assertSame(0, $this->command->handle('RF-P2RR08SnapInv001', 77, 1000, 'USD'));
+
+        self::assertContains('finance.refund_adjustment_held_currency_invalid', $this->audit->actions());
+        self::assertSame([], $this->ledger->transactions);
+        self::assertNull($this->allocations->lockForOrder(77));
+    }
+
+    public function testALowercaseButSupportedEventCurrencyCanonicalizesAndBooksWithTheCanonicalValue(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshot()); // USD snapshot
+
+        self::assertSame(2, $this->command->handle('RF-P2RR08Canon0000001', 77, 1000, 'usd'));
+
+        // The CANONICAL value flows downstream — anchor, transaction, audit.
+        $anchor = $this->allocations->lockForOrder(77);
+
+        self::assertNotNull($anchor);
+        self::assertSame('USD', $anchor->currency, 'The anchor carries the canonical currency, never the raw event casing.');
+
+        $transaction = \reset($this->ledger->transactions) ?: null;
+
+        self::assertNotNull($transaction);
+        self::assertSame('USD', $transaction->currency, 'The ledger transaction carries the canonical currency.');
+
+        foreach ($this->audit->records as $record) {
+            if ($record['action'] === 'finance.refund_adjustment_recorded') {
+                self::assertSame('USD', $record['context']['currency'], 'The audit context carries the canonical currency.');
+            }
+        }
+    }
+
+    public function testAHeldInvalidCurrencyEventMutatesNothingOnRedelivery(): void
+    {
+        $this->snapshotWithOrder(['id' => 77, 'status' => 'paid']);
+
+        // Redelivery of the SAME invalid event: still held, and the
+        // invalid event never poisons the allocation state on a later
+        // replay — a subsequent VALID event books its own correct single
+        // allocation with the canonical currency.
+        self::assertSame(0, $this->command->handle('RF-P2RR08Redeliver1', 77, 1000, 'USD'));
+        self::assertSame(0, $this->command->handle('RF-P2RR08Redeliver1', 77, 1000, 'USD'));
+
+        self::assertNull($this->allocations->lockForOrder(77), 'The held redelivery never created an anchor.');
+
+        $this->orders->setSnapshot($this->paidSnapshot());
+
+        self::assertSame(2, $this->command->handle('RF-P2RR08Redeliver2', 77, 1000, 'USD'), 'A valid event after the held redelivery still books.');
+
+        $anchor = $this->allocations->lockForOrder(77);
+
+        self::assertSame('USD', $anchor->currency);
+        self::assertSame(1000, $anchor->cumulativeBuyerRefundMinor, 'Exactly one valid allocation — the invalid redeliveries consumed no capacity.');
     }
 }
