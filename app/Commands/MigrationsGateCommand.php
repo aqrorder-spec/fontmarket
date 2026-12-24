@@ -88,9 +88,9 @@ final class MigrationsGateCommand extends BaseCommand
         'order_items', 'order_status_histories',
         // Promotion (MKT coupon core)
         'coupons', 'coupon_redemptions',
-        // Payment / refunds
+        // Payment / refunds (incl. the P1-RF-02 follow-up recovery ledger)
         'payment_attempts', 'payment_transactions', 'payment_webhook_events',
-        'refunds', 'payment_late_recoveries',
+        'refunds', 'payment_late_recoveries', 'refund_recovery_cases',
         // License snapshots / entitlements
         'license_snapshots', 'entitlements',
         // Delivery
