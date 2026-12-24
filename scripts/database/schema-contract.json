@@ -1,6 +1,6 @@
 {
   "contract_version": 4,
-  "migration_source": "all 37 files under modules/*/Database/Migrations (61 module-owned tables; 596 columns)",
+  "migration_source": "all 38 files under modules/*/Database/Migrations (61 module-owned tables; 596 columns)",
   "expected_tables": [
     "analytics_events",
     "asset_scan_results",
@@ -2586,7 +2586,7 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "b1d223235ff0fd394b3501d7e306a20e0f3b0f3a",
-  "module_migration_file_count": 37,
+  "module_migration_file_count": 38,
   "module_owned_table_count": 61,
   "module_column_count": 596,
   "migration_files": [
@@ -2604,6 +2604,7 @@
     "modules/Checkout/Database/Migrations/2026-12-21-164500_AddCouponCodeToCheckoutSessions.php",
     "modules/Creator/Database/Migrations/2026-12-18-010000_CreateCreatorTables.php",
     "modules/Delivery/Database/Migrations/2026-12-18-100000_CreateDeliveryTables.php",
+    "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php",
     "modules/Engagement/Database/Migrations/2026-12-23-100000_CreateEngagementReviews.php",
     "modules/Engagement/Database/Migrations/2026-12-23-100100_CreateEngagementWishlists.php",
     "modules/Engagement/Database/Migrations/2026-12-23-100200_CreateEngagementReviewReports.php",
@@ -2625,8 +2626,8 @@
     "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php",
-    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php"
+    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php",
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
   ],
   "migration_blob_sha1": {
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
@@ -2665,6 +2666,7 @@
     "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
     "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php": "3cebaf8556c885f6efe2294f08a87b2bdcf6d692",
     "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "a281cdd6c2707c26b5d32a4a19bd5608ee7fe2b2",
-    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php": "7fe6e247a8daadf16c8b99ab445e5484b840a9ad"
+    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php": "7fe6e247a8daadf16c8b99ab445e5484b840a9ad",
+    "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php": "41efa7fdb1647c86a352a8e136ff940168c91713"
   }
 }
