@@ -875,3 +875,35 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
 - **Next: Batch B (P1-RF-02 — refund operation identity + provider correlation,
   instruction §3) starts only from this closed baseline; then the Asset–S3
   Distributed Consistency audit (instruction §5).**
+
+## Financial P1 follow-up — Batch B (P1-RF-02) session state (2026-12-24)
+
+- **CLOSED (Batch B / P1-RF-02) @ 252ae11: main CI 51520906655 (Tests 1501/6890 +
+  Security 254/819 + MysqlConcurrency 17/852 with R3′/R4′ green + migration gate
+  chain + composer audit 0 + vite). One CI-feedback round en route (1b29be7 →
+  run 51520126983):**
+  1. **Concurrency-lane row-order assumption (lesson class: spawned children RACE
+     for row-insert order). The R4′ lane asserted the sibling's movement as
+     'RFK-R4-B' against rows[1] (id ASC) — but the two spawned refund children
+     have NO guaranteed reservation-row insert order; the webhook's target and
+     the sibling are only knowable through the CHILD OUTPUTS (each child echoes
+     its own refundRef). Any future multi-child lane must derive per-child
+     expectations from the children's own outputs, never from row order or spawn
+     order.**
+- The mock HTTP lane grew into the refund contract: the fake PayPal server derives
+  movement ids from the PayPal-Request-Id operation key (same key → SAME movement
+  replay, distinct keys → DISTINCT movements) and serves GET /v2/payments/refunds/{id}
+  from the movement store — the REAL cURL transport now proves the P1-RF-02
+  postures at the protocol level (5 lanes: contract, replay, distinct movements,
+  resource identity, 404 → null). PayPalHttpTransportLaneTest = 12 tests.
+- The exact-correlation posture in one line: **the webhook lane NEVER creates
+  refund rows, NEVER selects by amount, and lands unknown correlation in the
+  UNMATCHED arm (payment.refund_unmatched audit — visible and held).** The
+  provider key derivation 'refund-' + refundRef needs NO column — a pure function
+  of persisted state (ADR-0033).
+- Payment unit lane is now 182 tests (177 + the mock-HTTP refund section);
+  MysqlConcurrency suite is 17 tests / 852 assertions in CI.
+- The static PHP 8.4.13 bulk build at /home/z/php/bulk/php remains the runtime
+  (remember: the BULK build — ext-intl — see the Batch A note).
+- **Next: the Asset–S3 Distributed Consistency audit (instruction §5), starting
+  only from this closed baseline.**
