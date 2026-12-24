@@ -357,7 +357,7 @@ function response_for(array $request, string $mode, string $refundStatus = 'COMP
             'amount'        => $movement['amount'],
             'custom_id'     => $movement['custom_id'],
             'links'         => [
-                ['rel' => 'up', 'href' => 'https://uri.paypal.com/v2/payments/captures/' . $movement['capture_id']],
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/' . $movement['capture_id']],
             ],
         ], JSON_UNESCAPED_SLASHES)];
     }
@@ -374,7 +374,7 @@ function response_for(array $request, string $mode, string $refundStatus = 'COMP
                         'amount'    => $movement['amount'],
                         'custom_id' => $movement['custom_id'],
                         'links'     => [
-                            ['rel' => 'up', 'href' => 'https://uri.paypal.com/v2/payments/captures/' . $movement['capture_id']],
+                            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/' . $movement['capture_id']],
                         ],
                     ], JSON_UNESCAPED_SLASHES)];
                 }

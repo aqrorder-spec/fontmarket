@@ -18,12 +18,16 @@ use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
 use Modules\Payment\Domain\Exceptions\RetryClaimStale;
 use Modules\Payment\Domain\Services\RefundRetryPolicy;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalEnvironment;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalOAuthToken;
+use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
 use Tests\Support\Payment\FakeOrderSnapshotQuery;
 use Tests\Support\Payment\FixedClock;
 use Tests\Support\Payment\InMemoryPaymentTransactionRepository;
 use Tests\Support\Payment\InMemoryPaymentWebhookEventRepository;
 use Tests\Support\Payment\InMemoryRefundRecoveryCaseRepository;
 use Tests\Support\Payment\InMemoryRefundRepository;
+use Tests\Support\Payment\PayPalFakeTransport;
 use Tests\Support\Payment\SpyAuditWriter;
 use Tests\Support\Payment\SpyOrderStatusMutation;
 use Tests\Support\Payment\SpyOutbox;
@@ -1266,6 +1270,61 @@ final class RetryRefundOperationTest extends TestCase
         $row = $this->refunds->findByReference($seeded->refundRef) ?? throw new \RuntimeException('row vanished');
         $this->assertSame('requested', $row->statusValue(), 'A foreign capture never finalizes the operation.');
         $this->assertSame([], $this->outbox->eventNames());
+    }
+
+    // ----------------------------------------------------------------
+    // P2-FIN-RR-11 — the REAL adapter parser at the recovery boundary
+    // ----------------------------------------------------------------
+
+    /** Build the real PayPal adapter over the scripted fake transport with one refund-resource answer. */
+    private function realPaypalGatewayWithResource(string $movementId, string $refundRef, array $links): PayPalPaymentGateway
+    {
+        $transport = new PayPalFakeTransport();
+        $transport->queueJson(200, ['access_token' => 'token-rr11-unit', 'expires_in' => 3600]);
+        $transport->queueJson(200, [
+            'id'        => $movementId,
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => $refundRef,
+            'links'     => $links,
+        ]);
+
+        $environment = new PayPalEnvironment(
+            'https://api-m.sandbox.paypal.com',
+            'client-id-rr11-unit',
+            'client-secret-rr11-unit',
+            'webhook-id-rr11-unit',
+        );
+        $clock = new FixedClock(self::NOW);
+
+        return new PayPalPaymentGateway(
+            $environment,
+            $transport,
+            new PayPalOAuthToken($environment, $transport, $clock),
+            $clock,
+        );
+    }
+
+    public function testTheRealAdapterParserTreatsRootRelativeAndHttpDowngradeUpLinksAsMissingIdentity(): void
+    {
+        foreach ([
+            'RFK-P2RR11-U1' => '/v2/payments/captures/ftxn-paypal-cap',
+            'RFK-P2RR11-U2' => 'http://api-m.sandbox.paypal.com/v2/payments/captures/ftxn-paypal-cap',
+        ] as $movementId => $href) {
+            $seeded  = $this->seedPaypalKnownMovementReservation($movementId);
+            $gateway = $this->realPaypalGatewayWithResource($movementId, $seeded->refundRef, [
+                ['rel' => 'up', 'href' => $href],
+            ]);
+
+            $outcome = $this->paypalCommand($gateway)->handle($seeded->refundRef);
+
+            $this->assertSame('manual-review', $outcome->outcome, $href);
+            $this->assertSame('capture_identity_missing', $outcome->reason, $href);
+            $this->assertSame([], $this->outbox->eventNames(), $href);
+
+            $row = $this->refunds->findByReference($seeded->refundRef) ?? throw new \RuntimeException('row vanished');
+            $this->assertNull($row->retryLeaseToken, $href . ': the attempt lease was released.');
+        }
     }
 
     public function testANonPayPalRecoveryWithoutACaptureIdentityStillConverges(): void
