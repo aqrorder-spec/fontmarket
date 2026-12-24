@@ -173,9 +173,18 @@
   + matrix `51567454246` FAILED — the MIG-CLEAN-02 gate-manifest gap,
   diagnosed; fix `413f834` → run `51570421068` + matrix `51570421075`
   GREEN). Batch B `a029098` → run `51570686743` GREEN. Batches C+D
-  `161a793` → run `51572097110` GREEN. Batch E (this commit: MySQL
-  concurrency R5–R10 + the three operational commands + this ADR) — run
-  recorded in `docs/PROGRESS.md` after monitored completion.
+  `161a793` → run `51572097110` GREEN. Batch E `8d84d58` (MySQL
+  concurrency R5–R10 + the three operational commands + this ADR) → run
+  `51577797366` FAILED (the MySQL lane teardown had not learned
+  `refund_recovery_cases` — the R8 durable case blocked the `refunds`
+  delete, stale rows poisoned later teardowns and S1's reconcile scan);
+  CI-feedback round `07a5657` (teardown child-first fix, same ordering
+  the SQLite fixture already used) → run `51578907047` GREEN: Tests
+  1555/7181, Security 255/823, **MysqlConcurrency OK (23 tests, 1050
+  assertions — R5–R10 executed, not skipped, on the mysql:8.4 service)**,
+  migrations:gate inventory/pre/post PASSED, composer audit exit 0,
+  vite build ok. No schema change in batch E → no matrix rerun (schema
+  validated at `413f834`, matrix `51570421075`).
 - **MySQL 8.4 concurrency (CI `mysql:8.4` service):** suite grows 17 → 23
   tests with R5 (two concurrent retries, one outbound owner), R6 (lost
   response → same-key replay, same deterministic movement, one event), R7

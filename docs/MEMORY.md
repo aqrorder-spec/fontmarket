@@ -920,7 +920,13 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   51570686743 GREEN); C+D 161a793 (reconcile scan + manual resolution + fake
   server status scripting + currency guards, 51572097110 GREEN); E = R5–R10
   concurrency lane + payment:retry-refund / payment:reconcile-refunds /
-  payment:resolve-refund commands + ADR-0034 (CI evidence recorded in PROGRESS).
+  payment:resolve-refund commands + ADR-0034. CI-feedback round en route
+  (8d84d58 → run 51577797366): the MySQL-lane teardown must ALSO learn new
+  tables (refund_recovery_cases child-first before refunds) — the R8 durable
+  case is product behavior; the gate manifest (413f834), the SQLite fixture,
+  and the MySQL-lane teardown are THREE manifests that all need a new table.
+  FINAL CI-GREEN 07a5657 → run 51578907047: MysqlConcurrency OK 23 tests /
+  1050 assertions (R5–R10 executed on mysql:8.4, not skipped).
 - **The retry/recovery posture in one line: an ambiguous outcome is either
   converged (same-key replay within the SAFE window — PayPal documented 45 days
   minus a 5-day margin, measured from first_provider_request_at which is
