@@ -441,6 +441,15 @@ final class ConcurrentAdvancingSessions implements AssetUploadSessionRepositoryI
     {
         return $this->inner->purgeExpired($olderThanDatetime);
     }
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        return $this->inner->findExpiredPreCompletion($cutoff);
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        return $this->inner->deleteOneIfStillExpired($id, $cutoff);
+    }
 }
 
 /**
@@ -489,6 +498,15 @@ final class ConcurrentAdvancingVersions implements AssetUploadSessionRepositoryI
     public function purgeExpired(string $olderThanDatetime): int
     {
         return $this->inner->purgeExpired($olderThanDatetime);
+    }
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        return $this->inner->findExpiredPreCompletion($cutoff);
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        return $this->inner->deleteOneIfStillExpired($id, $cutoff);
     }
 }
 
@@ -621,6 +639,15 @@ final class VanishingSessions implements AssetUploadSessionRepositoryInterface
     {
         return $this->inner->purgeExpired($olderThanDatetime);
     }
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        return $this->inner->findExpiredPreCompletion($cutoff);
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        return $this->inner->deleteOneIfStillExpired($id, $cutoff);
+    }
 }
 
 /**
@@ -680,5 +707,14 @@ final class PurgeAfterFirstWriteSessions implements AssetUploadSessionRepository
     public function purgeExpired(string $olderThanDatetime): int
     {
         return $this->inner->purgeExpired($olderThanDatetime);
+    }
+    public function findExpiredPreCompletion(string $cutoff): array
+    {
+        return $this->inner->findExpiredPreCompletion($cutoff);
+    }
+
+    public function deleteOneIfStillExpired(int $id, string $cutoff): bool
+    {
+        return $this->inner->deleteOneIfStillExpired($id, $cutoff);
     }
 }
