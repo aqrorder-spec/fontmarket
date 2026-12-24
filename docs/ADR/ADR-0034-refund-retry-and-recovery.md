@@ -3,6 +3,15 @@
 - **Status:** ACCEPTED (2026-12-24, financial P1 follow-up — retry & recovery;
   plan `docs/plans/2026-12-24-financial-p1-refund-retry-recovery.md`; instruction
   `P1-RF-02-RETRY-REFUND-RECOVERY.md` (upload), baseline `main @ 0868b1d`)
+- **Amended by:** ADR-0035 (2026-12-24, financial P1 remediation
+  P1-FIN-RR-01…04) — the lease release became a token compare-and-set, the
+  unresolved anchor gained fencing + a movement-conflict guard, the
+  manual-case persistence became narrow/verified/atomic, the recovery case
+  now converges with the refund's terminal state (conditional
+  resolve-if-open + locked manual resolution), and the provider resource
+  identity is response-parsed and strictly `custom_id === refundRef`. This
+  ADR's decisions stand as amended; the hardening contracts and evidence
+  live in ADR-0035.
 - **Context:** ADR-0033 closed the amount-is-not-an-identity defect class: a
   refund operation is identified by its persisted `refundRef`, the provider key
   is the pure derivation `'refund-' . refundRef`, and webhook correlation is

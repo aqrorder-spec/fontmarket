@@ -838,6 +838,13 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
     {
         [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R12-0000000001');
 
+        // F-06 lesson (run 51428563098): resolved_by is FK-bound to
+        // users.id — the acting operators must be REAL users rows or
+        // InnoDB rejects the resolution UPDATE inside the boundary.
+        $operatorA = $this->insertUser();
+        $operatorB = $this->insertUser();
+        $operatorLate = $this->insertUser();
+
         $refundRef = 'RF-' . $this->opaque22('r12');
         $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
             'first_provider_request_at' => date('Y-m-d H:i:s', time() - 86400 * 60),
@@ -863,14 +870,14 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // CONCURRENTLY, against the SAME case.
         $a = $this->spawnChild('resolve-manual', [
             'refundRef' => $refundRef,
-            'actorId'   => 101,
+            'actorId'   => $operatorA,
             'decision'  => 'processed',
             'evidence'  => 'evidence://operator-a',
         ]);
 
         $b = $this->spawnChild('resolve-manual', [
             'refundRef' => $refundRef,
-            'actorId'   => 202,
+            'actorId'   => $operatorB,
             'decision'  => 'rejected',
             'evidence'  => 'evidence://operator-b',
         ]);
@@ -885,12 +892,12 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // whichever operator serialized FIRST — the assertions stay
         // winner-agnostic.
         $statuses = [$outA['status'], $outB['status']];
-        $this->assertContains('conflict', $statuses, 'The late contradicting decision is refused with the typed conflict.');
+        $this->assertContains('conflict', $statuses, 'The late contradicting decision is refused with the typed conflict: ' . json_encode([$outA, $outB]));
 
         $winner = $outA['status'] === 'conflict' ? $outB['status'] : $outA['status'];
-        $this->assertContains($winner, ['processed', 'rejected'], 'Exactly ONE decision committed (the other was refused).');
+        $this->assertContains($winner, ['processed', 'rejected'], 'Exactly ONE decision committed (the other was refused): ' . json_encode([$outA, $outB]));
 
-        $winnerActor   = $winner === 'processed' ? 101 : 202;
+        $winnerActor    = $winner === 'processed' ? $operatorA : $operatorB;
         $winnerEvidence = $winner === 'processed' ? 'evidence://operator-a' : 'evidence://operator-b';
 
         // The refund and the case CARRY THE SAME verdict, committed by ONE
@@ -917,7 +924,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // committed stamps still stand.
         $replay = $this->spawnChild('resolve-manual', [
             'refundRef' => $refundRef,
-            'actorId'   => 303,
+            'actorId'   => $operatorLate,
             'decision'  => $winner,
             'evidence'  => 'evidence://late-replay',
         ]);

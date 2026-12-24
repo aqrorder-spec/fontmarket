@@ -4,6 +4,8 @@
 **Baseline:** `main` @ `0868b1d` (Batch B CLOSED — refund operation identity + provider correlation, ADR-0033)
 **Instruction:** upload/P1-RF-02-RETRY-REFUND-RECOVERY.md (the follow-up handoff)
 **Related:** ADR-0032 (cumulative allocation), ADR-0033 (operation identity), this batch closes the remaining lifecycle gap: retry + recovery.
+**Financial P1 remediation (P1-FIN-RR-01…04):** the follow-up's hardening is
+recorded in ADR-0035 with its own batch ledger (Batches F–I) appended below.
 
 ## Goal
 
@@ -42,3 +44,60 @@
 
 - No P1-RF-01 redesign (ADR-0032 stays closed; only regression coverage that retry/recovery emits ≤1 `finance.refund_processed` per `refundRef`).
 - No accounting-formula or DEC-010 changes; no new-refund-row recovery; no amount/list/first-open matching; no Asset–S3 work; no live-sandbox claims (mock evidence stays labeled MOCK).
+
+---
+
+# Financial P1 remediation — P1-FIN-RR-01…04 (Batches F–I)
+
+**Date:** 2026-12-24 · **Baseline:** `main @ bc9afad` (the final financial
+re-audit) · **Instruction:** upload/P1-FIN-RR (financial P1 remediation —
+refund retry & recovery hardening) · **ADR:** ADR-0035
+
+## Batch ledger
+
+| Batch | Finding | Commit | CI run | Status |
+|---|---|---|---|---|
+| F | RR-01 lease fencing | `d476374` | `51591071729` (MySQL lane: R11 audit assertion used a nonexistent `entity_id` column — CI-feedback fix `35a67c8`) | CLOSED |
+| G | RR-02 durable recovery case | `d3714ed` | `51592254151` (same entity_id CI feedback — resolved by `35a67c8`) | CLOSED |
+| H | RR-03 case lifecycle | `5bc1633` | `51595115544` + Schema Contract Matrix `51595115482` GREEN | CLOSED |
+| I | RR-04 provider identity | `2c0a02e` | `51596160769` | CLOSED |
+| CI-feedback | R11/R12 audit columns | `35a67c8` | final full-CI evidence recorded in ADR-0035 | — |
+
+## Root causes fixed (per finding)
+
+- **RR-01:** `releaseLease()` cleared the lease by bare row id from the
+  worker's pre-call snapshot (no token CAS), and `anchorUnresolved()` had no
+  fencing at all — a stale worker could delete the newer worker's lease and
+  stomp its attempt metadata, and a conflicting movement could arrive
+  silently.
+- **RR-02:** `openManualReviewCase()` caught `Throwable` and assumed the
+  unique anchor held an existing case — connection/commit/FK failures were
+  reported as manual-review success with an audit row claiming it.
+- **RR-03:** nothing closed the recovery case when the refund reached
+  terminal (open case over terminal refund), and manual resolution trusted
+  a pre-transaction case read with an unconditional resolve — a late
+  operator could overwrite the committed decision.
+- **RR-04:** `refundResource()` echoed the REQUEST path id into the DTO
+  (identity checks tautological), and the recovery lane never verified the
+  resource's `custom_id` against the local `refundRef` — amount/capture
+  agreement could finalize a foreign resource.
+
+## Test coverage added
+
+- Unit: 24 new tests across RR-01 (5), RR-02 (6), RR-03 (13), RR-04 (8) —
+  lease CAS/fencing, persistence failure classes (insert/commit/FK/
+  mismatch/resolved duplicate), lifecycle convergence + terminal policy +
+  idempotence, adapter response-identity + recovery identity refusals.
+- Integration (real SQLite schema): 4 new tests — atomic case+audit
+  rollback, verified duplicate on the real UNIQUE anchor, conflicting row
+  refused, retry finalization closes the case in the same commit.
+- MySQL 8.4 concurrency lane: R11 (stale worker fencing, 12-step scenario)
+  + R12 (two operators, conflicting decisions, first-committed wins, late
+  replay idempotent) — executed on the CI `mysql:8.4` service, zero
+  required-case skips.
+
+## Final state
+
+Batches F → G → H → I completed in order; local gates green before every
+push (Tests 1593/7346 + Security 255/823 at `2c0a02e`); CI evidence and the
+finding resolution matrix recorded in the final report and ADR-0035.

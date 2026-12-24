@@ -116,6 +116,14 @@ final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
      * decision can win; zero affected rows re-reads the row and answers
      * idempotent (same resolution) / conflict (different resolution) /
      * missing. A committed decision's stamps are never overwritten.
+     *
+     * The still-open guard: when the re-read finds the case STILL OPEN,
+     * the zero-affected-rows UPDATE itself FAILED (a constraint violation
+     * — e.g. the resolved_by users FK — or a driver-level silent failure;
+     * CI4 may report the statement silently with DBDebug off). That is a
+     * database failure, NEVER a resolution verdict — it surfaces as an
+     * exception so the caller's boundary rolls back and the operator sees
+     * the real error instead of a fabricated "conflict".
      */
     public function resolveIfOpen(
         int $caseId,
@@ -143,6 +151,16 @@ final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
 
         if ($case === null) {
             return 'missing';
+        }
+
+        if ($case->isOpen()) {
+            // The conditional UPDATE matched the guard (the row IS open)
+            // yet changed nothing — the statement failed at the driver or
+            // constraint level. Never misreport this as a verdict.
+            throw new \RuntimeException(sprintf(
+                'refund_recovery_cases#%d resolution UPDATE failed while the case is still open — the case is NOT resolved (constraint or driver-level failure; the boundary rolls back).',
+                $caseId,
+            ));
         }
 
         return $case->resolution === $resolution ? 'idempotent' : 'conflict';
