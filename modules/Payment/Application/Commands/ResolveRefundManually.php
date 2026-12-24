@@ -15,6 +15,7 @@ use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
 use Modules\Payment\Domain\Entities\RefundRecoveryCase;
 use Modules\Payment\Domain\Enums\RefundStatus;
 use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
+use Modules\Payment\Domain\Services\RefundRecoveryVerdict;
 use RuntimeException;
 
 /**
@@ -47,6 +48,12 @@ use RuntimeException;
  *      any still-open case with the operator's stamps); a CONTRADICTING
  *      verdict is refused (typed terminal-conflict) — the committed
  *      terminal refund is never rewritten to follow a late operator.
+ *      P1-FIN-RR-06: an already-RESOLVED case whose persisted
+ *      resolution disagrees with the refund's committed terminal
+ *      status is the typed integrity conflict (the shared
+ *      RefundRecoveryVerdict rule) — never an idempotent success, and
+ *      its committed actor/evidence/resolution/timestamp stamps are
+ *      never overwritten to force agreement.
  *
  * The case resolves in the SAME commit as the refund transition, the
  * order mutation, the outbox event, and the audit row — one
@@ -158,21 +165,42 @@ final class ResolveRefundManually
                         throw RefundCorrelationMismatch::forReason('manual-resolution-terminal-conflict', $refund->refundRef);
                     }
 
-                    // Idempotent same-verdict: an OPEN case (a legacy
-                    // inconsistency — the reservation closed before its
-                    // case did) resolves with the OPERATOR's stamps;
-                    // an already-resolved case is the no-op answer.
-                    $resolved = 'idempotent';
+                    // P1-FIN-RR-06 §B.3: an already-RESOLVED case must
+                    // AGREE with the refund's committed terminal verdict
+                    // (the shared RefundRecoveryVerdict rule) — a
+                    // disagreeing persisted resolution is the typed
+                    // integrity conflict, never an idempotent success:
+                    // the refund row and its case are the SAME operation
+                    // and may never carry conflicting terminal verdicts.
+                    // The committed stamps are never overwritten to force
+                    // agreement.
+                    if (! $case->isOpen()) {
+                        RefundRecoveryVerdict::assertCaseAgreesWithTerminalRefund($refund, $case);
 
-                    if ($case->isOpen()) {
-                        $resolved = $this->recoveryCases->resolveIfOpen(
-                            (int) $case->id,
-                            $decision,
-                            $actorId,
-                            $evidenceRef,
-                            $this->clock->nowString(),
+                        // The matching pair: the idempotent
+                        // already-resolved answer — no audit, no event,
+                        // no stamp rewrite.
+                        return new RefundView(
+                            refundId: (int) $refund->id,
+                            refundRef: $refund->refundRef,
+                            orderId: (int) $refund->orderId,
+                            amountMinor: $refund->amountMinor,
+                            currency: $refund->currency,
+                            status: $terminal,
+                            processedAt: $refund->processedAt,
                         );
                     }
+
+                    // Idempotent same-verdict: an OPEN case (a legacy
+                    // inconsistency — the reservation closed before its
+                    // case did) resolves with the OPERATOR's stamps.
+                    $resolved = $this->recoveryCases->resolveIfOpen(
+                        (int) $case->id,
+                        $decision,
+                        $actorId,
+                        $evidenceRef,
+                        $this->clock->nowString(),
+                    );
 
                     if ($resolved === 'conflict') {
                         // An already-committed DIFFERENT decision stands.

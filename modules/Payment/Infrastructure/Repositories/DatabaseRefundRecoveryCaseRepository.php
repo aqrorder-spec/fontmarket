@@ -13,12 +13,14 @@ use Modules\Payment\Infrastructure\Models\RefundRecoveryCaseModel;
  * follow-up — retry & recovery).
  *
  * Explicit projections everywhere; the one post-insert mutation is
- * resolve() (a one-way open → resolved stamp capturing the operator,
- * the disposition, and the evidence reference). Cases are never
- * deleted; the UNIQUE refund_id anchor makes the insert idempotent per
- * operation under a true race (the caller's boundary rolls the loser).
+ * resolveIfOpen() (the conditional compare-and-set open → resolved stamp
+ * capturing the operator, the disposition, and the evidence reference —
+ * P2-RR-10: the unconditional resolve() was removed, so no write path
+ * can reach an already-resolved row's stamps). Cases are never deleted;
+ * the UNIQUE refund_id anchor makes the insert idempotent per operation
+ * under a true race (the caller's boundary rolls the loser).
  *
- * @covers PAY-007 P1-RF-02
+ * @covers PAY-007 P1-RF-02 P1-FIN-RR-03
  */
 final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRepositoryInterface
 {
@@ -94,28 +96,17 @@ final class DatabaseRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
         );
     }
 
-    public function resolve(
-        int $caseId,
-        string $resolution,
-        int $resolvedBy,
-        string $evidenceRef,
-        string $resolvedAt,
-    ): void {
-        $this->model->update($caseId, [
-            'status'      => RefundRecoveryCase::STATUS_RESOLVED,
-            'resolution'  => $resolution,
-            'resolved_by' => $resolvedBy,
-            'evidence_ref' => $evidenceRef,
-            'resolved_at'  => $resolvedAt,
-        ]);
-    }
-
     /**
      * P1-FIN-RR-03 §B: the CONDITIONAL compare-and-set resolution — the
      * UPDATE carries `AND status = 'open'` so only the FIRST committed
      * decision can win; zero affected rows re-reads the row and answers
      * idempotent (same resolution) / conflict (different resolution) /
      * missing. A committed decision's stamps are never overwritten.
+     *
+     * P2-RR-10 (financial re-audit follow-up): the former unconditional
+     * resolve() — an UPDATE by id alone that could overwrite an
+     * already-resolved row's stamps — was REMOVED; this conditional CAS is
+     * the ONLY resolution write path.
      *
      * The still-open guard: when the re-read finds the case STILL OPEN,
      * the zero-affected-rows UPDATE itself FAILED (a constraint violation

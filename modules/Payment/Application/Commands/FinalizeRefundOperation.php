@@ -24,6 +24,7 @@ use Modules\Payment\Domain\Events\RefundApproved;
 use Modules\Payment\Domain\Events\RefundProcessed;
 use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
 use Modules\Payment\Domain\Exceptions\RetryClaimStale;
+use Modules\Payment\Domain\Services\RefundRecoveryVerdict;
 
 /**
  * THE canonical refund finalization path (P1-RF-02 follow-up — retry &
@@ -70,7 +71,11 @@ use Modules\Payment\Domain\Exceptions\RetryClaimStale;
  *      (typed terminal-conflict) and heals any legacy OPEN case whose
  *      committed verdict matches. The first committed decision wins
  *      (conditional resolve-if-open); a late caller never overwrites
- *      it.
+ *      it. P1-FIN-RR-06: a RESOLVED case whose persisted verdict
+ *      disagrees with the terminal refund (either direction) is a typed
+ *      integrity conflict — never an idempotent success, never healed
+ *      by overwriting committed stamps (the shared
+ *      RefundRecoveryVerdict rule).
  *
  * anchorUnresolved() is the sibling entry for the UNRESOLVED provider
  * posture (WP-2): an unknown provider status is NOT a verdict — the
@@ -500,6 +505,14 @@ final class FinalizeRefundOperation
      * predecessor, not a contradiction, and stays the committed no-op.
      * A MATCHING verdict heals any legacy OPEN case idempotently (rows
      * that went terminal before this convergence existed).
+     *
+     * P1-FIN-RR-06: a RESOLVED case whose persisted verdict DISAGREES
+     * with the refund's committed terminal status is a typed integrity
+     * conflict — the refund row and its case represent the SAME
+     * operation and may never carry conflicting terminal verdicts. The
+     * conflict is surfaced for reconciliation; no committed stamp is
+     * overwritten and the no-op never answers a successful committed
+     * view over an inconsistent pair.
      */
     private function assertTerminalVerdictAgreement(Refund $refund, FinalizeRefund $command): void
     {
@@ -513,11 +526,15 @@ final class FinalizeRefundOperation
             throw RefundCorrelationMismatch::forReason('terminal-verdict-conflict', $refund->refundRef);
         }
 
+        $case = $this->recoveryCases->findForRefund((int) $refund->id);
+
+        // The shared consistency rule (P1-FIN-RR-06): a resolved case
+        // must AGREE with the committed terminal refund status.
+        RefundRecoveryVerdict::assertCaseAgreesWithTerminalRefund($refund, $case);
+
         // The matching no-op: heal a legacy OPEN case with the COMMITTED
         // verdict (the row's own terminal status — the authoritative
         // answer, regardless of the converging lane's origin).
-        $case = $this->recoveryCases->findForRefund((int) $refund->id);
-
         if ($case !== null && $case->isOpen()) {
             $resolution = $terminal === RefundStatus::PROCESSED->value
                 ? RefundRecoveryCase::RESOLUTION_PROCESSED
@@ -533,12 +550,30 @@ final class FinalizeRefundOperation
      * wins; a same-decision replay is a no-op; a committed decision's
      * actor/evidence stamps are never overwritten. One honest audit row
      * fires only when this boundary is the one that resolved the case.
+     *
+     * P1-FIN-RR-06: a case that is ALREADY resolved must AGREE with the
+     * verdict this boundary is committing — a disagreeing persisted
+     * resolution is the typed integrity conflict (never healed, never
+     * overwritten); an agreeing one is the idempotent no-op.
      */
     private function resolveOpenCaseFor(Refund $refund, string $resolution, string $evidenceRef, ?int $actorId): void
     {
         $case = $this->recoveryCases->findForRefund((int) $refund->id);
 
-        if ($case === null || ! $case->isOpen()) {
+        if ($case === null) {
+            return;
+        }
+
+        if (! $case->isOpen()) {
+            // The already-resolved case must agree with the verdict being
+            // committed (P1-FIN-RR-06): a refund going processed while its
+            // case stands resolved/rejected (or the inverse) is an
+            // inconsistent pair — refuse the transition rather than
+            // silently diverging or overwriting the committed stamps.
+            if ($case->resolution !== $resolution) {
+                throw RefundCorrelationMismatch::forReason('recovery-case-verdict-conflict', $refund->refundRef);
+            }
+
             return;
         }
 

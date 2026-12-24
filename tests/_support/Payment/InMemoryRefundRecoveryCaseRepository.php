@@ -106,27 +106,11 @@ final class InMemoryRefundRecoveryCaseRepository implements RefundRecoveryCaseRe
         return array_slice($open, 0, $limit);
     }
 
-    public function resolve(
-        int $caseId,
-        string $resolution,
-        int $resolvedBy,
-        string $evidenceRef,
-        string $resolvedAt,
-    ): void {
-        $case = $this->rows[$caseId] ?? null;
-
-        if ($case === null) {
-            return;
-        }
-
-        $this->rows[$caseId] = RefundRecoveryCase::fromRow(array_merge($case->toArray(), [
-            'status'       => RefundRecoveryCase::STATUS_RESOLVED,
-            'resolution'   => $resolution,
-            'resolved_by'  => $resolvedBy,
-            'evidence_ref' => $evidenceRef,
-            'resolved_at'  => $resolvedAt,
-        ]));
-    }
+    // P2-RR-10 (financial re-audit follow-up): the former unconditional
+    // resolve() — an open-stamping write by id alone that could overwrite
+    // an already-resolved row's stamps — was REMOVED. resolveIfOpen() (the
+    // conditional compare-and-set below) is the ONLY resolution write path
+    // in every lane, mirroring the database repository contract.
 
     /**
      * P1-FIN-RR-03: the unit-lane mirror of the conditional

@@ -429,7 +429,12 @@ final class PaymentTablesMigrationTest extends TestCase
         $list = $cases->listOpen(10);
         $this->assertContains($caseId, array_map(static fn ($c): int => (int) $c->id, $list));
 
-        $cases->resolve($caseId, 'rejected', self::BUYER, 'evidence://provider-history-1', '2026-12-24 12:30:00');
+        // P2-RR-10: the unconditional resolve() was removed — resolution
+        // is ONLY the conditional compare-and-set. The first committed
+        // decision resolves the OPEN row.
+        $resolutionOutcome = $cases->resolveIfOpen($caseId, 'rejected', self::BUYER, 'evidence://provider-history-1', '2026-12-24 12:30:00');
+
+        $this->assertSame('resolved', $resolutionOutcome, 'The CAS resolves the open case on its first committed decision.');
 
         $resolved = $cases->find($caseId);
         $this->assertSame('resolved', $resolved->status);

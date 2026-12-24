@@ -7,9 +7,13 @@ namespace Tests\Integration\Modules\Payment;
 use Modules\Payment\Application\Commands\FinalizeRefundOperation;
 use Modules\Payment\Application\Commands\ProcessRefund;
 use Modules\Payment\Application\Commands\ProcessWebhook;
+use Modules\Payment\Application\Commands\ResolveRefundManually;
 use Modules\Payment\Application\Commands\RetryRefundOperation;
+use Modules\Payment\Application\DTO\FinalizeRefund;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
+use Modules\Payment\Domain\Enums\RefundStatus;
+use Modules\Payment\Domain\Exceptions\RefundCorrelationMismatch;
 use Modules\Payment\Domain\Services\RefundRetryPolicy;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
 use Modules\Payment\Infrastructure\DatabaseProvider;
@@ -532,5 +536,115 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
         $row = $this->refundRow($refundId);
         $this->assertNull($row['retry_lease_token'], 'The finalizer cleared the lease with the committed outcome.');
         $this->assertSame(2, (int) $row['retry_attempts'], 'The attempt bookkeeping advanced (the seeded original + the reclaim).');
+    }
+
+    // ----------------------------------------------------------------
+    // P1-FIN-RR-06 — the resolved-case/terminal-refund verdict
+    // consistency on the REAL schema
+    // ----------------------------------------------------------------
+
+    private function manualResolution(): ResolveRefundManually
+    {
+        return new ResolveRefundManually(
+            DatabaseProvider::paymentTransactionRepository(),
+            DatabaseProvider::refundRepository(),
+            DatabaseProvider::refundRecoveryCaseRepository(),
+            $this->finalizer(),
+            service('auditWriter'),
+            new FixedClock(self::NOW),
+        );
+    }
+
+    /**
+     * Seed a TERMINAL refund + its case RESOLVED with a chosen resolution
+     * and known stamps (the real-schema RR-06 posture builder).
+     */
+    private function seedTerminalWithResolvedCase(string $refundStatus, string $resolution): array
+    {
+        $refundId = $this->seedReservation([
+            'status'              => $refundStatus,
+            'provider_refund_id'  => 'RFK-RR06-INT-' . strtoupper(substr(md5($refundStatus . $resolution), 0, 6)),
+            'processed_at'        => $refundStatus === 'processed' ? '2026-12-24 11:45:00' : null,
+        ]);
+        $refundRef = (string) $this->refundRow($refundId)['refund_ref'];
+
+        db()->table('refund_recovery_cases')->insert([
+            'refund_id'               => $refundId,
+            'refund_ref'              => $refundRef,
+            'payment_transaction_id'  => $this->transactionId,
+            'order_id'               => self::ORDER_ID,
+            'provider'               => 'fake',
+            'provider_capture_id'    => 'ftxn-retry-int',
+            'amount_minor'           => 1000,
+            'currency'               => 'USD',
+            'reason_code'            => 'retention_expired_unknown_movement',
+            'status'                 => 'resolved',
+            'resolution'             => $resolution,
+            'evidence_ref'           => 'evidence://committed-operator',
+            'resolved_by'            => self::BUYER,
+            'resolved_at'            => '2026-12-24 11:47:11',
+            'created_at'            => '2026-12-24 11:00:00',
+            'updated_at'            => '2026-12-24 11:47:11',
+        ]);
+
+        return [$refundId, $refundRef];
+    }
+
+    /** @return array<string, mixed> */
+    private function caseRow(int $refundId): array
+    {
+        return db()->table('refund_recovery_cases')->select('status, resolution, resolved_by, evidence_ref, resolved_at')->where('refund_id', $refundId)->get()->getRowArray();
+    }
+
+    public function testAResolvedCaseDisagreeingWithTheTerminalRefundConflictsOnTheRealSchema(): void
+    {
+        [$refundId, $refundRef] = $this->seedTerminalWithResolvedCase('processed', 'rejected');
+        $caseBefore = $this->caseRow($refundId);
+        $resolutionAuditsBefore = (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults();
+
+        // A MATCHING manual decision over the inconsistent pair: the
+        // typed integrity conflict — never a successful idempotent replay.
+        try {
+            $this->manualResolution()->handle($refundRef, 202, 'processed', 'evidence://late-operator');
+            $this->fail('The manual lane must surface the refund/case verdict conflict.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        // The finalizer's terminal no-op over the same pair: the same
+        // typed conflict (no committed view over an inconsistent pair).
+        try {
+            $this->finalizer()->finalize(new FinalizeRefund(
+                refundRef: $refundRef,
+                paymentTransactionId: $this->transactionId,
+                providerRefundId: 'RFK-RR06-INT-CONTRA',
+                to: RefundStatus::PROCESSED,
+                origin: 'retry',
+            ));
+            $this->fail('The finalizer no-op must surface the refund/case verdict conflict.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        // Nothing moved: refund terminal, case stamps, audits, events.
+        $this->assertSame('processed', $this->refundRow($refundId)['status']);
+        $this->assertSame($caseBefore, $this->caseRow($refundId), 'No committed stamp moved through either refusal.');
+        $this->assertSame($resolutionAuditsBefore, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults(), 'No new resolution audit.');
+        $this->assertSame(0, $this->outboxRefundEvents(), 'No finance event.');
+    }
+
+    public function testAMatchingResolvedCaseReplaysIdempotentlyOnTheRealSchema(): void
+    {
+        [$refundId, $refundRef] = $this->seedTerminalWithResolvedCase('processed', 'processed');
+        $caseBefore = $this->caseRow($refundId);
+        $resolutionAuditsBefore = (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults();
+
+        $view = $this->manualResolution()->handle($refundRef, 303, 'processed', 'evidence://replay-operator');
+
+        $this->assertSame('processed', $view->status, 'The matching replay answers the committed view.');
+        $this->assertSame('processed', $this->refundRow($refundId)['status']);
+        $this->assertSame($caseBefore, $this->caseRow($refundId), 'No stamp moved through the idempotent replay.');
+        $this->assertSame($resolutionAuditsBefore, (int) db()->table('audit_logs')->where('action', 'payment.refund_recovery_resolved')->countAllResults(), 'The replay duplicated no resolution audit.');
+        $this->assertSame(0, $this->outboxRefundEvents(), 'The replay duplicated no finance event.');
     }
 }

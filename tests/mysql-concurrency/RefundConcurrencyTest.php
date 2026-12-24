@@ -67,6 +67,17 @@ use Tests\Support\Mysql\MysqlConcurrencyTestCase;
  *       webhook row is disposed exactly once and ONE unmatched audit
  *       row is committed.
  *
+ *   R11  P1-FIN-RR-01 — a stale worker (expired lease, reclaimed by a
+ *       newer token) can never release, anchor, or finalize the newer
+ *       worker's state; the honest stale answer is typed
+ *       already-in-progress while the newer lease is live.
+ *
+ *   R12  P1-FIN-RR-03/RR-06 — two operators with conflicting decisions
+ *       commit exactly ONE consistent verdict (refund and case agree);
+ *       a late same-decision replay duplicates nothing; a resolved case
+ *       whose verdict contradicts the terminal refund is never
+ *       misreported as a successful replay (typed conflict).
+ *
  *   R13  P1-FIN-RR-05 — the stored lease token is NULL (a later worker
  *       claimed and legitimately released its own ambiguous attempt):
  *       the stale worker's old token is refused (NULL is not
@@ -948,6 +959,71 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
             ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'The replay duplicated no resolution audit.');
         $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'The replay duplicated no finance event.');
+
+        // R12 extension (P1-FIN-RR-06 — the cross-row verdict check): a
+        // previously-resolved row whose recorded verdict CONTRADICTS the
+        // terminal refund is never misreported as a successful replay. The
+        // inconsistent pair is seeded directly (the legacy/corrupted
+        // posture); the locked re-read must refuse BOTH a matching-decision
+        // replay (the recovery-case-verdict-conflict) and the opposite
+        // decision (the terminal conflict) without touching any stamp.
+        $loser = $winner === 'processed' ? 'rejected' : 'processed';
+
+        db()->table('refund_recovery_cases')->where('refund_id', $refundId)->update([
+            'resolution' => $loser,
+        ]);
+
+        $corruptedStamps = db()->table('refund_recovery_cases')
+            ->select('resolved_by, evidence_ref, resolution, resolved_at')
+            ->where('refund_id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        // (a) The matching-decision replay over the inconsistent pair: the
+        // typed integrity conflict, never a successful idempotent answer.
+        $contradictingReplay = $this->spawnChild('resolve-manual', [
+            'refundRef' => $refundRef,
+            'actorId'   => $operatorLate,
+            'decision'  => $winner,
+            'evidence'  => 'evidence://contradictory-replay',
+        ]);
+
+        $outContraReplay = $this->awaitChild($contradictingReplay, 'R12 contradictory resolved-row replay');
+
+        $this->assertTrue($outContraReplay['ok'] === true, 'R12 contradictory replay failed: ' . json_encode($outContraReplay));
+        $this->assertSame('conflict', $outContraReplay['status'], 'A resolved case disagreeing with the terminal refund is NEVER a successful replay: ' . json_encode($outContraReplay));
+
+        // (b) The opposite decision over the same inconsistent pair: the
+        // terminal conflict (the committed terminal refund is never
+        // rewritten to follow a late operator).
+        $contradictingOpposite = $this->spawnChild('resolve-manual', [
+            'refundRef' => $refundRef,
+            'actorId'   => $operatorLate,
+            'decision'  => $loser,
+            'evidence'  => 'evidence://opposite-decision',
+        ]);
+
+        $outContraOpposite = $this->awaitChild($contradictingOpposite, 'R12 opposite decision over the inconsistent pair');
+
+        $this->assertTrue($outContraOpposite['ok'] === true, 'R12 opposite decision failed: ' . json_encode($outContraOpposite));
+        $this->assertSame('conflict', $outContraOpposite['status'], 'The opposite decision is the typed terminal conflict.');
+
+        // Neither refusal touched ANY stamp: the (inconsistent) resolution,
+        // the winner's actor/evidence/timestamp all stand for
+        // reconciliation; the refund verdict stands; no new audit/event.
+        $stampsAfter = db()->table('refund_recovery_cases')
+            ->select('resolved_by, evidence_ref, resolution, resolved_at')
+            ->where('refund_id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertSame($corruptedStamps, $stampsAfter, 'No stamp moved through either refusal.');
+        $this->assertSame($winner, db()->table('refunds')->select('status')->where('id', $refundId)->get()->getRowArray()['status'], 'The terminal refund stands.');
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'payment.refund_recovery_resolved')
+            ->where('target_type', 'refund')->where('target_id', $refundId)
+            ->countAllResults(), 'Neither refusal wrote a resolution audit.');
+        $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'Neither refusal appended a finance event.');
     }
 
     // ----------------------------------------------------------------

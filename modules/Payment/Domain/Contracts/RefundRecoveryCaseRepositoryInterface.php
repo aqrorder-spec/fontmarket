@@ -55,22 +55,13 @@ interface RefundRecoveryCaseRepositoryInterface
     public function listOpen(int $limit): array;
 
     /**
-     * One-way resolution: stamp status resolved + the disposition +
-     * operator + evidence + resolved_at. Guarded upstream (the resolve
-     * command verifies the row is open inside its boundary).
-     */
-    public function resolve(
-        int $caseId,
-        string $resolution,
-        int $resolvedBy,
-        string $evidenceRef,
-        string $resolvedAt,
-    ): void;
-
-    /**
-     * P1-FIN-RR-03 §B: the CONDITIONAL compare-and-set resolution —
-     * ONE atomic UPDATE guarded by `status = 'open'`, so only the FIRST
-     * committed decision can win. Returns the outcome vocabulary:
+     * P1-FIN-RR-03 §B / P2-RR-10 (financial re-audit follow-up): the
+     * CONDITIONAL compare-and-set resolution — ONE atomic UPDATE
+     * guarded by `status = 'open'`, so only the FIRST committed decision
+     * can win, and it is the ONLY write path to a resolution (the
+     * former unconditional resolve() was removed — no unguarded write
+     * may reach an already-resolved row's stamps). Returns the outcome
+     * vocabulary:
      *
      *   'resolved'   — this call resolved the open case (the winner);
      *   'idempotent' — already resolved with the SAME resolution (the
@@ -82,7 +73,9 @@ interface RefundRecoveryCaseRepositoryInterface
      *   'missing'    — the case id does not exist.
      *
      * A committed decision's actor, evidence, resolution, and timestamp
-     * are never overwritten.
+     * are never overwritten. A zero-affected-row UPDATE against a row
+     * that is still open is a database FAILURE (an exception), never a
+     * resolution verdict.
      */
     public function resolveIfOpen(
         int $caseId,

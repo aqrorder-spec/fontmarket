@@ -534,4 +534,179 @@ final class RefundRecoveryLifecycleTest extends TestCase
         $this->assertSame(RefundRecoveryCase::STATUS_RESOLVED, $case->status, 'The retry convergence closed the case.');
         $this->assertSame(RefundRecoveryCase::RESOLUTION_PROCESSED, $case->resolution);
     }
+
+    // ----------------------------------------------------------------
+    // P1-FIN-RR-06 — a RESOLVED recovery case must AGREE with the
+    // terminal refund verdict (the shared RefundRecoveryVerdict rule)
+    // ----------------------------------------------------------------
+
+    /**
+     * Seed a TERMINAL refund + its case RESOLVED with a chosen resolution
+     * and known stamps (the directive's Cases A-E posture builder).
+     */
+    private function seedTerminalWithResolvedCase(string $refundStatus, string $resolution): Refund
+    {
+        $seeded = $this->seedOpenCase($refundStatus, 'RFK-RRO6-' . strtoupper(substr(md5($refundStatus . $resolution), 0, 8)));
+
+        $this->recoveryCases->resolveIfOpen(
+            (int) $this->caseOf((int) $seeded->id)->id,
+            $resolution,
+            77,
+            'evidence://committed-operator',
+            '2026-12-24 11:47:11',
+        );
+
+        return $this->refunds->find((int) $seeded->id) ?? throw new \RuntimeException('seeded terminal refund vanished');
+    }
+
+    private function manualResolution(): ResolveRefundManually
+    {
+        return new ResolveRefundManually(
+            $this->transactions,
+            $this->refunds,
+            $this->recoveryCases,
+            $this->finalizer(),
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+    }
+
+    private function assertResolvedCaseStampsStand(Refund $seeded): void
+    {
+        $case = $this->caseOf((int) $seeded->id);
+
+        $this->assertSame(RefundRecoveryCase::STATUS_RESOLVED, $case->status, 'The case stays resolved.');
+        $this->assertSame(77, $case->resolvedBy, 'The committed ACTOR stands — never overwritten.');
+        $this->assertSame('evidence://committed-operator', $case->evidenceRef, 'The committed EVIDENCE stands.');
+        $this->assertSame('2026-12-24 11:47:11', $case->resolvedAt, 'The committed TIMESTAMP stands.');
+    }
+
+    /** Case A — a processed refund + resolved/rejected case: matching manual resolution conflicts. */
+    public function testAResolvedCaseDisagreeingWithTheProcessedRefundConflictsManually(): void
+    {
+        $seeded = $this->seedTerminalWithResolvedCase('processed', RefundRecoveryCase::RESOLUTION_REJECTED);
+        $auditsBefore = count($this->audit->actions());
+        $orderMutationsBefore = count($this->orderStatus->fullyRefundedOrderIds()) + count($this->orderStatus->partiallyRefundedOrderIds());
+
+        try {
+            $this->manualResolution()->handle($seeded->refundRef, 202, 'processed', 'evidence://agreeing-operator');
+            $this->fail('A resolved case contradicting the terminal refund must be the typed conflict, never an idempotent success.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        $this->assertSame('processed', $this->refunds->find((int) $seeded->id)->statusValue(), 'The terminal refund stands.');
+        $this->assertSame(RefundRecoveryCase::RESOLUTION_REJECTED, $this->caseOf((int) $seeded->id)->resolution, 'The committed case verdict stands — never healed by overwrite.');
+        $this->assertResolvedCaseStampsStand($seeded);
+        $this->assertSame($auditsBefore, count($this->audit->actions()), 'No new resolution audit.');
+        $this->assertSame($orderMutationsBefore, count($this->orderStatus->fullyRefundedOrderIds()) + count($this->orderStatus->partiallyRefundedOrderIds()), 'No order mutation.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No outbox event.');
+    }
+
+    /** Case B — a rejected refund + resolved/processed case: the inverse conflict. */
+    public function testAResolvedCaseDisagreeingWithTheRejectedRefundConflictsManually(): void
+    {
+        $seeded = $this->seedTerminalWithResolvedCase('rejected', RefundRecoveryCase::RESOLUTION_PROCESSED);
+
+        try {
+            $this->manualResolution()->handle($seeded->refundRef, 202, 'rejected', 'evidence://agreeing-operator');
+            $this->fail('The inverse resolved-case mismatch must also be the typed conflict.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        $this->assertSame('rejected', $this->refunds->find((int) $seeded->id)->statusValue());
+        $this->assertSame(RefundRecoveryCase::RESOLUTION_PROCESSED, $this->caseOf((int) $seeded->id)->resolution);
+        $this->assertResolvedCaseStampsStand($seeded);
+    }
+
+    /** Case C — the finalizer's terminal no-op detects a resolved-case mismatch. */
+    public function testTheFinalizerDetectsAResolvedCaseDisagreeingWithTheProcessedRow(): void
+    {
+        $seeded = $this->seedTerminalWithResolvedCase('processed', RefundRecoveryCase::RESOLUTION_REJECTED);
+        $auditsBefore = count($this->audit->actions());
+
+        try {
+            $this->finalizer()->finalize(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-RRO6-C-1',
+                to: RefundStatus::PROCESSED,
+                origin: 'retry',
+            ));
+            $this->fail('A matching terminal convergence must NOT answer a committed view over an inconsistent refund/case pair.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        $this->assertSame('processed', $this->refunds->find((int) $seeded->id)->statusValue(), 'Nothing mutated on the refund row.');
+        $this->assertSame(RefundRecoveryCase::RESOLUTION_REJECTED, $this->caseOf((int) $seeded->id)->resolution, 'The committed case verdict stands.');
+        $this->assertResolvedCaseStampsStand($seeded);
+        $this->assertSame($auditsBefore, count($this->audit->actions()), 'No new audit row.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No outbox event.');
+    }
+
+    /** Case D — the finalizer detects the inverse mismatch. */
+    public function testTheFinalizerDetectsAResolvedCaseDisagreeingWithTheRejectedRow(): void
+    {
+        $seeded = $this->seedTerminalWithResolvedCase('rejected', RefundRecoveryCase::RESOLUTION_PROCESSED);
+
+        try {
+            $this->finalizer()->finalize(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-RRO6-D-1',
+                to: RefundStatus::REJECTED,
+                origin: 'webhook',
+            ));
+            $this->fail('The inverse resolved-case mismatch must also be refused by the finalizer.');
+        } catch (RefundCorrelationMismatch $mismatch) {
+            $this->assertStringContainsString('recovery-case-verdict-conflict', $mismatch->getMessage());
+        }
+
+        $this->assertSame('rejected', $this->refunds->find((int) $seeded->id)->statusValue());
+        $this->assertSame(RefundRecoveryCase::RESOLUTION_PROCESSED, $this->caseOf((int) $seeded->id)->resolution);
+        $this->assertResolvedCaseStampsStand($seeded);
+    }
+
+    /** Case E — a MATCHING resolved pair answers the committed view idempotently on BOTH paths. */
+    public function testAMatchingResolvedCaseAnswersIdempotentlyOnBothPaths(): void
+    {
+        $seeded = $this->seedTerminalWithResolvedCase('processed', RefundRecoveryCase::RESOLUTION_PROCESSED);
+        $auditsBefore = count($this->audit->actions());
+
+        // The finalizer's duplicate no-op: committed view, no case rewrite.
+        $view = $this->finalizer()->finalize(new FinalizeRefund(
+            refundRef: $seeded->refundRef,
+            paymentTransactionId: $this->verifiedTransactionId,
+            providerRefundId: 'RFK-RRO6-E-1',
+            to: RefundStatus::PROCESSED,
+            origin: 'retry',
+        ));
+
+        $this->assertSame('processed', $view->status);
+
+        // The manual same-decision replay: committed view, stamps stand.
+        $replay = $this->manualResolution()->handle($seeded->refundRef, 303, 'processed', 'evidence://replay-operator');
+
+        $this->assertSame('processed', $replay->status);
+
+        $this->assertResolvedCaseStampsStand($seeded);
+        $this->assertSame($auditsBefore, count($this->audit->actions()), 'Neither path duplicated a resolution audit.');
+        $this->assertSame([], $this->outbox->eventNames(), 'Neither path appended an outbox event.');
+        $this->assertSame('processed', $this->refunds->find((int) $seeded->id)->statusValue());
+    }
+
+    /** P2-RR-10 — the unconditional resolve() write path no longer exists anywhere. */
+    public function testTheUnconditionalResolveWritePathNoLongerExists(): void
+    {
+        $this->assertFalse(
+            method_exists(\Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface::class, 'resolve'),
+            'The unguarded resolve() must stay removed from the repository contract — resolveIfOpen() is the only resolution write path.',
+        );
+        $this->assertFalse(
+            method_exists(\Tests\Support\Payment\InMemoryRefundRecoveryCaseRepository::class, 'resolve'),
+            'The in-memory unit-lane double must mirror the same CAS-only contract.',
+        );
+    }
 }
