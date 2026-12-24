@@ -127,3 +127,6 @@ writable/test-db.sqlite
 tests/_support/Asset/*.ready
 tests/_support/Asset/*.received
 tests/_support/Asset/*.err
+/writable/test-db.sqlite-journal
+/writable/test-db.sqlite-shm
+/writable/test-db.sqlite-wal
