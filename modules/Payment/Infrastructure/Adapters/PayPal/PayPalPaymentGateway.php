@@ -106,6 +106,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     /** Whitelisted keys kept from resource (nested level). */
     private const REDACT_RESOURCE_KEYS = ['id', 'status', 'amount', 'custom_id', 'links'];
 
+    /**
+     * P2-FIN-RR-11: the configured PayPal API origin, parsed once and
+     * cached for every untrusted `up` link comparison.
+     *
+     * @var array{host: string, port: int}|null
+     */
+    private ?array $trustedApiOrigin = null;
+
     public function __construct(
         private readonly PayPalEnvironment $environment,
         private readonly PayPalHttpTransport $transport,
@@ -695,10 +703,18 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
      * never treated as a match (the recovery lane's provider-specific
      * capture-identity requirement consumes this posture).
      *
+     * P2-FIN-RR-11: the trust anchor is the CONFIGURED PayPal API origin
+     * (`payment.paypal.apiBaseUrl` — sandbox or live, deployment-selected),
+     * compared as a normalized HTTPS origin — never a `*.paypal.com`
+     * suffix match, never a response-supplied host. Invalid `up` links are
+     * ignored; CONFLICTING valid `up` links are ambiguous and fail closed.
+     *
      * @param array<string, mixed> $resource
      */
     private function captureIdFromLinks(array $resource): ?string
     {
+        $captureIds = [];
+
         foreach (($resource['links'] ?? []) as $link) {
             if (! is_array($link) || ($link['rel'] ?? '') !== 'up') {
                 continue;
@@ -712,39 +728,150 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
 
             $captureId = $this->captureIdFromUpLinkHref($href);
 
-            if ($captureId !== '') {
-                return $captureId;
+            if ($captureId !== null && ! in_array($captureId, $captureIds, true)) {
+                $captureIds[] = $captureId;
             }
         }
 
-        return null;
+        // P2-FIN-RR-11: two DIFFERENT valid up links are ambiguous — fail
+        // closed on the conflict instead of trusting the first one.
+        if (count($captureIds) > 1) {
+            return null;
+        }
+
+        return $captureIds[0] ?? null;
     }
 
-    /** Trailing path segment of an up link: …/v2/payments/captures/{id}. */
-    private function captureIdFromUpLinkHref(string $href): string
+    /**
+     * Strict untrusted-URL parsing of the `up` link (P2-FIN-RR-11). The
+     * href is DATA to parse, never a URL to fetch: no HTTP request, no
+     * redirect, no DNS lookup. It yields a capture id ONLY when it is an
+     * absolute HTTPS URL whose normalized origin equals the CONFIGURED
+     * PayPal API origin and whose path is exactly the documented capture
+     * resource with one opaque identifier segment. Any other shape —
+     * relative, protocol-relative, non-HTTPS, foreign-origin, user-info,
+     * non-default port, query/fragment, malformed/encoded path, whitespace,
+     * control characters, backslash — returns null.
+     */
+    private function captureIdFromUpLinkHref(string $href): ?string
     {
-        // P2-RR-09: the up link's DOCUMENTED shape is the captures
-        // resource path on a PayPal API host — the official refund-resource
-        // sample response carries {"rel":"up","method":"GET",
-        // "href":"https://api-m.paypal.com/v2/payments/captures/{id}"}
-        // (developer.paypal.com/api/payments/v2/refunds-get, checked
-        // 2026-12-25). Anything else — a foreign host, a refunds path, a
-        // trailing token that is not a capture resource id, relative junk
-        // — is NOT an authoritative original-capture identity: '' (never
-        // a guessed trailing segment; the href is never fetched, no
-        // arbitrary-URL trust).
-        $host = (string) parse_url($href, PHP_URL_HOST);
-        $path = (string) parse_url($href, PHP_URL_PATH);
+        $origin = $this->trustedApiOrigin();
 
-        if ($host !== '' && preg_match('/(^|\.)paypal\.com$/i', $host) !== 1) {
-            return '';
+        // Reject whitespace/control characters/backslashes ANYWHERE instead
+        // of trimming or repairing untrusted input.
+        if (preg_match('/[\s\x00-\x1F\x7F\\\\]/', $href) === 1) {
+            return null;
         }
 
+        $parts = parse_url($href);
+
+        if (! is_array($parts)) {
+            return null;
+        }
+
+        // Absolute HTTPS only: root-relative (/...), path-relative (v2/...),
+        // protocol-relative (//host/...), and every non-HTTPS scheme fail
+        // closed here.
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https') {
+            return null;
+        }
+
+        // No user-info (user:pass@host): an authority trick must never
+        // masquerade as the configured host.
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+
+        // EXACT configured host (lowercase-normalized) — never a suffix
+        // match and never a `*.paypal.com` wildcard.
+        if (strtolower((string) ($parts['host'] ?? '')) !== $origin['host']) {
+            return null;
+        }
+
+        // Default-port semantics: omitted == 443. Any other port fails
+        // closed; when the configured origin carries an explicit port, the
+        // href must carry the SAME port (or the default when it is 443).
+        $port = $parts['port'] ?? 443;
+
+        if (! is_int($port) || $port !== $origin['port']) {
+            return null;
+        }
+
+        // No query string and no fragment: the capture relationship needs
+        // neither, and either could smuggle an ambiguous identity.
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            return null;
+        }
+
+        $path = (string) ($parts['path'] ?? '');
+
+        // EXACT documented capture resource path with exactly one opaque
+        // identifier segment. The identifier is NEVER urldecoded: encoded
+        // separators/traversal (%2F, %2E) fail the character policy.
         if (preg_match('#^/v2/payments/captures/([A-Za-z0-9_-]+)$#', $path, $match) !== 1) {
-            return '';
+            return null;
         }
 
-        return rawurldecode($match[1]);
+        return $match[1];
+    }
+
+    /**
+     * The trusted PayPal API origin, parsed ONCE from the configured
+     * `payment.paypal.apiBaseUrl` (sandbox or live — the deployment-selected
+     * value, never a response-supplied host).
+     *
+     * An invalid configured origin (non-HTTPS, missing host, user-info,
+     * query/fragment, a path, or an invalid port) fails the adapter CLOSED:
+     * a misconfigured adapter must never fall back to trusting an arbitrary
+     * response link.
+     *
+     * @return array{host: string, port: int}
+     */
+    private function trustedApiOrigin(): array
+    {
+        if ($this->trustedApiOrigin !== null) {
+            return $this->trustedApiOrigin;
+        }
+
+        $base = $this->environment->apiBaseUrl;
+
+        if (preg_match('/[\s\x00-\x1F\x7F\\\\]/', $base) === 1) {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl is not a valid HTTPS origin');
+        }
+
+        $parts = parse_url($base);
+
+        if (! is_array($parts)) {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl is not a valid HTTPS origin');
+        }
+
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https') {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl must use the https scheme');
+        }
+
+        if (isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl must be a bare HTTPS origin');
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+
+        if ($host === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl is missing its host');
+        }
+
+        $path = (string) ($parts['path'] ?? '');
+
+        if ($path !== '' && $path !== '/') {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl must be a bare HTTPS origin without a path');
+        }
+
+        $port = $parts['port'] ?? 443;
+
+        if (! is_int($port) || $port < 1 || $port > 65535) {
+            throw GatewayUnavailable::forFailure('paypal', 'configured payment.paypal.apiBaseUrl carries an invalid port');
+        }
+
+        return $this->trustedApiOrigin = ['host' => $host, 'port' => $port];
     }
 
     /** PayPal event_type -> VerifiedPaymentEvent kind vocabulary. */

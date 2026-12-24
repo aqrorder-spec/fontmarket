@@ -11,6 +11,7 @@ use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalEnvironment;
 use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalOAuthToken;
 use Modules\Payment\Infrastructure\Adapters\PayPal\PayPalPaymentGateway;
 use Tests\Support\Payment\FixedClock;
+use Tests\Support\Payment\LoopbackPayPalHttpTransport;
 use Tests\Support\TestCase;
 
 /**
@@ -35,6 +36,11 @@ use Tests\Support\TestCase;
  * and amount -> DISTINCT movements — the amount-derived-key P1 defect
  * made visible and closed at the wire), and the refund-resource lookup
  * resolves custom_id + the original capture over the real transport.
+ *
+ * P2-FIN-RR-11: the adapter's configured origin stays the REAL sandbox
+ * HTTPS origin (the strict up-link trust anchor); a test-only transport
+ * decorator routes the socket call to the loopback mock server, so the
+ * adapter parses the same configured-origin link shape as production.
  *
  * @covers PAY-005
  * @covers P1-RF-02
@@ -554,9 +560,16 @@ final class PayPalHttpTransportLaneTest extends TestCase
 
     private function gateway(): PayPalPaymentGateway
     {
-        $transport   = new CurlPayPalHttpTransport(2, 5);
-        $environment = new PayPalEnvironment(
+        // P2-FIN-RR-11: the configured origin is the real sandbox HTTPS
+        // origin; the decorator routes the actual socket call to the
+        // loopback mock server without weakening the adapter's origin
+        // contract (the cURL transport underneath is still real).
+        $transport   = new LoopbackPayPalHttpTransport(
+            new CurlPayPalHttpTransport(2, 5),
             'http://127.0.0.1:' . $this->port,
+        );
+        $environment = new PayPalEnvironment(
+            'https://api-m.sandbox.paypal.com',
             self::CLIENT_ID,
             self::CLIENT_SECRET,
             'webhook-id-http-lane',

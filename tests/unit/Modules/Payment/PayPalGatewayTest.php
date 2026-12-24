@@ -57,6 +57,19 @@ final class PayPalGatewayTest extends TestCase
         );
     }
 
+    /** Build the adapter against an explicit configured API origin (the P2-FIN-RR-11 trust anchor). */
+    private function gatewayWithBase(string $base): PayPalPaymentGateway
+    {
+        $environment = new PayPalEnvironment($base, 'client-id-test', 'client-secret-test', 'webhook-id-test');
+
+        return new PayPalPaymentGateway(
+            $environment,
+            $this->transport,
+            new PayPalOAuthToken($environment, $this->transport, $this->clock),
+            $this->clock,
+        );
+    }
+
     /** Queue the OAuth token response every API call needs. */
     private function queueToken(): void
     {
@@ -847,22 +860,38 @@ final class PayPalGatewayTest extends TestCase
         ]);
     }
 
-    /** A well-formed `up` relationship parses the EXACT expected capture id (sandbox + live API hosts both documented). */
+    /** A well-formed `up` relationship parses the EXACT expected capture id on the CONFIGURED origin (sandbox and live tested independently). */
     public function testAWellFormedUpLinkParsesTheExactCaptureId(): void
     {
-        foreach (['https://api-m.sandbox.paypal.com', 'https://api-m.paypal.com'] as $base) {
+        foreach (['https://api-m.sandbox.paypal.com', 'https://api-m.paypal.com'] as $configuredOrigin) {
             $this->setUp();
+            $this->gateway = $this->gatewayWithBase($configuredOrigin);
 
             $this->queueRefundResourceBodyWithLinks([
-                ['rel' => 'self', 'href' => $base . '/v2/payments/refunds/REFUND-ID-CAP'],
-                ['rel' => 'up', 'href' => $base . '/v2/payments/captures/2GG279541U471931P'],
+                ['rel' => 'self', 'href' => $configuredOrigin . '/v2/payments/refunds/REFUND-ID-CAP'],
+                ['rel' => 'up', 'href' => $configuredOrigin . '/v2/payments/captures/2GG279541U471931P'],
             ]);
 
             $resource = $this->gateway->refundResource('REFUND-ID-CAP');
 
-            $this->assertNotNull($resource, $base);
-            $this->assertSame('2GG279541U471931P', $resource->captureId, $base . ': the documented up-link shape parses the exact capture id.');
+            $this->assertNotNull($resource, $configuredOrigin);
+            $this->assertSame('2GG279541U471931P', $resource->captureId, $configuredOrigin . ': the documented up-link shape on the CONFIGURED origin parses the exact capture id.');
+            $this->assertSame(2, $this->transport->callCount(), 'Only the token + refund-resource GET were issued.');
+            $this->assertSame($configuredOrigin . '/v2/payments/refunds/REFUND-ID-CAP', $this->transport->url(1), 'The up-link href is never fetched.');
         }
+    }
+
+    /** Host case and the explicit default :443 port normalize to the same HTTPS origin. */
+    public function testTheConfiguredOriginNormalizationAcceptsTheExplicitDefaultPortAndHostCase(): void
+    {
+        $this->queueRefundResourceBodyWithLinks([
+            ['rel' => 'up', 'href' => 'https://API-M.SANDBOX.PAYPAL.COM:443/v2/payments/captures/CAP-NORM-1'],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('CAP-NORM-1', $resource->captureId, 'Host case + the explicit default :443 port are the same HTTPS origin.');
     }
 
     /** A missing `up` relationship produces captureId = null — never a guessed value. */
@@ -899,15 +928,19 @@ final class PayPalGatewayTest extends TestCase
     /**
      * A MALFORMED path never yields its trailing segment as a capture id —
      * the refunds-path "…/refunds/{id}/up" trap answers null, not "up"
-     * and not the refund id.
+     * and not the refund id. Every case stays on the configured sandbox
+     * origin so the PATH (not the origin) is what refuses it.
      */
     public function testAMalformedUpLinkPathProducesANullCaptureIdNeverATrailingToken(): void
     {
         foreach ([
-            'https://api-m.paypal.com/v2/payments/refunds/REFUND-ID-CAP/up',
-            'https://api-m.paypal.com/v2/payments/captures/CAP-1/captures/CAP-2',
-            'https://api-m.paypal.com/v2/payments/captures/',
+            'https://api-m.sandbox.paypal.com/v2/payments/refunds/REFUND-ID-CAP/up',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-1/captures/CAP-2',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-TRAILING/',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-1/..',
             'v2/payments/captures/CAPTURE-9',
+            '/v2/payments/captures/CAPTURE-REL',
         ] as $href) {
             $this->setUp();
 
@@ -924,8 +957,10 @@ final class PayPalGatewayTest extends TestCase
 
     /**
      * A FOREIGN host on the up link is rejected: the documented shape is
-     * the captures resource path on a PayPal API host, and no arbitrary
-     * URL supplied in a resource payload is ever trusted or fetched.
+     * the captures resource path on the CONFIGURED PayPal API origin, and no
+     * arbitrary URL supplied in a resource payload is ever trusted or
+     * fetched. The live PayPal origin is foreign to a sandbox-configured
+     * adapter — no environment crossover is accepted.
      */
     public function testAForeignUpLinkHostIsRejected(): void
     {
@@ -933,6 +968,7 @@ final class PayPalGatewayTest extends TestCase
             'https://evil.example.com/v2/payments/captures/CAPTURE-9',
             'https://notpaypal.com/v2/payments/captures/CAPTURE-9',
             'https://paypal.com.evil.example.com/v2/payments/captures/CAPTURE-9',
+            'https://api-m.paypal.com/v2/payments/captures/CAPTURE-LIVE-CROSSOVER',
         ] as $href) {
             $this->setUp();
 
@@ -945,6 +981,164 @@ final class PayPalGatewayTest extends TestCase
             $this->assertNotNull($resource, $href);
             $this->assertNull($resource->captureId, sprintf('href "%s" is a foreign host — never an authoritative capture identity.', $href));
         }
+    }
+
+    /** The full P2-FIN-RR-11 must-return-null matrix — every untrusted `up` link shape. */
+    public function testUntrustedUpLinkShapesProduceANullCaptureId(): void
+    {
+        foreach ([
+            // relative shapes
+            '/v2/payments/captures/CAP-REL',
+            'v2/payments/captures/CAP-REL',
+            '//api-m.sandbox.paypal.com/v2/payments/captures/CAP-PROTO',
+            'v2/payments/captures/CAP-REL?x=1#f',
+            // scheme downgrade / non-HTTPS
+            'http://api-m.sandbox.paypal.com/v2/payments/captures/CAP-HTTP',
+            'ftp://api-m.sandbox.paypal.com/v2/payments/captures/CAP-FTP',
+            // foreign origin + environment crossover
+            'https://evil.example.com/v2/payments/captures/CAP-FOREIGN',
+            'https://api-m.paypal.com/v2/payments/captures/CAP-LIVE-CROSSOVER',
+            'https://api-m.sandbox.paypal.com.evil.example/v2/payments/captures/CAP-SUFFIX',
+            'https://api-m.sandbox.paypal.com@evil.example/v2/payments/captures/CAP-AT',
+            'https://evil@api-m.sandbox.paypal.com/v2/payments/captures/CAP-USERINFO',
+            // non-default port
+            'https://api-m.sandbox.paypal.com:8443/v2/payments/captures/CAP-PORT',
+            // query / fragment
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-QUERY?x=1',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-FRAGMENT#f',
+            // malformed path
+            'https://api-m.sandbox.paypal.com/v2/payments/refunds/CAP-REFUND/up',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-1/captures/CAP-2',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-TRAILING/',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/',
+            // encoded path tricks
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP%2F1',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/%2e%2e',
+            // whitespace / control characters / backslash
+            ' https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-SPACE',
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-SPACE ',
+            "https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-\x01CTRL",
+            'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-1\\evil',
+        ] as $href) {
+            $this->setUp();
+
+            $this->queueRefundResourceBodyWithLinks([
+                ['rel' => 'up', 'href' => $href],
+            ]);
+
+            $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+            $this->assertNotNull($resource, $href);
+            $this->assertNull($resource->captureId, sprintf('href "%s" is not an authoritative capture identity.', $href));
+        }
+    }
+
+    /** Two DIFFERENT valid up links are ambiguous — fail closed on the conflict. */
+    public function testConflictingValidUpLinksFailClosed(): void
+    {
+        $this->queueRefundResourceBodyWithLinks([
+            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-A'],
+            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-B'],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+        $this->assertNotNull($resource);
+        $this->assertNull($resource->captureId, 'Two DIFFERENT valid up links are ambiguous — fail closed.');
+    }
+
+    /** Identical valid up links are not ambiguous — the same capture id converges. */
+    public function testIdenticalValidUpLinksConvergeOnTheSameCaptureId(): void
+    {
+        $this->queueRefundResourceBodyWithLinks([
+            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-A'],
+            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-A'],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('CAP-A', $resource->captureId);
+    }
+
+    /** An invalid up link is ignored; a later valid one is accepted (deterministic policy). */
+    public function testAnInvalidUpLinkIsIgnoredAndALaterValidUpLinkIsAccepted(): void
+    {
+        $this->queueRefundResourceBodyWithLinks([
+            ['rel' => 'up', 'href' => '/v2/payments/captures/CAP-BAD'],
+            ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-GOOD'],
+        ]);
+
+        $resource = $this->gateway->refundResource('REFUND-ID-CAP');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('CAP-GOOD', $resource->captureId);
+    }
+
+    /** A non-HTTPS configured origin fails the adapter CLOSED instead of trusting response links. */
+    public function testANonHttpsConfiguredApiOriginFailsTheAdapterClosed(): void
+    {
+        $this->gateway = $this->gatewayWithBase('http://api-m.sandbox.paypal.com');
+
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => 'REFUND-ID-CFG',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000CF',
+            'links'     => [
+                ['rel' => 'up', 'href' => 'http://api-m.sandbox.paypal.com/v2/payments/captures/CAP-CFG'],
+            ],
+        ]);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('must use the https scheme');
+
+        $this->gateway->refundResource('REFUND-ID-CFG');
+    }
+
+    /** A configured origin carrying a path is not a bare origin — fail closed. */
+    public function testAConfiguredApiOriginWithAPathFailsTheAdapterClosed(): void
+    {
+        $this->gateway = $this->gatewayWithBase('https://api-m.sandbox.paypal.com/api');
+
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => 'REFUND-ID-CFG',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000CF',
+            'links'     => [
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-CFG'],
+            ],
+        ]);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('without a path');
+
+        $this->gateway->refundResource('REFUND-ID-CFG');
+    }
+
+    /** A configured origin carrying user-info is not a bare origin — fail closed. */
+    public function testAConfiguredApiOriginWithUserInfoFailsTheAdapterClosed(): void
+    {
+        $this->gateway = $this->gatewayWithBase('https://user:pass@api-m.sandbox.paypal.com');
+
+        $this->queueToken();
+        $this->transport->queueJson(200, [
+            'id'        => 'REFUND-ID-CFG',
+            'status'    => 'COMPLETED',
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000CF',
+            'links'     => [
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-CFG'],
+            ],
+        ]);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('bare HTTPS origin');
+
+        $this->gateway->refundResource('REFUND-ID-CFG');
     }
 
     // ----------------------------------------------------------------
