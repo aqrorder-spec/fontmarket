@@ -27,9 +27,10 @@ use Modules\Payment\Infrastructure\Models\RefundModel;
  */
 final class DatabaseRefundRepository implements RefundRepositoryInterface
 {
-    /** Entity-hydration projection (full row). */
+    /** Entity-hydration projection (full row, retry/lease metadata included). */
     private const PROJECTION = 'id, refund_ref, payment_transaction_id, order_id, amount_minor, currency, '
-        . 'provider, reason, status, provider_refund_id, actor_id, created_at, updated_at, processed_at';
+        . 'provider, reason, status, provider_refund_id, actor_id, created_at, updated_at, processed_at, '
+        . 'first_provider_request_at, retry_attempts, last_attempt_at, retry_lease_token, retry_lease_expires_at';
 
     public function __construct(
         private readonly RefundModel $model,
@@ -149,6 +150,71 @@ final class DatabaseRefundRepository implements RefundRepositoryInterface
         }
 
         $this->model->update($refundId, $data);
+    }
+
+    // ------------------------------------------------------------------
+    // P1-RF-02 follow-up (retry & recovery) seams
+    // ------------------------------------------------------------------
+
+    public function lockByReference(string $refundRef): ?Refund
+    {
+        $db = $this->model->db();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            // SQLite lane: no SELECT ... FOR UPDATE — the advisory read
+            // inside the caller's open transaction is the best available
+            // anchor (the MySQL concurrency lane carries the lock proof).
+            return $this->findByReference($refundRef);
+        }
+
+        $compiled = $this->builder()
+            ->select(self::PROJECTION)
+            ->where('refund_ref', $refundRef)
+            ->limit(1)
+            ->getCompiledSelect();
+
+        $row = $db->query($compiled . ' FOR UPDATE')->getRowArray();
+
+        return $row === null ? null : Refund::fromRow($row);
+    }
+
+    public function updateRetryMetadata(
+        int $refundId,
+        ?string $firstProviderRequestAt,
+        int $retryAttempts,
+        ?string $lastAttemptAt,
+        ?string $retryLeaseToken,
+        ?string $retryLeaseExpiresAt,
+    ): void {
+        $this->model->update($refundId, [
+            'first_provider_request_at' => $firstProviderRequestAt,
+            'retry_attempts'             => $retryAttempts,
+            'last_attempt_at'            => $lastAttemptAt,
+            'retry_lease_token'          => $retryLeaseToken,
+            'retry_lease_expires_at'    => $retryLeaseExpiresAt,
+        ]);
+    }
+
+    public function recordProviderRefundId(int $refundId, string $providerRefundId): void
+    {
+        $this->model->update($refundId, ['provider_refund_id' => $providerRefundId]);
+    }
+
+    /** @return list<Refund> */
+    public function listOpenForReconciliation(int $limit): array
+    {
+        $rows = $this->builder()
+            ->select(self::PROJECTION)
+            ->whereIn('status', [
+                RefundStatus::REQUESTED->value,
+                RefundStatus::APPROVED->value,
+            ])
+            ->orderBy('id', 'ASC')
+            ->limit($limit)
+            ->get()
+            ->getResultArray();
+
+        return array_map(static fn (array $row): Refund => Refund::fromRow($row), $rows);
     }
 
     // ------------------------------------------------------------------

@@ -610,6 +610,8 @@ final class ProcessWebhookTest extends TestCase
             captureId: 'ftxn-paid-1',
             amountMinor: 1000,
             currency: 'USD',
+            status: 'processed',
+            rawStatus: 'COMPLETED',
         ));
 
         $webhook = $this->webhook([

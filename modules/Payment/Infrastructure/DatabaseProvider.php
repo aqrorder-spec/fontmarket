@@ -24,6 +24,7 @@ use Modules\Payment\Domain\Contracts\PaymentLateRecoveryRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentTransactionRepositoryInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
+use Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface;
 use Modules\Payment\Domain\Contracts\RefundRepositoryInterface;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Infrastructure\Adapters\FakePaymentGateway;
@@ -33,11 +34,13 @@ use Modules\Payment\Infrastructure\Models\PaymentLateRecoveryModel;
 use Modules\Payment\Infrastructure\Models\PaymentTransactionModel;
 use Modules\Payment\Infrastructure\Models\PaymentWebhookEventModel;
 use Modules\Payment\Infrastructure\Models\RefundModel;
+use Modules\Payment\Infrastructure\Models\RefundRecoveryCaseModel;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentAttemptRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentLateRecoveryRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentTransactionRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabasePaymentWebhookEventRepository;
 use Modules\Payment\Infrastructure\Repositories\DatabaseRefundRepository;
+use Modules\Payment\Infrastructure\Repositories\DatabaseRefundRecoveryCaseRepository;
 
 /**
  * Infrastructure provider for the Payment module's DB-bound services
@@ -154,6 +157,17 @@ final class DatabaseProvider
     public static function refundRepository(): RefundRepositoryInterface
     {
         return new DatabaseRefundRepository(self::refundModel());
+    }
+
+    /**
+     * P1-RF-02 follow-up (retry & recovery): the manual-reconciliation
+     * case ledger behind the refund recovery workflow.
+     */
+    public static function refundRecoveryCaseRepository(): RefundRecoveryCaseRepositoryInterface
+    {
+        return new DatabaseRefundRecoveryCaseRepository(
+            new RefundRecoveryCaseModel(),
+        );
     }
 
     /**

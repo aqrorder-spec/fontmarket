@@ -145,6 +145,14 @@ final class ProcessRefund
         // refund operations for the same payment serialize here: the
         // loser sees the winner's reservation in the re-read and is
         // refused — the cap can never be exceeded under concurrency.
+        //
+        // P1-RF-02 follow-up (retry & recovery): the reservation carries
+        // first_provider_request_at = NOW, committed BEFORE the first
+        // outbound provider call (spec §3.3 — the idempotency-key retention
+        // window anchor; a retry never resets it; a crash between this
+        // commit and the call only ever expires the window EARLY, which is
+        // safe). Legacy rows predating this column are backfilled from
+        // created_at by the migration — never from "now".
         $refund = Refund::request(
             refundRef: 'RF-' . OpaqueId::generate(),
             paymentTransactionId: (int) $transaction->id,
@@ -154,6 +162,7 @@ final class ProcessRefund
             provider: $transaction->provider,
             reason: $reason,
             actorId: $actorUserId,
+            firstProviderRequestAt: $this->clock->nowString(),
         );
 
         $refundId = AtomicTransaction::run(
@@ -247,6 +256,14 @@ final class ProcessRefund
         string $providerRefundId,
         string $gatewayStatus,
     ): RefundView {
+        // P1-RF-02 follow-up: an UNKNOWN provider status (adapter answers
+        // 'unresolved') is NOT a definitive rejection — the reservation
+        // stays OPEN with the movement id anchored (a later recovery GETs
+        // the exact resource); never a terminal guess (spec §3.2).
+        if ($gatewayStatus === 'unresolved') {
+            return $this->holdUnresolved($refundId, $refund, $orderId, $amountMinor, $currency, $providerRefundId);
+        }
+
         $to = match ($gatewayStatus) {
             'processed' => RefundStatus::PROCESSED,
             'approved'  => RefundStatus::APPROVED,
@@ -353,6 +370,73 @@ final class ProcessRefund
                     currency: $currency,
                     status: $to->value,
                     processedAt: $processedAt,
+                );
+            },
+        );
+    }
+
+    /**
+     * P1-RF-02 follow-up: the UNRESOLVED posture — an unknown provider
+     * status leaves the reservation OPEN (conservative: over-reservation
+     * is safe, an unjustified release is not) while anchoring the provider
+     * movement id the response carried, so the recovery lane can later
+     * GET the exact resource and converge it without a second POST.
+     * Order mutation: none (no money provably moved). Outbox: none (the
+     * finance events are terminal-state effects only).
+     */
+    private function holdUnresolved(
+        int $refundId,
+        Refund $refund,
+        int $orderId,
+        int $amountMinor,
+        string $currency,
+        string $providerRefundId,
+    ): RefundView {
+        return AtomicTransaction::run(
+            'refunds#' . (string) $refundId,
+            function () use ($refundId, $refund, $orderId, $amountMinor, $currency, $providerRefundId): RefundView {
+                $current = $this->refunds->find($refundId) ?? $refund;
+
+                // A CONVERGING webhook may have closed the row while the
+                // provider call was in flight — the canonical row decides.
+                if ($current->statusValue() !== 'requested' && $current->statusValue() !== 'approved') {
+                    return new RefundView(
+                        refundId: $refundId,
+                        refundRef: $refund->refundRef,
+                        orderId: $orderId,
+                        amountMinor: $amountMinor,
+                        currency: $currency,
+                        status: $current->statusValue(),
+                        processedAt: $current->processedAt,
+                    );
+                }
+
+                if ($providerRefundId !== '' && $current->providerRefundId === null) {
+                    $this->refunds->recordProviderRefundId($refundId, $providerRefundId);
+                }
+
+                $this->audit->record(
+                    'payment.refund_unresolved',
+                    'refund',
+                    $refundId,
+                    [
+                        'order_id'            => $orderId,
+                        'refund_ref'          => $refund->refundRef,
+                        'provider_refund_id'  => $providerRefundId !== '' ? $providerRefundId : null,
+                        'amount_minor'        => $amountMinor,
+                        'currency'            => $currency,
+                        'reason'              => 'provider answered an unknown refund status; reservation held open',
+                    ],
+                );
+
+                return new RefundView(
+                    refundId: $refundId,
+                    refundRef: $refund->refundRef,
+                    orderId: $orderId,
+                    amountMinor: $amountMinor,
+                    currency: $currency,
+                    status: $current->statusValue(),
+                    processedAt: null,
                 );
             },
         );

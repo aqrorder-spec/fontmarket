@@ -126,4 +126,69 @@ final class InMemoryRefundRepository implements RefundRepositoryInterface
 
         $this->rows[$refundId] = $refund->withStatus($to, $providerRefundId, $processedAt);
     }
+
+    /**
+     * P1-RF-02 follow-up: unit-lane stand-in for the identity-locking read
+     * (the in-memory lane has no row locks — the MySQL concurrency lane
+     * carries the FOR UPDATE proof); advisory read inside the caller's
+     * boundary is the best available anchor here.
+     */
+    public function lockByReference(string $refundRef): ?Refund
+    {
+        return $this->findByReference($refundRef);
+    }
+
+    public function updateRetryMetadata(
+        int $refundId,
+        ?string $firstProviderRequestAt,
+        int $retryAttempts,
+        ?string $lastAttemptAt,
+        ?string $retryLeaseToken,
+        ?string $retryLeaseExpiresAt,
+    ): void {
+        $refund = $this->rows[$refundId] ?? null;
+
+        if ($refund === null) {
+            return;
+        }
+
+        // write-once first-provider-request anchor: never reset once set
+        // (resetting would renew a provider retention window).
+        $first = $refund->firstProviderRequestAt ?? $firstProviderRequestAt;
+
+        $this->rows[$refundId] = $refund->withRetryMetadata(
+            $first,
+            $retryAttempts,
+            $lastAttemptAt,
+            $retryLeaseToken,
+            $retryLeaseExpiresAt,
+        );
+    }
+
+    public function recordProviderRefundId(int $refundId, string $providerRefundId): void
+    {
+        $refund = $this->rows[$refundId] ?? null;
+
+        if ($refund === null) {
+            return;
+        }
+
+        $this->rows[$refundId] = Refund::fromRow(
+            $refund->toArray() + ['provider_refund_id' => $providerRefundId],
+        );
+    }
+
+    /** @return list<Refund> */
+    public function listOpenForReconciliation(int $limit): array
+    {
+        $open = array_values(array_filter(
+            $this->rows,
+            static fn (Refund $refund): bool =>
+                in_array($refund->statusValue(), ['requested', 'approved'], true),
+        ));
+
+        usort($open, static fn (Refund $a, Refund $b): int => ($a->id ?? 0) <=> ($b->id ?? 0));
+
+        return array_slice($open, 0, $limit);
+    }
 }

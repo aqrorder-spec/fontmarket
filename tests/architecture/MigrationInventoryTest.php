@@ -42,7 +42,7 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 36 module migrations across 16 module
+        // Settings 3 + Queue 3) and 37 module migrations across 16 module
         // namespaces (Search and Settings own no tables and ship no
         // migrations; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
@@ -54,7 +54,8 @@ final class MigrationInventoryTest extends TestCase
         // refunds provider namespacing; the financial P0 wave added
         // payment_late_recoveries and the ledger_entries.direction
         // widening; P1-RF-01 added the finance refund allocation
-        // anchor tables).
+        // anchor tables; the P1-RF-02 follow-up added the refund retry/recovery
+        // metadata migration).
         self::assertSame(7, $inventory['CodeIgniter\Shield'] + $inventory['CodeIgniter\Settings'] + $inventory['CodeIgniter\Queue']);
         self::assertGreaterThan(
             0,
@@ -68,7 +69,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(36, $moduleFiles, 'The 36 module migrations must all be discovered.');
+        self::assertSame(37, $moduleFiles, 'The 37 module migrations must all be discovered.');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

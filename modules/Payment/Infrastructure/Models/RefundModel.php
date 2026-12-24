@@ -43,6 +43,11 @@ final class RefundModel extends Model
         'provider_refund_id',
         'actor_id',
         'processed_at',
+        'first_provider_request_at',
+        'retry_attempts',
+        'last_attempt_at',
+        'retry_lease_token',
+        'retry_lease_expires_at',
     ];
 
     /**

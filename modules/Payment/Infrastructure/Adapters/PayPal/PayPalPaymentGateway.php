@@ -366,9 +366,14 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
     /**
      * P1-RF-02: GET /v2/payments/refunds/{refundId} — the provider refund
      * RESOURCE lookup. The resource carries the movement's custom_id (the
-     * marketplace refundRef when the refund was ours) and the up link back
-     * to the ORIGINAL capture. 404 answers null (unknown movement);
-     * anything else non-OK fails closed as GatewayUnavailable.
+     * marketplace refundRef when the refund was ours), the up link back
+     * to the ORIGINAL capture, and the provider's refund STATUS (the
+     * retry/recovery follow-up: COMPLETED→processed, PENDING→approved,
+     * CANCELLED|FAILED→rejected; any OTHER provider vocabulary is
+     * UNRESOLVED — never guessed into a terminal state). 404 answers
+     * null (unknown movement — NOT proof no refund happened); a
+     * well-formed-looking response missing a mandatory identity/amount/
+     * currency/status field fails CLOSED as GatewayUnavailable.
      */
     public function refundResource(string $providerRefundId): ?RefundGatewayResource
     {
@@ -394,6 +399,21 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing amount');
         }
 
+        $rawStatus = $this->stringAt($json, 'status');
+
+        if ($rawStatus === '') {
+            // WP-2 fail-closed: a successful HTTP answer without the
+            // provider's status is a malformed resource contract, never
+            // an assumed verdict.
+            throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing status');
+        }
+
+        $currency = $this->stringAt($amount, 'currency_code');
+
+        if ($currency === '') {
+            throw GatewayUnavailable::forFailure('paypal', 'refund resource response missing currency');
+        }
+
         $customId = $this->stringAt($json, 'custom_id');
 
         return new RefundGatewayResource(
@@ -401,7 +421,9 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
             customId: $customId !== '' ? $customId : null,
             captureId: $this->captureIdFromLinks($json),
             amountMinor: $this->minorFromAmount($amount),
-            currency: $this->stringAt($amount, 'currency_code'),
+            currency: $currency,
+            status: $this->mapRefundStatus($rawStatus),
+            rawStatus: $rawStatus,
         );
     }
 
@@ -536,13 +558,23 @@ final class PayPalPaymentGateway implements PaymentGatewayInterface
         };
     }
 
-    /** PayPal refund status -> RefundGatewayResult vocabulary (PAY-007). */
+    /**
+     * PayPal refund status -> adapter status vocabulary (PAY-007; P1-RF-02
+     * follow-up). The documented refund_status enum is CANCELLED | FAILED |
+     * PENDING | COMPLETED (developer.paypal.com/api/payments/v2/
+     * definitions/refund_status, checked 2026-12-24) — mapped deliberately:
+     * COMPLETED→processed, PENDING→approved, CANCELLED/FAILED→rejected.
+     * Any OTHER vocabulary is UNRESOLVED — fail closed: an unknown status
+     * must never release the reservation as a rejection guess (the caller
+     * keeps the operation open for investigation).
+     */
     private function mapRefundStatus(string $raw): string
     {
         return match (strtoupper($raw)) {
             'COMPLETED' => 'processed',
             'PENDING' => 'approved',
-            default => 'rejected',
+            'CANCELLED', 'FAILED' => 'rejected',
+            default => 'unresolved',
         };
     }
 

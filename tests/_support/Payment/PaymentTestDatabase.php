@@ -9,6 +9,7 @@ use Modules\Payment\Database\Migrations\AddSettlementInvariantsToPaymentTables;
 use Modules\Payment\Database\Migrations\RefundProviderNamespacing;
 use Modules\Payment\Database\Migrations\CreatePaymentTables;
 use Modules\Payment\Database\Migrations\CreatePaymentLateRecoveries;
+use Modules\Payment\Database\Migrations\RefundRetryRecoveryMetadata;
 use Tests\Support\Order\OrderTestDatabase;
 
 /**
@@ -70,6 +71,7 @@ final class PaymentTestDatabase
         self::ensureSettlementInvariants();
         self::ensureRefundProviderNamespacing();
         self::ensureLateRecoveries();
+        self::ensureRefundRetryRecoveryMetadata();
     }
 
     /**
@@ -82,6 +84,19 @@ final class PaymentTestDatabase
     {
         if (! \Tests\Support\Table::exists('payment_late_recoveries')) {
             (new CreatePaymentLateRecoveries())->up();
+        }
+    }
+
+    /**
+     * The refund retry/recovery metadata (2026-12-24-180000, P1-RF-02
+     * follow-up): the refunds operational columns + the
+     * refund_recovery_cases ledger. Applied when the staging path created
+     * a bare schema; the shared once-migration chain already carries it.
+     */
+    private static function ensureRefundRetryRecoveryMetadata(): void
+    {
+        if (! \Tests\Support\Table::exists('refund_recovery_cases')) {
+            (new RefundRetryRecoveryMetadata())->up();
         }
     }
 
@@ -259,6 +274,35 @@ final class PaymentTestDatabase
             'created_at'             => '2026-12-18 12:10:00',
             'updated_at'             => '2026-12-18 12:10:00',
             'processed_at'           => null,
+        ], $overrides));
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Refund recovery case row fixture (P1-RF-02 follow-up).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public static function refundRecoveryCase(int $refundId, string $refundRef, int $transactionId, int $orderId, array $overrides = []): int
+    {
+        db()->table('refund_recovery_cases')->insert(array_merge([
+            'refund_id'               => $refundId,
+            'refund_ref'              => $refundRef,
+            'payment_transaction_id'  => $transactionId,
+            'order_id'                => $orderId,
+            'provider'                => 'fake',
+            'provider_capture_id'     => null,
+            'amount_minor'            => 1000,
+            'currency'                => 'USD',
+            'reason_code'             => \Modules\Payment\Domain\Entities\RefundRecoveryCase::REASON_RETENTION_EXPIRED_UNKNOWN_MOVEMENT,
+            'status'                  => 'open',
+            'resolution'              => null,
+            'evidence_ref'            => null,
+            'resolved_by'             => null,
+            'created_at'              => '2026-12-24 12:00:00',
+            'updated_at'              => '2026-12-24 12:00:00',
+            'resolved_at'            => null,
         ], $overrides));
 
         return (int) db()->insertID();

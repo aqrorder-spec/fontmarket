@@ -1,6 +1,6 @@
 {
   "contract_version": 4,
-  "migration_source": "all 36 files under modules/*/Database/Migrations (60 module-owned tables; 574 columns)",
+  "migration_source": "all 37 files under modules/*/Database/Migrations (61 module-owned tables; 596 columns)",
   "expected_tables": [
     "analytics_events",
     "asset_scan_results",
@@ -64,6 +64,7 @@
     "products",
     "queue_jobs",
     "queue_jobs_failed",
+    "refund_recovery_cases",
     "refunds",
     "review_reports",
     "reviews",
@@ -705,7 +706,12 @@
       "actor_id",
       "created_at",
       "updated_at",
-      "processed_at"
+      "processed_at",
+      "first_provider_request_at",
+      "retry_attempts",
+      "last_attempt_at",
+      "retry_lease_token",
+      "retry_lease_expires_at"
     ],
     "coupons": [
       "id",
@@ -768,6 +774,25 @@
       "allocation_version",
       "created_at",
       "updated_at"
+    ],
+    "refund_recovery_cases": [
+      "id",
+      "refund_id",
+      "refund_ref",
+      "payment_transaction_id",
+      "order_id",
+      "provider",
+      "provider_capture_id",
+      "amount_minor",
+      "currency",
+      "reason_code",
+      "status",
+      "resolution",
+      "evidence_ref",
+      "resolved_by",
+      "created_at",
+      "updated_at",
+      "resolved_at"
     ]
   },
   "required_unique_indexes": [
@@ -1135,6 +1160,12 @@
       "columns": [
         "allocation_id",
         "creator_id"
+      ]
+    },
+    {
+      "table": "refund_recovery_cases",
+      "columns": [
+        "refund_id"
       ]
     }
   ],
@@ -1696,6 +1727,30 @@
       "column": "creator_id",
       "referenced_table": "users",
       "referenced_column": "id"
+    },
+    {
+      "table": "refund_recovery_cases",
+      "column": "refund_id",
+      "referenced_table": "refunds",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refund_recovery_cases",
+      "column": "payment_transaction_id",
+      "referenced_table": "payment_transactions",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refund_recovery_cases",
+      "column": "order_id",
+      "referenced_table": "orders",
+      "referenced_column": "id"
+    },
+    {
+      "table": "refund_recovery_cases",
+      "column": "resolved_by",
+      "referenced_table": "users",
+      "referenced_column": "id"
     }
   ],
   "required_indexes": [
@@ -2002,6 +2057,18 @@
       "table": "payment_late_recoveries",
       "columns": [
         "status"
+      ]
+    },
+    {
+      "table": "refund_recovery_cases",
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "table": "refund_recovery_cases",
+      "columns": [
+        "payment_transaction_id"
       ]
     }
   ],
@@ -2367,6 +2434,12 @@
       "columns": [
         "id"
       ]
+    },
+    {
+      "table": "refund_recovery_cases",
+      "columns": [
+        "id"
+      ]
     }
   ],
   "required_column_rules": {
@@ -2513,9 +2586,9 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "b1d223235ff0fd394b3501d7e306a20e0f3b0f3a",
-  "module_migration_file_count": 36,
-  "module_owned_table_count": 60,
-  "module_column_count": 574,
+  "module_migration_file_count": 37,
+  "module_owned_table_count": 61,
+  "module_column_count": 596,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2552,7 +2625,8 @@
     "modules/Payment/Database/Migrations/2026-12-23-091000_AddPaymentProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php",
+    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php"
   ],
   "migration_blob_sha1": {
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
@@ -2590,6 +2664,7 @@
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php": "42fa288a3e50b0e33bc9c8ed4b5ab80efb084d70",
     "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php": "3bc2ca2d7d4cb08fe8561a75fa156096738fc42a",
     "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php": "3cebaf8556c885f6efe2294f08a87b2bdcf6d692",
-    "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "a281cdd6c2707c26b5d32a4a19bd5608ee7fe2b2"
+    "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "a281cdd6c2707c26b5d32a4a19bd5608ee7fe2b2",
+    "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php": "7fe6e247a8daadf16c8b99ab445e5484b840a9ad"
   }
 }

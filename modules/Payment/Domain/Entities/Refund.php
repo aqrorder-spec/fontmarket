@@ -11,6 +11,20 @@ use Modules\Payment\Domain\Enums\RefundStatus;
  * Refund entity (PAY-007; PRD §10.7 refunds row): a SEPARATE money
  * movement returning funds for a verified transaction.
  *
+ * P1-RF-02 follow-up (retry & recovery) adds the persisted OPERATION
+ * metadata the retry/recovery workflow needs — all operational state,
+ * never a new financial movement, and never a mutation of the
+ * financial identity (refund_ref, capture, amount, currency stay
+ * immutable; `processed_at`/provider identity still only move through
+ * the guarded status transition):
+ *
+ *   firstProviderRequestAt — set ONCE, committed with the reservation
+ *       BEFORE the first outbound provider call (the idempotency-key
+ *       retention window anchor; never reset on retry);
+ *   retryAttempts / lastAttemptAt — provider POST attempt bookkeeping;
+ *   retryLeaseToken / retryLeaseExpiresAt — the single-worker claim
+ *       (fencing token + bounded expiry) on this operation.
+ *
  * The original payment transaction row is NEVER deleted or rewritten by
  * a refund; the ledger adjustment itself belongs to the Finance module
  * (wave 5), which derives its reversal entry from the
@@ -39,6 +53,11 @@ final class Refund
         public readonly ?string $createdAt,
         public readonly ?string $updatedAt,
         public readonly ?string $processedAt,
+        public readonly ?string $firstProviderRequestAt = null,
+        public readonly int $retryAttempts = 0,
+        public readonly ?string $lastAttemptAt = null,
+        public readonly ?string $retryLeaseToken = null,
+        public readonly ?string $retryLeaseExpiresAt = null,
     ) {
         if ($paymentTransactionId <= 0 || $orderId <= 0) {
             throw new InvalidArgumentException('Refund identity references must be positive.');
@@ -71,6 +90,7 @@ final class Refund
         string $provider,
         ?string $reason,
         ?int $actorId,
+        ?string $firstProviderRequestAt = null,
     ): self {
         return new self(
             id: null,
@@ -87,6 +107,9 @@ final class Refund
             createdAt: null,
             updatedAt: null,
             processedAt: null,
+            firstProviderRequestAt: $firstProviderRequestAt,
+            retryAttempts: $firstProviderRequestAt === null ? 0 : 1,
+            lastAttemptAt: $firstProviderRequestAt,
         );
     }
 
@@ -110,6 +133,11 @@ final class Refund
             createdAt: isset($row['created_at']) && $row['created_at'] !== null ? (string) $row['created_at'] : null,
             updatedAt: isset($row['updated_at']) && $row['updated_at'] !== null ? (string) $row['updated_at'] : null,
             processedAt: isset($row['processed_at']) && $row['processed_at'] !== null ? (string) $row['processed_at'] : null,
+            firstProviderRequestAt: isset($row['first_provider_request_at']) && $row['first_provider_request_at'] !== null ? (string) $row['first_provider_request_at'] : null,
+            retryAttempts: (int) ($row['retry_attempts'] ?? 0),
+            lastAttemptAt: isset($row['last_attempt_at']) && $row['last_attempt_at'] !== null ? (string) $row['last_attempt_at'] : null,
+            retryLeaseToken: isset($row['retry_lease_token']) && $row['retry_lease_token'] !== null && $row['retry_lease_token'] !== '' ? (string) $row['retry_lease_token'] : null,
+            retryLeaseExpiresAt: isset($row['retry_lease_expires_at']) && $row['retry_lease_expires_at'] !== null ? (string) $row['retry_lease_expires_at'] : null,
         );
     }
 
@@ -134,6 +162,46 @@ final class Refund
             $this->createdAt,
             $this->updatedAt,
             $processedAt ?? $this->processedAt,
+            $this->firstProviderRequestAt,
+            $this->retryAttempts,
+            $this->lastAttemptAt,
+            $this->retryLeaseToken,
+            $this->retryLeaseExpiresAt,
+        );
+    }
+
+    /**
+     * Modified copy carrying claimed retry/lease metadata (P1-RF-02
+     * follow-up): operational bookkeeping only — no financial identity
+     * of the row ever changes through this seam.
+     */
+    public function withRetryMetadata(
+        ?string $firstProviderRequestAt,
+        int $retryAttempts,
+        ?string $lastAttemptAt,
+        ?string $retryLeaseToken,
+        ?string $retryLeaseExpiresAt,
+    ): self {
+        return new self(
+            $this->id,
+            $this->refundRef,
+            $this->paymentTransactionId,
+            $this->orderId,
+            $this->amountMinor,
+            $this->currency,
+            $this->provider,
+            $this->reason,
+            $this->status,
+            $this->providerRefundId,
+            $this->actorId,
+            $this->createdAt,
+            $this->updatedAt,
+            $this->processedAt,
+            $firstProviderRequestAt,
+            $retryAttempts,
+            $lastAttemptAt,
+            $retryLeaseToken,
+            $retryLeaseExpiresAt,
         );
     }
 
@@ -151,6 +219,9 @@ final class Refund
             'status'                 => $this->status->value,
             'provider_refund_id'    => $this->providerRefundId,
             'actor_id'               => $this->actorId,
+            'first_provider_request_at' => $this->firstProviderRequestAt,
+            'retry_attempts'        => $this->retryAttempts,
+            'last_attempt_at'       => $this->lastAttemptAt,
         ];
     }
 
@@ -172,6 +243,11 @@ final class Refund
             'created_at'             => $this->createdAt,
             'updated_at'             => $this->updatedAt,
             'processed_at'           => $this->processedAt,
+            'first_provider_request_at' => $this->firstProviderRequestAt,
+            'retry_attempts'        => $this->retryAttempts,
+            'last_attempt_at'       => $this->lastAttemptAt,
+            'retry_lease_token'     => $this->retryLeaseToken,
+            'retry_lease_expires_at' => $this->retryLeaseExpiresAt,
         ];
     }
 

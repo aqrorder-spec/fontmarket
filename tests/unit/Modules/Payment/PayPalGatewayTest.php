@@ -786,7 +786,9 @@ final class PayPalGatewayTest extends TestCase
 
     /**
      * The refund-resource lookup (GET /v2/payments/refunds/{id}) recovers
-     * the custom_id + original capture when the webhook omits them.
+     * the custom_id + original capture when the webhook omits them, and
+     * carries the provider's refund STATUS (P1-RF-02 follow-up): a
+     * COMPLETED movement maps 'processed'.
      */
     public function testRefundResourceLookupResolvesCustomIdAndTheOriginalCapture(): void
     {
@@ -810,6 +812,8 @@ final class PayPalGatewayTest extends TestCase
         $this->assertSame('CAPTURE-LK-ORIGINAL', $resource->captureId);
         $this->assertSame(1000, $resource->amountMinor);
         $this->assertSame('USD', $resource->currency);
+        $this->assertSame('processed', $resource->status, 'A COMPLETED provider movement maps the processed vocabulary.');
+        $this->assertSame('COMPLETED', $resource->rawStatus);
 
         $request = $this->transport->requests()[1];
         $this->assertSame('GET', $request['method']);
@@ -823,5 +827,155 @@ final class PayPalGatewayTest extends TestCase
         $this->transport->queue(new PayPalHttpResponse(404, '{"name":"RESOURCE_NOT_FOUND"}'));
 
         $this->assertNull($this->gateway->refundResource('REFUND-ID-GONE'));
+    }
+
+    // ----------------------------------------------------------------
+    // P1-RF-02 follow-up: refund resource STATUS projection (WP-2)
+    // ----------------------------------------------------------------
+
+    /**
+     * The documented refund_status vocabulary maps deliberately:
+     * PENDING -> approved (the money movement is in flight — never a
+     * terminal guess in either direction).
+     */
+    public function testRefundResourceLookupMapsThePendingStatusToApproved(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, $this->refundResourceBody('PENDING'));
+
+        $resource = $this->gateway->refundResource('REFUND-ID-ST-1');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('approved', $resource->status);
+        $this->assertSame('PENDING', $resource->rawStatus);
+    }
+
+    /** CANCELLED and FAILED are definitive provider rejections -> 'rejected'. */
+    public function testRefundResourceLookupMapsCancelledAndFailedToRejected(): void
+    {
+        foreach (['CANCELLED', 'FAILED'] as $rawStatus) {
+            $this->setUp();
+
+            $this->queueToken();
+            $this->transport->queueJson(200, $this->refundResourceBody($rawStatus));
+
+            $resource = $this->gateway->refundResource('REFUND-ID-ST-' . $rawStatus);
+
+            $this->assertNotNull($resource, $rawStatus);
+            $this->assertSame('rejected', $resource->status, $rawStatus);
+            $this->assertSame($rawStatus, $resource->rawStatus);
+        }
+    }
+
+    /**
+     * An UNKNOWN provider status is UNRESOLVED — fail closed, never
+     * guessed into a terminal state that would release the reservation
+     * (WP-2: unknown values require investigation; the reservation is
+     * held).
+     */
+    public function testRefundResourceLookupMapsAnUnknownStatusToUnresolvedFailClosed(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(200, $this->refundResourceBody('MYSTERY_STATE'));
+
+        $resource = $this->gateway->refundResource('REFUND-ID-ST-U');
+
+        $this->assertNotNull($resource);
+        $this->assertSame('unresolved', $resource->status);
+        $this->assertSame('MYSTERY_STATE', $resource->rawStatus);
+    }
+
+    /** A well-formed-looking resource WITHOUT a status fails closed (malformed contract, never a guess). */
+    public function testRefundResourceLookupWithoutAStatusFailsClosed(): void
+    {
+        $this->queueToken();
+
+        $body = $this->refundResourceBody('COMPLETED');
+        unset($body['status']);
+
+        $this->transport->queueJson(200, $body);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('missing status');
+
+        $this->gateway->refundResource('REFUND-ID-NOSTATUS');
+    }
+
+    /** A resource WITHOUT a currency fails closed. */
+    public function testRefundResourceLookupWithoutACurrencyFailsClosed(): void
+    {
+        $this->queueToken();
+
+        $body = $this->refundResourceBody('COMPLETED');
+        $body['amount'] = ['value' => '10.00'];
+
+        $this->transport->queueJson(200, $body);
+
+        $this->expectException(GatewayUnavailable::class);
+        $this->expectExceptionMessage('missing currency');
+
+        $this->gateway->refundResource('REFUND-ID-NOCUR');
+    }
+
+    /** The refund POST maps an UNKNOWN provider status to 'unresolved' (never a rejection guess). */
+    public function testRefundPostMapsAnUnknownRefundStatusToUnresolved(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'REFUND-POST-U',
+            'status' => 'SOME_NEW_STATE',
+        ]);
+
+        $result = $this->gateway->refund(new RefundGatewayRequest(
+            providerTxnId: 'CAPTURE-POST-1',
+            amountMinor: 1000,
+            currency: 'USD',
+            reason: 'adapter test',
+            refundRef: 'RF-' . str_pad(substr(md5('refund-post-u'), 0, 22), 22, '0'),
+            providerRequestId: 'refund-RF-' . str_pad(substr(md5('refund-post-u'), 0, 22), 22, '0'),
+        ));
+
+        $this->assertSame('unresolved', $result->status, 'Unknown provider vocabulary never becomes a rejection guess.');
+        $this->assertSame('SOME_NEW_STATE', $result->rawStatus);
+    }
+
+    /** The refund POST maps CANCELLED (a definitive provider rejection) to 'rejected'. */
+    public function testRefundPostMapsCancelledToRejected(): void
+    {
+        $this->queueToken();
+        $this->transport->queueJson(201, [
+            'id'     => 'REFUND-POST-C',
+            'status' => 'CANCELLED',
+        ]);
+
+        $ref = 'RF-' . str_pad(substr(md5('refund-post-c'), 0, 22), 22, '0');
+
+        $result = $this->gateway->refund(new RefundGatewayRequest(
+            providerTxnId: 'CAPTURE-POST-2',
+            amountMinor: 1000,
+            currency: 'USD',
+            reason: 'adapter test',
+            refundRef: $ref,
+            providerRequestId: 'refund-' . $ref,
+        ));
+
+        $this->assertSame('rejected', $result->status);
+        $this->assertSame('CANCELLED', $result->rawStatus);
+    }
+
+    /**
+     * @return array<string, mixed> a well-formed refund resource body with a scripted status
+     */
+    private function refundResourceBody(string $status): array
+    {
+        return [
+            'id'        => 'REFUND-ID-BODY',
+            'status'    => $status,
+            'amount'    => ['currency_code' => 'USD', 'value' => '10.00'],
+            'custom_id' => 'RF-00000000000000000000ST',
+            'links'     => [
+                ['rel' => 'up', 'href' => 'https://api-m.sandbox.paypal.com/v2/payments/captures/CAPTURE-ST-1'],
+            ],
+        ];
     }
 }

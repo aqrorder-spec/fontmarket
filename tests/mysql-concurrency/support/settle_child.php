@@ -334,6 +334,8 @@ try {
                     captureId: $captureId,
                     amountMinor: (int) ($args['amountMinor'] ?? 0),
                     currency: (string) ($args['currency'] ?? 'USD'),
+                    status: 'processed',
+                    rawStatus: 'COMPLETED',
                 );
             }
 

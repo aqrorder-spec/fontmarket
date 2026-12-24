@@ -21,6 +21,15 @@ use Modules\Payment\Domain\Enums\RefundStatus;
  * rejected); the command layer bounds a new refund against the paid
  * total minus this reservation.
  *
+ * P1-RF-02 follow-up (retry & recovery): the identity-locking read
+ * lockByReference() is the F-04 refund-row anchor for the retry /
+ * recovery / manual-resolution lanes (a plain consistent read after a
+ * REPEATABLE-READ snapshot must never decide canonical retry state);
+ * updateRetryMetadata() persists the operational lease/attempt state
+ * (never a financial mutation); recordProviderRefundId() anchors a
+ * provider movement onto an UNRESOLVED reservation without a status
+ * transition, so the recovery lane can later GET the exact resource.
+ *
  * @covers PAY-002 PAY-007
  */
 interface RefundRepositoryInterface
@@ -77,4 +86,45 @@ interface RefundRepositoryInterface
         ?string $providerRefundId,
         ?string $processedAt,
     ): void;
+
+    /**
+     * P1-RF-02 follow-up: identity-locking read of the reservation by its
+     * public reference (SELECT ... FOR UPDATE on MySQLi; the advisory
+     * read on SQLite). The F-04 refund-row anchor — the retry/recovery
+     * lanes re-read CANONICAL state through this seam inside their
+     * boundary, never a snapshot-consistent plain read.
+     */
+    public function lockByReference(string $refundRef): ?Refund;
+
+    /**
+     * P1-RF-02 follow-up: persist the operational retry/lease metadata
+     * (first_provider_request_at — write-once, never reset; attempt count
+     * + last attempt; the lease claim token/expiry, null lease = clear).
+     * Operational state only — no financial identity of the row moves.
+     */
+    public function updateRetryMetadata(
+        int $refundId,
+        ?string $firstProviderRequestAt,
+        int $retryAttempts,
+        ?string $lastAttemptAt,
+        ?string $retryLeaseToken,
+        ?string $retryLeaseExpiresAt,
+    ): void;
+
+    /**
+     * P1-RF-02 follow-up: anchor the provider movement id onto an
+     * UNRESOLVED (still open) reservation without any status transition
+     * — the unknown-status POST answer or the recovery lane's lookup
+     * result, so a later recovery can GET the exact resource.
+     */
+    public function recordProviderRefundId(int $refundId, string $providerRefundId): void;
+
+    /**
+     * P1-RF-02 follow-up: the OPEN reservations eligible for the
+     * reconciliation scan (status requested|approved, oldest first,
+     * bounded) — the reconcile-refunds workflow's input.
+     *
+     * @return list<Refund>
+     */
+    public function listOpenForReconciliation(int $limit): array;
 }
