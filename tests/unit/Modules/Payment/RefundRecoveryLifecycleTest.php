@@ -198,6 +198,18 @@ final class RefundRecoveryLifecycleTest extends TestCase
     {
         $seeded = $this->seedOpenCase();
 
+        // The retry worker's claim is the row's LIVE lease (P1-FIN-RR-05:
+        // a retry-origin finalization is fenced against the stored token —
+        // the claim the RetryRefundOperation boundary would have committed).
+        $this->refunds->updateRetryMetadata(
+            (int) $seeded->id,
+            $seeded->firstProviderRequestAt,
+            1,
+            '2026-12-24 11:59:00',
+            'LEASE-LIFE-1',
+            '2026-12-24 12:14:00',
+        );
+
         $view = $this->finalizer()->finalize(new FinalizeRefund(
             refundRef: $seeded->refundRef,
             paymentTransactionId: $this->verifiedTransactionId,

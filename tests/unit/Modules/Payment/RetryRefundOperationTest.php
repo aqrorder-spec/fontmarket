@@ -679,6 +679,71 @@ final class RetryRefundOperationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // P1-FIN-RR-05 — strict lease fencing when the stored token is NULL
+    // ----------------------------------------------------------------
+
+    public function testAStaleRetryClaimIsRefusedWhenTheStoredLeaseTokenIsNull(): void
+    {
+        $seeded = $this->seedOpenReservation();
+
+        // The row's lease was legitimately released (a later worker
+        // claimed and concluded its own ambiguous attempt): the stored
+        // token is NULL — NO current owner. NULL is not ownership for
+        // the stale worker's old token.
+        $this->refunds->updateRetryMetadata(
+            (int) $seeded->id,
+            $seeded->firstProviderRequestAt,
+            2,
+            '2026-12-24 11:59:00',
+            null,
+            null,
+        );
+
+        $rowBefore = $this->refunds->find((int) $seeded->id);
+        $auditBefore = count($this->audit->actions());
+
+        $finalizer = new FinalizeRefundOperation(
+            $this->transactions,
+            new InMemoryPaymentWebhookEventRepository(),
+            $this->refunds,
+            $this->recoveryCases,
+            $this->orderStatus,
+            $this->outbox,
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $finalizer->finalize(new FinalizeRefund(
+                refundRef: $seeded->refundRef,
+                paymentTransactionId: $this->verifiedTransactionId,
+                providerRefundId: 'RFK-STALE-NULL-1',
+                to: RefundStatus::PROCESSED,
+                leaseToken: 'LEASE-STALE-WORKER',
+                origin: 'retry',
+            ));
+            $this->fail('A non-null command token against a NULL stored token must be refused as stale.');
+        } catch (RetryClaimStale $stale) {
+            $this->assertStringContainsString('no current lease token', $stale->getMessage(), 'The typed failure states the NULL-stored-token shape honestly (never a stringified null token).');
+        }
+
+        // The refund remains open and unchanged.
+        $row = $this->refunds->find((int) $seeded->id);
+        $this->assertSame('requested', $row->statusValue(), 'The stale worker never converges an ownerless open row.');
+        $this->assertNull($row->retryLeaseToken, 'The lease stays NULL — no lease was fabricated or claimed.');
+        $this->assertNull($row->providerRefundId, 'No movement was anchored by the stale worker.');
+        $this->assertSame($rowBefore->retryAttempts, $row->retryAttempts, 'Retry metadata is never stomped from the stale snapshot.');
+        $this->assertSame($rowBefore->lastAttemptAt, $row->lastAttemptAt, 'Last-attempt stands.');
+        $this->assertSame($rowBefore->firstProviderRequestAt, $row->firstProviderRequestAt, 'The write-once anchor never moves.');
+
+        // Zero side effects: no order mutation, no outbox event, no audit.
+        $this->assertSame([], $this->orderStatus->fullyRefundedOrderIds(), 'Zero order mutations.');
+        $this->assertSame([], $this->orderStatus->partiallyRefundedOrderIds(), 'Zero partial-refund order mutations.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No refund outbox event from the stale worker.');
+        $this->assertSame($auditBefore, count($this->audit->actions()), 'No terminal finalization audit was written.');
+    }
+
+    // ----------------------------------------------------------------
     // P1-FIN-RR-01 — lease fencing (stale worker can never mutate the
     // newer owner's state: release, anchor, movement, metadata)
     // ----------------------------------------------------------------

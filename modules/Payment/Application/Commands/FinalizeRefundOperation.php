@@ -208,11 +208,14 @@ final class FinalizeRefundOperation
                     throw RefundCorrelationMismatch::forReason($reason, $refund->refundRef);
                 }
 
-                // (6) Retry fencing (invariant 13): the row is OPEN — only
-                // the CURRENT claim owner may converge it; a stale worker
-                // (expired lease, reclaimed by a newer token) is refused.
+                // (6) Retry fencing (invariant 13 + P1-FIN-RR-05): the row
+                // is OPEN — only the CURRENT claim owner may converge it.
+                // STRICT equality including NULL semantics: a NULL stored
+                // token means NO retry worker currently owns the lease — it
+                // is never a wildcard an old non-null token satisfies; any
+                // non-null command token that differs from the stored
+                // token (including a stored NULL) is stale and refused.
                 if ($command->leaseToken !== null
-                    && $refund->retryLeaseToken !== null
                     && $refund->retryLeaseToken !== $command->leaseToken
                 ) {
                     throw RetryClaimStale::forToken($refund->refundRef, $command->leaseToken, $refund->retryLeaseToken);
@@ -403,11 +406,12 @@ final class FinalizeRefundOperation
                     throw RefundCorrelationMismatch::forReason('movement-conflict', $refund->refundRef);
                 }
 
-                // (5b) Retry fencing (P1-FIN-RR-01 §B): the row is OPEN — a
-                // retry worker may anchor ONLY while its token is still the
-                // stored claim (a null stored token means no active claim
-                // this stale worker ever owned — refuse as well; a webhook
-                // or manual caller carries NO token and never fences).
+                // (5b) Retry fencing (P1-FIN-RR-01 §B + P1-FIN-RR-05): the
+                // row is OPEN — a retry worker may anchor ONLY while its
+                // token is still the stored claim (a null stored token
+                // means no active claim this stale worker ever owned —
+                // refuse as well, NULL is not ownership; a webhook or
+                // manual caller carries NO token and never fences).
                 // Verified BEFORE any movement anchor, audit row, or lease
                 // release is written: a stale worker mutates nothing.
                 if ($command->leaseToken !== null

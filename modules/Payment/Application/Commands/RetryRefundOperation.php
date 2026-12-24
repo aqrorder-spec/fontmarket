@@ -242,6 +242,19 @@ final class RetryRefundOperation
                 return RetryRefundOutcome::alreadyClosed($this->viewOf($canonical));
             }
 
+            // P1-FIN-RR-05: the row is still open but carries NO current
+            // lease token — ownership was LOST (a later worker claimed and
+            // legitimately released its own lease). The honest answer for
+            // this stale worker is the refused stale-claim result: it may
+            // not finalize, and it NEVER claims a newer live owner exists
+            // (none is verified). A FRESH claim (a new retry) converges
+            // the operation under its own token.
+            if ($canonical !== null && $canonical->retryLeaseToken === null) {
+                return RetryRefundOutcome::refused(
+                    'stale-claim-ownership-lost (no current lease owner — the stale worker may not finalize; re-claim the lease to converge the operation)',
+                );
+            }
+
             // Still open and owned by a NEWER claim — the honest answer
             // for this stale worker is typed already-in-progress with the
             // live lease expiry, never a false 'already-closed' view of an

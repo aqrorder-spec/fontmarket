@@ -67,6 +67,12 @@ use Tests\Support\Mysql\MysqlConcurrencyTestCase;
  *       webhook row is disposed exactly once and ONE unmatched audit
  *       row is committed.
  *
+ *   R13  P1-FIN-RR-05 — the stored lease token is NULL (a later worker
+ *       claimed and legitimately released its own ambiguous attempt):
+ *       the stale worker's old token is refused (NULL is not
+ *       ownership), the row mutates nothing, and the canonical
+ *       fresh-claim path still converges the SAME operation.
+ *
  * ENV-GATED like the whole lane (FONTMARKET_MYSQL_*; CI's mysql:8.4
  * service); without it the lane skips — SQLite runs are NOT MySQL
  * concurrency evidence.
@@ -942,6 +948,167 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
             ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'The replay duplicated no resolution audit.');
         $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'The replay duplicated no finance event.');
+    }
+
+    // ----------------------------------------------------------------
+    // R13 (P1-FIN-RR-05) — the stored lease token NULL: a stale worker
+    // is refused even when NO current owner exists
+    // ----------------------------------------------------------------
+
+    public function testAStaleWorkerCannotFinalizeWhenTheStoredLeaseTokenIsNull(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R13-0000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r13');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+            'retry_attempts'            => 1,
+            'last_attempt_at'           => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        $movementId = 'RFK-' . strtoupper(substr(sha1('refund-' . $refundRef), 0, 17));
+
+        // (1) Worker A claims the lease and HOLDS mid-provider-call.
+        $holdA = $this->marker('r13-a-hold');
+
+        $a = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerHoldMarker' => $holdA,
+            'providerHoldMs'     => 6000,
+        ]);
+
+        $this->awaitMarker($holdA, 'R13 worker A holding mid-provider-call');
+
+        $claimA = db()->table('refunds')
+            ->select('retry_lease_token, retry_attempts, last_attempt_at')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertNotNull($claimA['retry_lease_token'], 'Worker A holds the live claim.');
+        $tokenA = (string) $claimA['retry_lease_token'];
+
+        // (2) Simulate lease A's TTL expiry (the race's premise).
+        db()->table('refunds')
+            ->where('id', $refundId)
+            ->update(['retry_lease_expires_at' => date('Y-m-d H:i:s', time() - 60)]);
+
+        // (3) Worker B reclaims with a FRESH token and HOLDS mid-call; it
+        // then completes its attempt in the AMBIGUOUS/unresolved posture —
+        // the exact RR-05 premise: the movement anchors, the lease
+        // legitimately RELEASES (the retry lane may claim again), the
+        // refund stays OPEN, and the stored token becomes NULL.
+        $holdB = $this->marker('r13-b-hold');
+
+        $b = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerHoldMarker' => $holdB,
+            'providerHoldMs'     => 2000,
+            'gatewayStatus'      => 'unresolved',
+            'rawStatus'          => 'PENDING',
+        ]);
+
+        $this->awaitMarker($holdB, 'R13 worker B reclaimed and holding mid-provider-call');
+
+        $claimB = db()->table('refunds')
+            ->select('retry_lease_token, retry_lease_expires_at, retry_attempts, last_attempt_at')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $tokenB = (string) $claimB['retry_lease_token'];
+        $this->assertNotSame($tokenA, $tokenB, 'Worker B owns a FRESH token.');
+        $this->assertNotNull($claimB['retry_lease_expires_at'], 'Token B carries a live expiry while in flight.');
+        $this->assertSame((int) $claimA['retry_attempts'] + 1, (int) $claimB['retry_attempts'], 'B bumped its own attempt counter.');
+
+        $outB = $this->awaitChild($b, 'R13 worker B ambiguous completion');
+
+        $this->assertTrue($outB['ok'] === true, 'R13 worker B failed: ' . json_encode($outB));
+        $this->assertSame('unresolved', $outB['outcome'], 'B anchored its ambiguous posture, never a terminal guess.');
+
+        $afterB = db()->table('refunds')
+            ->select('status, provider_refund_id, retry_lease_token, retry_lease_expires_at, retry_attempts, last_attempt_at')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        // (4) THE RR-05 STATE: the refund stays OPEN with the stored
+        // lease token NULL (B released its own lease legitimately).
+        $this->assertSame('requested', $afterB['status'], 'The ambiguous posture keeps the reservation open.');
+        $this->assertNull($afterB['retry_lease_token'], 'The stored token is NULL — B released its own lease.');
+        $this->assertNull($afterB['retry_lease_expires_at']);
+        $this->assertSame($movementId, $afterB['provider_refund_id'], 'B anchored the deterministic operation movement.');
+        $preA = $afterB;
+
+        // (5) Worker A's LATE provider result: normal finalization with
+        // token A against the NULL stored token — REFUSED as stale.
+        $outA = $this->awaitChild($a, 'R13 stale worker A conclusion');
+
+        $this->assertTrue($outA['ok'] === true, 'R13 worker A failed: ' . json_encode($outA));
+        $this->assertNotSame('retried', $outA['outcome'], 'A stale worker NEVER converges an ownerless open row.');
+        $this->assertSame('refused', $outA['outcome'], 'The honest stale answer for a NULL stored token is the refused ownership-lost result (never a fabricated in-progress owner).');
+        $this->assertStringContainsString('stale-claim-ownership-lost', (string) $outA['reason'], 'The reason states the ownership-lost posture.');
+
+        // (6) The row remains in its PRE-A state and the lease stays NULL:
+        // no movement rewrite, no terminal status, no retry-metadata stomp.
+        $afterA = db()->table('refunds')
+            ->select('status, provider_refund_id, retry_lease_token, retry_attempts, last_attempt_at, first_provider_request_at')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertSame('requested', $afterA['status'], 'A never finalized the open row.');
+        $this->assertSame($preA['provider_refund_id'], $afterA['provider_refund_id'], 'No movement write from the stale worker.');
+        $this->assertNull($afterA['retry_lease_token'], 'The lease remains NULL — A never re-claimed or fabricated one.');
+        $this->assertSame($preA['retry_attempts'], $afterA['retry_attempts'], 'A never stomped the attempt counter.');
+        $this->assertSame($preA['last_attempt_at'], $afterA['last_attempt_at'], 'A never stomped the last-attempt stamp.');
+        $this->assertSame(date('Y-m-d H:i:s', time() - 3600), $afterA['first_provider_request_at'], 'The write-once anchor never moved.');
+
+        // (7) No terminal finalization side effect from A: no finance
+        // event, no terminal audit, no order refund mutation. Only B's
+        // ambiguous-anchor audit exists.
+        $this->assertSame(0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'A wrote no finance event.');
+        $this->assertSame(0, (int) db()->table('audit_logs')
+            ->where('action', 'finance.refund_processed')
+            ->where('target_type', 'refund')->where('target_id', $refundId)
+            ->countAllResults(), 'A wrote no terminal finalization audit.');
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'payment.refund_unresolved')
+            ->where('target_type', 'refund')->where('target_id', $refundId)
+            ->countAllResults(), 'Exactly ONE ambiguous-anchor audit (B\'s) — A wrote none.');
+        $this->assertSame('paid', db()->table('orders')->select('status')->where('id', $orderId)->get()->getRowArray()['status'], 'The order was never marked refunded by the stale worker.');
+
+        // (8) The CANONICAL valid path still converges the same operation
+        // under its own identity controls: a FRESH claim (worker C, no
+        // stale token) GET-verifies the anchored movement and finalizes.
+        $c = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'resourceCustomId'   => $refundRef,
+            'resourceStatus'     => 'processed',
+            'resourceRawStatus'  => 'COMPLETED',
+        ]);
+
+        $outC = $this->awaitChild($c, 'R13 worker C canonical convergence');
+
+        $this->assertTrue($outC['ok'] === true, 'R13 worker C failed: ' . json_encode($outC));
+        $this->assertSame('recovered', $outC['outcome'], 'The known-movement recovery converges.');
+        $this->assertSame('processed', $outC['status']);
+
+        $final = db()->table('refunds')
+            ->select('status, provider_refund_id, retry_lease_token')
+            ->where('id', $refundId)
+            ->get()
+            ->getRowArray();
+
+        $this->assertSame('processed', $final['status'], 'The canonical path converged the SAME operation.');
+        $this->assertSame($movementId, $final['provider_refund_id'], 'The ONE movement is the deterministic operation identity.');
+        $this->assertNull($final['retry_lease_token'], 'The committed outcome cleared C\'s lease exactly once.');
+        $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event through the whole stale-ownerless race.');
+        $this->assertSame(1, (int) db()->table('audit_logs')
+            ->where('action', 'finance.refund_processed')
+            ->where('target_type', 'refund')->where('target_id', $refundId)
+            ->countAllResults(), 'ONE finalization audit (C\'s).');
+        $this->assertSame('partially_refunded', db()->table('orders')->select('status')->where('id', $orderId)->get()->getRowArray()['status'], 'The order mutated to partially_refunded exactly once.');
     }
 
     // ----------------------------------------------------------------
