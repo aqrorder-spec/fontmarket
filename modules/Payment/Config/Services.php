@@ -91,6 +91,12 @@ final class Services
         );
 
         self::factory(
+            'refundRecoveryCaseRepository',
+            static fn (): \Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface
+                => DatabaseProvider::refundRecoveryCaseRepository(),
+        );
+
+        self::factory(
             'paymentGateway',
             static fn (): PaymentGatewayInterface
                 => DatabaseProvider::paymentGateway(),
@@ -213,6 +219,12 @@ final class Services
     public static function refundRepository(bool $fresh = false): RefundRepositoryInterface
     {
         return self::resolve('refundRepository', RefundRepositoryInterface::class, $fresh);
+    }
+
+    /** Refund recovery-case repository seam (P1-RF-02 follow-up). */
+    public static function refundRecoveryCaseRepository(bool $fresh = false): \Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface
+    {
+        return self::resolve('refundRecoveryCaseRepository', \Modules\Payment\Domain\Contracts\RefundRecoveryCaseRepositoryInterface::class, $fresh);
     }
 
     /** Gateway adapter (Config/env-selected; DEC-006 TBD). */

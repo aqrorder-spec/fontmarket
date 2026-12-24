@@ -907,3 +907,39 @@ Sandbox reminders: PHP prefix `/home/z/php-root`; php.ini `scripts/php-env/php.i
   (remember: the BULK build — ext-intl — see the Batch A note).
 - **Next: the Asset–S3 Distributed Consistency audit (instruction §5), starting
   only from this closed baseline.**
+
+## Session 2026-12-24 (financial P1 follow-up — retry & recovery CLOSED, batches A–E)
+
+- **P1-RF-02 lifecycle close (ADR-0034; instruction P1-RF-02-RETRY-REFUND-RECOVERY.md,
+  baseline 0868b1d):** the ambiguous-outcome gap is closed — retry the SAME
+  reservation (never a new refundRef), GET-recover a known movement, and a durable
+  manual case after the safe replay window expires. Batches: A 0bea2d8 (+ gate
+  feedback 413f834: MIG-CLEAN-02 — the migrations:gate manifest must learn EVERY
+  new table, runs 51567454104 + 51567454246 diagnosed → 51570421068 + matrix
+  51570421075 GREEN); B a029098 (canonical finalizer + RetryRefundOperation,
+  51570686743 GREEN); C+D 161a793 (reconcile scan + manual resolution + fake
+  server status scripting + currency guards, 51572097110 GREEN); E = R5–R10
+  concurrency lane + payment:retry-refund / payment:reconcile-refunds /
+  payment:resolve-refund commands + ADR-0034 (CI evidence recorded in PROGRESS).
+- **The retry/recovery posture in one line: an ambiguous outcome is either
+  converged (same-key replay within the SAFE window — PayPal documented 45 days
+  minus a 5-day margin, measured from first_provider_request_at which is
+  committed BEFORE the first outbound call and NEVER reset) or VISIBLE (a durable
+  refund_recovery_cases row with safe references only) — never a blind second
+  POST, never a new reservation, never "rejected on timeout".** Null policy
+  (unknown provider) = replay not guaranteed = the manual path.
+- **The four surfaces stay separated (ADR-0034 §1):** create (ProcessRefund) /
+  retry (RetryRefundOperation) / reconcile (ReconcileRefunds --dry-run safe) /
+  manual resolve (ResolveRefundManually — actor + evidence, separately
+  authorized). ALL converge through FinalizeRefundOperation (one finance event
+  per refundRef, F-04 anchor order, fencing: idempotence beats fencing).
+- Sandbox was recycled mid-flight: the static PHP runtime had to be re-fetched
+  (bulk build php-8.4.12 to /home/z/php/bulk/php — the BULK bundle, ext-intl;
+  common bundle LACKS intl — lesson stays). A fresh sandbox = no PHP; dl.static-
+  php.dev/static-php-cli/bulk/ is the re-bootstrap path.
+- Payment unit lane is now 219 tests / 887 assertions; MysqlConcurrency suite
+  is 23 tests in CI (17 + R5–R10). Full local Tests 1555/7181 (23 env-gated
+  MySQL-only skips — never local evidence) + Security 255/823.
+- **Next: the Asset–S3 Distributed Consistency audit (instruction §5), starting
+  only from this closed financial baseline (all §9 gate checkboxes evidenced in
+  ADR-0034 + PROGRESS).**

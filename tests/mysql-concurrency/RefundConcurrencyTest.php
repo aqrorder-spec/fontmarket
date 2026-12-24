@@ -37,6 +37,36 @@ use Tests\Support\Mysql\MysqlConcurrencyTestCase;
  *       webhook identifying operation A converges ONLY onto A — the
  *       same-amount sibling B is never converged onto.
  *
+ *   R5   P1-RF-02 follow-up — two workers RETRY the same reservation:
+ *       the lease admits exactly one outbound owner; the second worker
+ *       answers typed already-in-progress with ZERO provider I/O; one
+ *       row, one movement, one committed refund event.
+ *
+ *   R6   P1-RF-02 follow-up — the provider succeeded but the response
+ *       was LOST: the retry within the retention window replays the
+ *       SAME idempotency key and receives the SAME deterministic
+ *       movement; one local reservation, one provider movement, one
+ *       outbox event.
+ *
+ *   R7   P1-RF-02 follow-up — the webhook vs RETRY race: the webhook
+ *       confirms the movement while the retry's provider call is in
+ *       flight; both converge onto the SAME reservation — exactly one
+ *       processed transition, one order mutation, one outbox event.
+ *
+ *   R8   P1-RF-02 follow-up — retention EXPIRED with an unknown
+ *       movement: no mutating provider POST occurs; one durable
+ *       manual-reconciliation case + audit; the reservation still
+ *       consumes the F-04 cap.
+ *
+ *   R9   P1-RF-02 follow-up — KNOWN movement recovery: two workers may
+ *       reconcile the same known id; GET-only operations converge with
+ *       ONE finalization (the second worker answers the committed view).
+ *
+ *   R10  P1-RF-02 follow-up — the unmatched no-anchor DUPLICATE
+ *       delivery: two workers process the same provider event; the
+ *       webhook row is disposed exactly once and ONE unmatched audit
+ *       row is committed.
+ *
  * ENV-GATED like the whole lane (FONTMARKET_MYSQL_*; CI's mysql:8.4
  * service); without it the lane skips — SQLite runs are NOT MySQL
  * concurrency evidence.
@@ -347,6 +377,310 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
     }
 
     // ----------------------------------------------------------------
+    // R5 (P1-RF-02 follow-up) — concurrent retry of the same reservation
+    // ----------------------------------------------------------------
+
+    public function testTwoConcurrentRetriesOfOneReservationAdmitOneOutboundOwner(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R5-000000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r5');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+            'retry_attempts'            => 1,
+            'last_attempt_at'           => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        // Worker A claims the lease and HOLDS mid-provider-call.
+        $hold = $this->marker('r5-provider-hold');
+
+        $a = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerHoldMarker' => $hold,
+            'providerHoldMs'     => 1500,
+            'amountMinor'       => 2500,
+        ]);
+
+        $this->awaitMarker($hold, 'retry worker A holding mid-provider-call');
+
+        // Worker B meets the LIVE lease: typed already-in-progress,
+        // ZERO provider I/O.
+        $b = $this->spawnChild('retry-refund', ['refundRef' => $refundRef]);
+
+        $outB = $this->awaitChild($b, 'R5 retry worker B');
+
+        $this->assertTrue($outB['ok'] === true, 'R5 worker B failed: ' . json_encode($outB));
+        $this->assertSame('already-in-progress', $outB['outcome'], 'The live lease admits exactly one outbound owner.');
+        $this->assertNull($outB['providerRequestId'], 'Worker B NEVER reached the provider.');
+
+        $outA = $this->awaitChild($a, 'R5 retry worker A');
+
+        $this->assertTrue($outA['ok'] === true, 'R5 worker A failed: ' . json_encode($outA));
+        $this->assertSame('retried', $outA['outcome']);
+        $this->assertSame('processed', $outA['status']);
+        $this->assertSame('refund-' . $refundRef, $outA['providerRequestId'], 'The retry carried the SAME derived operation key.');
+
+        // ONE reservation row, ONE movement, ONE committed event.
+        $this->assertSame(1, (int) db()->table('refunds')->where('payment_transaction_id', $txnId)->countAllResults());
+
+        $refund = db()->table('refunds')->select('status, provider_refund_id, retry_lease_token')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame('processed', $refund['status']);
+        $this->assertNotNull($refund['provider_refund_id']);
+        $this->assertNull($refund['retry_lease_token'], 'The finalizer cleared the lease with the committed outcome.');
+
+        $events = (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults();
+        $this->assertSame(1, $events, 'Exactly one refund event through the whole race.');
+    }
+
+    // ----------------------------------------------------------------
+    // R6 (P1-RF-02 follow-up) — provider succeeded, response lost
+    // ----------------------------------------------------------------
+
+    public function testALostResponseThenRetryReplaysTheSameKeyAndMovement(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R6-000000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r6');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        // Worker A: the provider's movement is (unknowably) committed but
+        // the response is LOST — the ambiguous posture.
+        $a = $this->spawnChild('retry-refund', ['refundRef' => $refundRef, 'failRefund' => true]);
+
+        $outA = $this->awaitChild($a, 'R6 lost-response worker');
+
+        $this->assertSame('unavailable', $outA['outcome'], 'The lost response surfaces as the ambiguous posture: ' . json_encode($outA));
+
+        $row = db()->table('refunds')->select('status, provider_refund_id, retry_lease_token')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame('requested', $row['status'], 'A timeout never releases the reservation.');
+        $this->assertNull($row['retry_lease_token'], 'The failed attempt released its lease.');
+
+        // Worker B: the retry within the retention window — the SAME
+        // derived key answers the SAME deterministic movement.
+        $b = $this->spawnChild('retry-refund', ['refundRef' => $refundRef]);
+
+        $outB = $this->awaitChild($b, 'R6 retry worker');
+
+        $this->assertSame('retried', $outB['outcome'], 'R6 retry: ' . json_encode($outB));
+        $this->assertSame('refund-' . $refundRef, $outB['providerRequestId']);
+        $this->assertSame('refund-' . $refundRef, $outA['providerRequestId'], 'Both attempts of one operation carry the SAME key (A journaled its request before the transport failure).');
+
+        // The deterministic movement id (derived from the operation key):
+        // ONE provider movement identity recorded locally.
+        $expectedMovement = 'RFK-' . strtoupper(substr(sha1('refund-' . $refundRef), 0, 17));
+
+        $refund = db()->table('refunds')->select('status, provider_refund_id')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame('processed', $refund['status']);
+        $this->assertSame($expectedMovement, $refund['provider_refund_id'], 'The movement is the deterministic identity of the operation key — one movement through the ambiguity.');
+
+        $this->assertSame(1, (int) db()->table('refunds')->where('payment_transaction_id', $txnId)->countAllResults());
+        $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event per operation — never two through the ambiguity.');
+    }
+
+    // ----------------------------------------------------------------
+    // R7 (P1-RF-02 follow-up) — webhook vs retry race
+    // ----------------------------------------------------------------
+
+    public function testAWebhookConvergingWhileTheRetryIsInFlightProducesOneFinalization(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R7-000000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r7');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        $movement = 'RFK-' . strtoupper(substr(sha1('refund-' . $refundRef), 0, 17));
+
+        $hold = $this->marker('r7-provider-hold');
+
+        // The retry worker holds mid-provider-call (reservation open).
+        $retry = $this->spawnChild('retry-refund', [
+            'refundRef'          => $refundRef,
+            'providerRefundId'   => $movement,
+            'providerHoldMarker' => $hold,
+            'providerHoldMs'     => 1500,
+        ]);
+
+        $this->awaitMarker($hold, 'the retry worker holding mid-provider-call');
+
+        // The webhook confirms the SAME movement while the retry is in
+        // flight (exact identity: the operation's own refundRef + the
+        // original capture + the deterministic movement id).
+        $webhook = $this->spawnChild('webhook', [
+            'providerEventId'   => 'evt-R7-1',
+            'providerRefundId'  => $movement,
+            'refundRef'         => $refundRef,
+            'providerCaptureId' => 'ftxn-RX',
+            'eventKind'         => 'refund_processed',
+            'orderReference'    => $orderNumber,
+            'amountMinor'       => 2500,
+            'currency'          => 'USD',
+        ]);
+
+        $outWebhook = $this->awaitChild($webhook, 'R7 refund webhook');
+        $outRetry   = $this->awaitChild($retry, 'R7 retry worker');
+
+        $this->assertTrue($outWebhook['processed'] === true, 'The webhook converged: ' . json_encode($outWebhook));
+        $this->assertTrue($outRetry['ok'] === true, 'The retry stayed healthy through the race: ' . json_encode($outRetry));
+        $this->assertSame('processed', $outRetry['status'], 'The racing retry answers the committed view.');
+
+        // ONE row, ONE processed transition, ONE order mutation, ONE event.
+        $this->assertSame(1, (int) db()->table('refunds')->where('payment_transaction_id', $txnId)->countAllResults());
+
+        $refund = db()->table('refunds')->select('refund_ref, status, provider_refund_id, processed_at')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame($refundRef, $refund['refund_ref']);
+        $this->assertSame('processed', $refund['status']);
+        $this->assertSame($movement, $refund['provider_refund_id']);
+        $this->assertNotNull($refund['processed_at'], 'Exactly ONE processed transition — the webhook closed it; the retry no-oped.');
+
+        $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event through the whole race.');
+
+        $order = db()->table('orders')->select('status')->where('id', $orderId)->get()->getRowArray();
+        $this->assertSame('partially_refunded', $order['status'], 'ONE order mutation.');
+    }
+
+    // ----------------------------------------------------------------
+    // R8 (P1-RF-02 follow-up) — expired retention + unknown movement
+    // ----------------------------------------------------------------
+
+    public function testAnExpiredRetentionWindowWithAnUnknownMovementBecomesAManualCase(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R8-000000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r8');
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            // first request 50 days ago: OUTSIDE the 40-day safe replay window.
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 50 * 86400),
+        ]);
+
+        $worker = $this->spawnChild('retry-refund', ['refundRef' => $refundRef, 'policy' => 'paypal']);
+
+        $out = $this->awaitChild($worker, 'R8 expired-window worker');
+
+        $this->assertTrue($out['ok'] === true, 'R8 failed: ' . json_encode($out));
+        $this->assertSame('manual-review', $out['outcome'], 'The expired window routes to the durable manual case.');
+        $this->assertNull($out['providerRequestId'], 'NO mutating provider POST occurs after the window expires.');
+
+        // The visible manual-reconciliation case.
+        $case = db()->table('refund_recovery_cases')->where('refund_id', $refundId)->limit(1)->get()->getRowArray();
+        $this->assertNotNull($case, 'The durable manual case exists.');
+        $this->assertSame('open', $case['status']);
+        $this->assertSame('retention_expired_unknown_movement', $case['reason_code']);
+        $this->assertSame($refundRef, $case['refund_ref']);
+
+        // The reservation still consumes the F-04 cap; nothing settled.
+        $refund = db()->table('refunds')->select('status, provider_refund_id')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame('requested', $refund['status']);
+        $this->assertNull($refund['provider_refund_id']);
+
+        $reserved = (int) db()->table('refunds')
+            ->select('COALESCE(SUM(amount_minor), 0) AS total')
+            ->where('payment_transaction_id', $txnId)
+            ->where('status !=', 'rejected')
+            ->get()
+            ->getRowArray()['total'];
+        $this->assertSame(2500, $reserved, 'The ambiguous operation still consumes the F-04 cap.');
+
+        $this->assertSame(0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults());
+    }
+
+    // ----------------------------------------------------------------
+    // R9 (P1-RF-02 follow-up) — known movement recovery (GET only)
+    // ----------------------------------------------------------------
+
+    public function testTwoWorkersReconcilingTheSameKnownMovementConvergeWithOneFinalization(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R9-000000000001');
+
+        $refundRef = 'RF-' . $this->opaque22('r9');
+        $movement  = 'RFK-R9-KNOWN';
+        $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
+            'provider_refund_id' => $movement,
+            'status'             => 'approved',
+            'first_provider_request_at' => date('Y-m-d H:i:s', time() - 3600),
+        ]);
+
+        $resource = [
+            'resourceProviderRefundId' => $movement,
+            'resourceCustomId'        => $refundRef,
+            'resourceCaptureId'       => 'ftxn-RX',
+            'resourceAmount'          => 2500,
+            'resourceCurrency'       => 'USD',
+            'resourceStatus'          => 'processed',
+        ];
+
+        $a = $this->spawnChild('retry-refund', ['refundRef' => $refundRef] + $resource);
+        $outA = $this->awaitChild($a, 'R9 recovery worker A');
+
+        $this->assertSame('recovered', $outA['outcome'], 'Worker A recovered by the resource lookup: ' . json_encode($outA));
+        $this->assertNull($outA['providerRequestId'], 'Known movement recovery is GET-only — a POST is NEVER sent.');
+
+        // Worker B reconciles the SAME known movement after A: the
+        // committed view, no second finalization.
+        $b = $this->spawnChild('retry-refund', ['refundRef' => $refundRef] + $resource);
+        $outB = $this->awaitChild($b, 'R9 recovery worker B');
+
+        $this->assertTrue($outB['ok'] === true, 'R9 worker B failed: ' . json_encode($outB));
+        $this->assertSame('already-closed', $outB['outcome'], 'The second worker answers the committed view.');
+        $this->assertSame('processed', $outB['status']);
+        $this->assertNull($outB['providerRequestId'], 'Worker B never reached the provider either.');
+
+        // ONE row, ONE processed state, ONE finance event.
+        $refund = db()->table('refunds')->select('status, provider_refund_id')->where('id', $refundId)->get()->getRowArray();
+        $this->assertSame('processed', $refund['status']);
+        $this->assertSame($movement, $refund['provider_refund_id']);
+
+        $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finalization through both workers.');
+    }
+
+    // ----------------------------------------------------------------
+    // R10 (P1-RF-02 follow-up) — unmatched no-anchor duplicate delivery
+    // ----------------------------------------------------------------
+
+    public function testAnUnmatchedNoAnchorWebhookIsDisposedOnceUnderDuplicateDelivery(): void
+    {
+        [$buyerId, $orderId, $orderNumber, $attemptId, $txnId] = $this->stagePaidOrderWithVerifiedTransaction('FM-CONC-R10-0000000001');
+
+        // A FOREIGN refund movement with NO local anchor: custom id and
+        // capture resolve nothing.
+        $event = [
+            'providerEventId'   => 'evt-R10-FOREIGN',
+            'providerRefundId' => 'M-R10-FOREIGN',
+            'refundRef'        => 'RF-FOREIGN-R10-OPERATION',
+            'providerCaptureId' => 'ftxn-R10-FOREIGN',
+            'eventKind'        => 'refund_processed',
+            'orderReference'   => $orderNumber,
+            'amountMinor'      => 1000,
+            'currency'         => 'USD',
+        ];
+
+        // TWO workers deliver the SAME provider event concurrently.
+        $a = $this->spawnChild('webhook', $event + ['findHoldMarker' => $this->marker('r10-find-a'), 'findHoldMs' => 800]);
+        $b = $this->spawnChild('webhook', $event);
+
+        $outA = $this->awaitChild($a, 'R10 delivery A');
+        $outB = $this->awaitChild($b, 'R10 delivery B');
+
+        $this->assertTrue($outA['ok'] === true && $outB['ok'] === true, 'Both deliveries stayed healthy: ' . json_encode([$outA, $outB]));
+
+        // The webhook row is disposed EXACTLY once...
+        $row = db()->table('payment_webhook_events')->where('provider_event_id', 'evt-R10-FOREIGN')->limit(1)->get()->getRowArray();
+        $this->assertNotNull($row);
+        $this->assertNotNull($row['processed_at'], 'The event is dispositioned.');
+        $this->assertSame(1, (int) db()->table('payment_webhook_events')->where('provider_event_id', 'evt-R10-FOREIGN')->countAllResults(), 'ONE intake row for the duplicate delivery.');
+
+        // ...and exactly ONE unmatched audit row is committed (the atomic
+        // no-anchor disposition is duplicate-safe).
+        $this->assertSame(1, (int) db()->table('audit_logs')->where('action', 'payment.refund_unmatched')->countAllResults(), 'The unmatched disposition + its audit committed exactly once.');
+
+        // No refund row was EVER created by a webhook.
+        $this->assertSame(0, (int) db()->table('refunds')->where('payment_transaction_id', $txnId)->countAllResults());
+    }
+
+    // ----------------------------------------------------------------
     // Staging
     // ----------------------------------------------------------------
 
@@ -407,6 +741,51 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
             'created_at'        => date('Y-m-d H:i:s', time() - 7200),
             'updated_at'        => date('Y-m-d H:i:s', time() - 7200),
             'expires_at'        => date('Y-m-d H:i:s', time() + 3600),
+        ]);
+
+        return (int) db()->insertID();
+    }
+
+    /**
+     * Deterministic 22-char base62 tail for fixture refs (md5 hex is a
+     * base62 subset — the OpaqueId shape without random state).
+     */
+    private function opaque22(string $seed): string
+    {
+        return str_pad(substr(md5($seed), 0, 22), 22, '0');
+    }
+
+    /**
+     * Stage an OPEN refund reservation (requested) with its retry
+     * metadata — the shape a lost-response/manual operation leaves.
+     *
+     * @param array<string, mixed> $metadata
+     */
+    private function insertOpenReservation(
+        int $txnId,
+        int $orderId,
+        int $actorId,
+        string $refundRef,
+        int $amountMinor,
+        array $metadata = [],
+    ): int {
+        db()->table('refunds')->insert([
+            'refund_ref'             => $refundRef,
+            'payment_transaction_id' => $txnId,
+            'order_id'               => $orderId,
+            'amount_minor'           => $amountMinor,
+            'currency'               => 'USD',
+            'provider'               => 'fake',
+            'reason'                 => 'concurrency retry target',
+            'status'                 => $metadata['status'] ?? 'requested',
+            'provider_refund_id'    => $metadata['provider_refund_id'] ?? null,
+            'actor_id'               => $actorId,
+            'first_provider_request_at' => $metadata['first_provider_request_at'] ?? date('Y-m-d H:i:s', time() - 3600),
+            'retry_attempts'        => $metadata['retry_attempts'] ?? 1,
+            'last_attempt_at'       => $metadata['last_attempt_at'] ?? date('Y-m-d H:i:s', time() - 3600),
+            'created_at'            => date('Y-m-d H:i:s', time() - 3600),
+            'updated_at'            => date('Y-m-d H:i:s', time() - 3600),
+            'processed_at'           => null,
         ]);
 
         return (int) db()->insertID();

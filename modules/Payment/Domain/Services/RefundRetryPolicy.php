@@ -35,6 +35,8 @@ use DateTimeInterface;
  * that may already have lapsed). A worker that crashes after persisting
  * the timestamp but before sending the request expires the window
  * conservatively EARLY — safe; the reverse (extending) is impossible.
+ *
+ * @covers PAY-007 P1-RF-02
  */
 final class RefundRetryPolicy
 {

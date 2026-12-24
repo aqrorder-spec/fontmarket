@@ -50,6 +50,7 @@ use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayRequest;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResource;
 use Modules\Payment\Domain\Contracts\Gateway\RefundGatewayResult;
 use Modules\Payment\Domain\Contracts\Gateway\VerifiedPaymentEvent;
+use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Payment\Domain\Contracts\PaymentGatewayInterface;
 use Modules\Payment\Domain\Contracts\PaymentWebhookEventRepositoryInterface;
 use Modules\Payment\Domain\Entities\PaymentWebhookEvent;
@@ -109,6 +110,9 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
     /** P1-RF-02: scripted refund-resource answer (webhook mode fallback). */
     public ?RefundGatewayResource $refundResource = null;
 
+    /** P1-RF-02 follow-up: scripted transport FAILURE of the refund POST (the lost-response posture). */
+    public bool $failRefundCall = false;
+
     /** P1-RF-02: hold INSIDE the scripted provider refund call (marker + ms). */
     public ?string $refundHoldMarker = null;
 
@@ -165,6 +169,12 @@ final class ChildScriptedGateway implements PaymentGatewayInterface
         // (reservation committed, settle not yet run) for the
         // webhook-before-response races.
         $this->lastRefundRequest = $request;
+
+        if ($this->failRefundCall) {
+            // The R6 posture: the provider-side movement may or may not
+            // exist — the RESPONSE is lost. Fail-closed ambiguity.
+            throw GatewayUnavailable::forFailure('fake', 'refund response lost in transit (scripted)');
+        }
 
         if ($this->refundHoldMarker !== null) {
             touch($this->refundHoldMarker);
@@ -518,6 +528,110 @@ try {
                     'mode'     => 'refund',
                     'status'   => 'unavailable',
                     'error'    => $unavailable->getMessage(),
+                ], 1);
+            }
+        })(),
+        'retry-refund' => (static function () use ($args): void {
+            // P1-RF-02 follow-up (retry & recovery): the REAL same-operation
+            // retry command driven on this child's own MySQL connection —
+            // the lease/fenced claim, the §3.2 state table, the canonical
+            // finalizer, and the manual-case lane all run for real.
+            //
+            // The scripted provider models PayPal's request-idempotency
+            // contract EXACTLY like the fake HTTP server: the movement id
+            // is DERIVED deterministically from the PayPal-Request-Id
+            // operation key (same key -> the SAME movement id across ANY
+            // child process — the R6 lost-response proof).
+            $refundRef = (string) ($args['refundRef'] ?? '');
+
+            if ($refundRef === '') {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'retry-refund',
+                    'error' => 'retry-refund mode requires a refundRef (the existing operation reference).',
+                ], 2);
+            }
+
+            $providerRequestId = 'refund-' . $refundRef;
+            $movementId = (string) ($args['providerRefundId'] ?? ('RFK-' . strtoupper(substr(sha1($providerRequestId), 0, 17))));
+
+            $gateway = new ChildScriptedGateway(
+                'fake',
+                null,
+                null,
+                new RefundGatewayResult(
+                    refundId: $movementId,
+                    status: (string) ($args['gatewayStatus'] ?? 'processed'),
+                    rawStatus: (string) ($args['rawStatus'] ?? 'COMPLETED'),
+                ),
+            );
+
+            if (! empty($args['failRefund'])) {
+                $gateway->failRefundCall = true;
+            }
+
+            if (isset($args['providerHoldMarker'])) {
+                $gateway->refundHoldMarker = (string) $args['providerHoldMarker'];
+                $gateway->refundHoldMs = (int) ($args['providerHoldMs'] ?? 0);
+            }
+
+            if (isset($args['resourceCustomId']) || isset($args['resourceStatus'])) {
+                $gateway->refundResource = new RefundGatewayResource(
+                    refundId: (string) ($args['resourceProviderRefundId'] ?? $movementId),
+                    customId: (string) ($args['resourceCustomId'] ?? $refundRef),
+                    captureId: (string) ($args['resourceCaptureId'] ?? 'ftxn-RX'),
+                    amountMinor: (int) ($args['resourceAmount'] ?? 0),
+                    currency: (string) ($args['resourceCurrency'] ?? 'USD'),
+                    status: (string) ($args['resourceStatus'] ?? 'processed'),
+                    rawStatus: (string) ($args['resourceRawStatus'] ?? 'COMPLETED'),
+                );
+            }
+
+            $finalizer = new \Modules\Payment\Application\Commands\FinalizeRefundOperation(
+                DatabaseProvider::paymentTransactionRepository(),
+                DatabaseProvider::paymentWebhookEventRepository(),
+                DatabaseProvider::refundRepository(),
+                OrderSeamProvider::orderStatusMutation(),
+                service('outbox'),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            $retry = new \Modules\Payment\Application\Commands\RetryRefundOperation(
+                $gateway,
+                DatabaseProvider::paymentTransactionRepository(),
+                DatabaseProvider::refundRepository(),
+                $finalizer,
+                DatabaseProvider::refundRecoveryCaseRepository(),
+                \Modules\Payment\Domain\Services\RefundRetryPolicy::forProvider((string) ($args['policy'] ?? 'paypal')),
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            try {
+                $outcome = $retry->handle($refundRef);
+
+                emit([
+                    'ok'               => true,
+                    'mode'             => 'retry-refund',
+                    'outcome'          => $outcome->outcome,
+                    'status'           => $outcome->view?->status,
+                    'refundRef'       => $outcome->view?->refundRef ?? $refundRef,
+                    'reason'           => $outcome->reason,
+                    // P1-RF-02: the operation identity the retry actually
+                    // carried to the provider — the parent asserts the SAME
+                    // derived key across attempts of one operation.
+                    'providerRequestId' => $gateway->lastRefundRequest?->providerRequestId,
+                ], 0);
+            } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable $unavailable) {
+                emit([
+                    'ok'      => false,
+                    'mode'    => 'retry-refund',
+                    'outcome' => 'unavailable',
+                    'error'   => $unavailable->getMessage(),
+                    // The operation key the attempt actually carried — the
+                    // R6 proof that a lost response replays the SAME key.
+                    'providerRequestId' => $gateway->lastRefundRequest?->providerRequestId,
                 ], 1);
             }
         })(),
