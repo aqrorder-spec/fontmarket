@@ -789,11 +789,11 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // finalization audit/event exists yet for this refund.
         $this->assertSame(0, (int) db()->table('audit_logs')
             ->where('action', 'payment.refund_unresolved')
-            ->where('entity_id', $refundId)
+            ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'The stale anchor wrote no audit.');
         $this->assertSame(0, (int) db()->table('audit_logs')
             ->where('action', 'finance.refund_processed')
-            ->where('entity_id', $refundId)
+            ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'No finalization audit from the stale worker.');
 
         // (7) Worker A's own concluding attempt (its provider call now
@@ -825,7 +825,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertSame(1, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event through the whole stale-worker race.');
         $this->assertSame(1, (int) db()->table('audit_logs')
             ->where('action', 'finance.refund_processed')
-            ->where('entity_id', $refundId)
+            ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'ONE finalization audit (B\'s) — the stale attempt wrote none.');
     }
 
@@ -909,7 +909,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // the processed verdict (rejection settles no money movement).
         $this->assertSame(1, (int) db()->table('audit_logs')
             ->where('action', 'payment.refund_recovery_resolved')
-            ->where('entity_id', $refundId)
+            ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'ONE resolution audit — the committed decision only.');
         $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'ONE finance event only for a processed verdict.');
 
@@ -932,7 +932,7 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertSame($winnerEvidence, $caseAfter['evidence_ref'], 'The replay did not overwrite the committed evidence.');
         $this->assertSame(1, (int) db()->table('audit_logs')
             ->where('action', 'payment.refund_recovery_resolved')
-            ->where('entity_id', $refundId)
+            ->where('target_type', 'refund')->where('target_id', $refundId)
             ->countAllResults(), 'The replay duplicated no resolution audit.');
         $this->assertSame($winner === 'processed' ? 1 : 0, (int) db()->table('outbox_events')->where('event_name', 'finance.refund_processed')->countAllResults(), 'The replay duplicated no finance event.');
     }
