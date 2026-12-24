@@ -130,3 +130,9 @@ tests/_support/Asset/*.err
 /writable/test-db.sqlite-journal
 /writable/test-db.sqlite-shm
 /writable/test-db.sqlite-wal
+
+# Load-test / backup-restore rehearsal SQLite side-files (session-10
+# runbook lanes; never tracked — same posture as test-db.sqlite above)
+/writable/fm-backup-*.sqlite
+/writable/fm-restored.sqlite
+/writable/loadtest.sqlite
