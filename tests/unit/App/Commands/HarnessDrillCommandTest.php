@@ -177,7 +177,17 @@ final class HarnessDrillCommandTest extends TestCase
         };
     }
 
-    /** @param array<string, string> $values */
+    /**
+     * Force the posture facts through $_ENV. The ORIGINAL pre-test values
+     * are saved ONLY on the first forcing (setUp): a lane that re-forces
+     * a different posture mid-test must not overwrite the original
+     * snapshot — the tearDown would then restore the setUp values and
+     * LEAK them for the rest of the process (the CI-feedback lesson:
+     * a leaked $_ENV['asset.storageAdapter'] wins over later
+     * putenv/$_SERVER postures and re-binds foreign lanes' adapters).
+     *
+     * @param array<string, string> $values
+     */
     private function forcePosture(string $storage, string $scanner, string $smtp): void
     {
         foreach (
@@ -187,7 +197,10 @@ final class HarnessDrillCommandTest extends TestCase
                 'email.SMTPHost'        => $smtp,
             ] as $key => $value
         ) {
-            $this->savedEnv[$key] = array_key_exists($key, $_ENV) ? $_ENV[$key] : null;
+            if (! array_key_exists($key, $this->savedEnv)) {
+                $this->savedEnv[$key] = array_key_exists($key, $_ENV) ? $_ENV[$key] : null;
+            }
+
             $_ENV[$key] = $value;
         }
     }
