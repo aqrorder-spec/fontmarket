@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
+use Closure;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 use Common\Harness\HarnessDrill;
+use Common\Harness\HarnessDrillVerdict;
 use Modules\Asset\Config\AdapterSelection;
 use Modules\Asset\Config\Services as AssetServices;
 use Modules\Notification\Config\Services as NotificationServices;
-use RuntimeException;
 
 /**
  * Local-integration harness drills (wave 4 Batch C): storage round-trip,
@@ -24,40 +25,74 @@ use RuntimeException;
  * + asset.scanner=clamd + asset.clamd.host=127.0.0.1 + email.SMTPHost=
  * 127.0.0.1 + email.SMTPPort=1025 …), then:
  *
- *     spark harness:drill
+ *     spark harness:drill        — the smoke run over whatever posture is
+ *                                  configured (PARTIAL honesty: a SKIP is
+ *                                  "nothing configured to drill" and the
+ *                                  summary never claims the full posture)
+ *     spark harness:drill minio  — the full MinIO/ClamAV/Mailpit
+ *                                  integration profile, gated fail-fast:
+ *                                  s3 + clamd + SMTP must be configured
+ *                                  BEFORE any drill executes, else
+ *                                  NOT_CONFIGURED (exit 1)
  *
- * Exit semantics (fail-closed): any FAIL throws (non-zero exit); a SKIP
- * is honest "nothing configured to drill" and never counts as success
- * or failure. This command drills OPERATIONAL readiness only — it
- * decides no business policy (AGENT-RULES TBD protection) and its probe
- * data is operational test data.
+ * Exit-code contract (HARNESS-03 + HARN-06 remediation; decided in the
+ * pure HarnessDrillVerdict mapper — the command delegates):
+ *   0 — no drill failed (PASSED: all drills green, or PARTIAL: skips
+ *       only — never counts as the full posture);
+ *   1 — any drill FAILED, or the requested profile is NOT_CONFIGURED.
+ * Fail-closed: a FAIL is never a zero; a SKIP is never a failure.
+ * This command drills OPERATIONAL readiness only — it decides no
+ * business policy (AGENT-RULES TBD protection) and its probe data is
+ * operational test data.
  */
 final class HarnessDrillCommand extends BaseCommand
 {
-    protected $group       = 'Harness';
+    protected $group = 'Harness';
 
-    protected $name        = 'harness:drill';
+    protected $name = 'harness:drill';
 
     protected $description = 'Local-integration harness drills (MinIO/ClamAV/Mailpit): storage round-trip, ClamAV EICAR+clean verdicts, SMTP probe send.';
 
     /** @var list<string> */
     protected $usage = [
         'spark harness:drill',
+        'spark harness:drill minio',
     ];
 
-    public function run(array $params): void
+    /**
+     * Drill factory seam (HARN-06): the command-level tests inject a
+     * known drill here; null (production) builds the drill over the real
+     * configured adapter services.
+     *
+     * @var Closure(): HarnessDrill|null
+     */
+    public ?Closure $drillFactory = null;
+
+    /**
+     * @param list<string> $params positional: [0] = optional integration profile ('minio')
+     */
+    public function run(array $params): int
     {
-        $report = (new HarnessDrill(
-            AssetServices::storageAdapter(false),
-            AssetServices::assetScanner(false),
+        $profile = strtolower(trim((string) ($params[0] ?? '')));
+
+        $gate = HarnessDrillVerdict::postureGate(
+            $profile,
+            AdapterSelection::storageSelection(),
             AdapterSelection::scannerSelection(),
-            NotificationServices::emailSender(),
-            $this->smtpConfigured(),
-        ))->drill();
+            self::smtpConfiguredFromEnvironment(),
+        );
 
-        $failures = 0;
+        if ($gate !== null) {
+            CLI::write($gate->summary, 'red');
 
-        foreach ($report as $drill => $outcome) {
+            return $gate->exitCode;
+        }
+
+        $drill = ($this->drillFactory ?? $this->defaultDrillFactory())();
+
+        $report = $drill->drill();
+
+        foreach ($report as $drillName => $outcome) {
             $status = $outcome['status'];
             $color  = match ($status) {
                 'PASS' => 'green',
@@ -65,25 +100,39 @@ final class HarnessDrillCommand extends BaseCommand
                 default => 'red',
             };
 
-            CLI::write(sprintf('[%-6s] %-8s %s', $status, $drill, $outcome['detail']), $color);
-
-            if ($status === 'FAIL') {
-                $failures++;
-            }
+            CLI::write(sprintf('[%-6s] %-8s %s', $status, $drillName, $outcome['detail']), $color);
         }
 
-        if ($failures > 0) {
-            throw new RuntimeException(sprintf(
-                'harness:drill FAILED — %d drill(s) failed. The configured integration posture is NOT ready (see the FAIL lines above).',
-                $failures,
-            ));
-        }
+        $verdict = HarnessDrillVerdict::resolve($report);
 
-        CLI::write('harness:drill PASSED — every configured drill is green (SKIP = nothing configured to drill).', 'green');
+        CLI::write($verdict->summary, match ($verdict->verdict) {
+            HarnessDrillVerdict::PASSED => 'green',
+            HarnessDrillVerdict::PARTIAL => 'dark_gray',
+            default => 'red',
+        });
+
+        return $verdict->exitCode;
     }
 
-    /** Raw SMTP posture (skip decision for the mail drill). */
-    private function smtpConfigured(): bool
+    /**
+     * @return Closure(): HarnessDrill the production factory over the
+     *                            app's configured adapter seams
+     */
+    private function defaultDrillFactory(): Closure
+    {
+        return static fn (): HarnessDrill => new HarnessDrill(
+            AssetServices::storageAdapter(false),
+            AssetServices::assetScanner(false),
+            AdapterSelection::scannerSelection(),
+            NotificationServices::emailSender(),
+            // The mail drill's own skip decision must key on the SAME
+            // SMTP posture the profile gate asserts.
+            self::smtpConfiguredFromEnvironment(),
+        );
+    }
+
+    /** Raw SMTP posture: the mail drill's skip decision (the same fact the profile gate asserts). */
+    private static function smtpConfiguredFromEnvironment(): bool
     {
         $host = $_ENV['email.SMTPHost'] ?? $_SERVER['email.SMTPHost'] ?? getenv('email.SMTPHost');
 

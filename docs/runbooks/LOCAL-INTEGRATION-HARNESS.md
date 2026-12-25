@@ -17,12 +17,24 @@ docker compose -f deploy/local-harness/docker-compose.yml up -d
 docker compose -f deploy/local-harness/docker-compose.yml ps
 ```
 
+Every service image is PINNED to a verified tag (HARN-05) and every
+long-running service carries an explicit image-native healthcheck —
+wait until `docker compose ps` shows `minio`, `clamav`, AND `mailpit`
+as `(healthy)` before pointing the app at the harness. ClamAV's first
+start downloads the signature DB (the 6m healthcheck start period
+covers it; later starts are fast). Registry note: the MinIO community
+project was archived upstream in Feb-2026 and its Docker Hub images
+were removed — the compose file pins the FINAL community release
+(`quay.io/minio/minio:RELEASE.2025-10-15T17-29-55Z`, quay.io is the
+official remaining registry); migrating the local stand-in is an
+owner decision, out of harness scope.
+
 Services (loopback-only ports):
 
 | Service | Address | Notes |
 |---|---|---|
 | MinIO S3 API | `http://127.0.0.1:9100` | console UI on `:9101`; harness bucket `fontmarket-harness` auto-created |
-| clamd | `127.0.0.1:3310` (TCP) | first start downloads the signature DB (~1 min) |
+| clamd | `127.0.0.1:3310` (TCP) | first start downloads the signature DB (up to ~6m — `start_period: 6m`); the healthcheck pings the daemon via `clamdcheck.sh` |
 | Mailpit SMTP | `127.0.0.1:1025` | catch-all, no relay; web UI on `:8025` |
 
 Local-only credentials default to `fontmarket-harness` /
@@ -65,21 +77,31 @@ email.SMTPPass =
 ## 3. Run the drills
 
 ```bash
-php spark harness:drill
+php spark harness:drill         # the smoke run over the CONFIGURED posture
+php spark harness:drill minio   # the full MinIO/ClamAV/Mailpit integration profile
 ```
+
+The smoke run drills whatever the environment actually configured and
+reports honestly: a SKIP ("nothing configured to drill" — e.g.
+`asset.scanner` still `noop`, or an empty `email.SMTPHost`) exits 0 but
+the summary is labeled PARTIAL — a SKIP never masquerades as the full
+posture. The `minio` invocation is the full-posture GATE: it
+fail-fasts with `NOT_CONFIGURED` (exit 1, no drills executed) unless
+the s3 + clamd + SMTP posture from §2 is active — under it all three
+drills run and only then may the run claim PASSED.
 
 Each drill runs through the app's OWN adapter seams (the same code the
 production flows run — not a parallel harness):
 
 | Drill | What is proven | PASS when |
 |---|---|---|
-| `storage` | put + read-back + delete of a probe object through the SigV4 adapter against MinIO (`asset.storageAdapter=s3`) | the read-back bytes equal the put bytes (mismatch/refusal = FAIL) |
+| `storage` | put + read-back + delete + VERIFIED ABSENCE of a probe object through the SigV4 adapter against MinIO (`asset.storageAdapter=s3`) | the read-back bytes equal the put bytes AND the probe is verified absent after delete (mismatch/refusal/unverified cleanup = FAIL) |
 | `scanner` | the EICAR test bytes are REJECTED and clean probe bytes PASSED through clamd (`asset.scanner=clamd`) | both verdicts correct; clamd unreachable = FAIL (the fail-closed policy itself is under drill) |
 | `mail` | a probe email accepted by the SMTP transport (Mailpit) | the transport accepts the send; open `http://127.0.0.1:8025` to eyeball the rendered message |
 
-Exit semantics are fail-closed: any FAIL exits non-zero (SKIP = nothing
-configured to drill — e.g. `asset.scanner` still `noop`, or an empty
-`email.SMTPHost` — and never counts as success).
+Exit contract (fail-closed): **0** = no drill failed (PASSED all-green,
+or PARTIAL with skips — the summary distinguishes them); **1** = any
+drill FAILED, or the requested profile is NOT_CONFIGURED.
 
 ## 4. Optional deeper drills (the external plan's owner steps, against local stand-ins)
 
@@ -96,10 +118,13 @@ configured to drill — e.g. `asset.scanner` still `noop`, or an empty
 
 ## 5. Evidence to record (attach to CHECKPOINTS.md when the owner drills)
 
-- the `spark harness:drill` output (all three drills);
+- the `spark harness:drill minio` output (all three drills; the gated
+  full-posture invocation);
 - a screenshot/export of the Mailpit message that arrived;
 - the MinIO object browser listing for the `harness/*` probe keys;
-- `docker compose ps` output showing the three services healthy.
+- `docker compose ps` output showing the three services `(healthy)`
+  (each has an explicit healthcheck — minio via `mc ready local`, clamav
+  via `clamdcheck.sh`, mailpit via `/mailpit readyz`).
 
 ## 6. Teardown
 
