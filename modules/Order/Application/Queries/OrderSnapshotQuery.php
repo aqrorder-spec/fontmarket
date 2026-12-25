@@ -62,7 +62,9 @@ final class OrderSnapshotQuery implements OrderSnapshotQueryInterface
 
     /**
      * Assemble the order projection (id, number, buyer, status, money
-     * block, idempotency key, timestamps) plus decoded item rows.
+     * block, idempotency key, coupon snapshot DECODED, timestamps) plus
+     * decoded item rows (FIN-CP02/F01: coupon_snapshot must reach the
+     * Finance funding guards as an array, never as stored JSON text).
      */
     private function snapshotFor(Order $order): OrderWithItems
     {
@@ -91,6 +93,12 @@ final class OrderSnapshotQuery implements OrderSnapshotQueryInterface
                 'total_minor'                => $order->totalMinor,
                 'idempotency_key'            => $order->idempotencyKey,
                 'commission_config_snapshot' => $order->commissionConfigSnapshot,
+                // FIN-CP02/F01 remediation: the stored coupon snapshot is
+                // projected DECODED (the F-03 funding guards read this key
+                // with an is_array() gate) — NULL/malformed degrade to []
+                // exactly like the item license snapshots: the read path
+                // never parse-fails.
+                'coupon_snapshot'            => $this->decodeSnapshot($order->couponSnapshot),
                 'placed_at'                  => $order->placedAt,
                 'paid_at'                    => $order->paidAt,
             ],

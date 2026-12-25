@@ -19,7 +19,9 @@ final class OrderWithItems
     /**
      * @param array<string, mixed>        $order order row projection (id, order_number, buyer_id,
      *                                             status, currency, subtotal/discount/fee/tax/total minor,
-     *                                             idempotency_key, placed/paid timestamps)
+     *                                             idempotency_key, coupon_snapshot DECODED to an array
+     *                                             (FIN-CP02/F01 — the Finance funding guards read it),
+     *                                             placed/paid timestamps)
      * @param list<array<string, mixed>>   $items frozen item rows incl. product/creator identity,
      *                                             license_option_id, decoded license_snapshot,
      *                                             asset_version_id, price/total minor, quantity

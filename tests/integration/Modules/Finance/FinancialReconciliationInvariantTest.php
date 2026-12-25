@@ -398,28 +398,30 @@ final class FinancialReconciliationInvariantTest extends TestCase
     // ----------------------------------------------------------------
 
     /**
-     * FIN-CP02/F01 (docs/audit/FIN-CP02/REA-MAP.md): the production
-     * OrderSnapshotQuery seam OMITS coupon_snapshot, so the unknown-funding
-     * HOLD guard never fires over the real seam — every couponed order
-     * settles under the ADR-0019 platform policy. This assertion documents
-     * the LIVE posture; the F01 remediation batch MUST flip it to the
-     * held-expectation.
+     * FIN-CP02/F01 REMEDIATED (plan docs/plans/2026-12-25-fin-cp02-f01-coupon-snapshot-projection-remediation.md):
+     * the production OrderSnapshotQuery seam now projects the stored
+     * coupon_snapshot decoded, so the unknown-funding HOLD guard FIRES
+     * over the real seam — an order whose snapshot carries a non-platform
+     * funding source never settles, books zero ledger movement, and the
+     * hold is audited + visible. (Pre-remediation posture, kept as
+     * history: the seam omitted the field and every couponed order
+     * settled under the ADR-0019 platform policy.)
      */
-    public function testREC11UnknownFundingSourceIsNotHeldOverTheProductionSeam(): void
+    public function testREC11UnknownFundingSourceIsHeldOverTheProductionSeam(): void
     {
         $orderId = $this->stageOrder('FM-Rec11Fund00000000001', [[self::CREATOR_A, 1000]], 100, fundingSource: 'merchant');
 
-        self::assertSame(1, $this->settle->handle($orderId), 'F01: the guard cannot see the snapshot over the real seam.');
+        self::assertSame(0, $this->settle->handle($orderId), 'The guard now sees the stored funding_source over the real seam.');
 
-        self::assertNotContains('finance.settlement_held_unknown_funding', $this->audit->actions());
-        self::assertSame(1000, $this->creatorAccountBalance(self::CREATOR_A), 'Settled under the legacy platform policy.');
-        self::assertSame(100, $this->orderCategorySum($orderId, 'promotion_expense', 'debit'));
+        self::assertContains('finance.settlement_held_unknown_funding', $this->audit->actions());
+        self::assertSame(0, $this->creatorAccountBalance(self::CREATOR_A), 'No settlement booked for a held funding source.');
+        self::assertSame(0, $this->orderCategorySum($orderId, 'promotion_expense', 'debit'), 'Zero ledger movement — never a silent zero discount.');
     }
 
     /**
-     * The guard itself works when the snapshot carries the field (the unit
-     * lane injects it directly) — REC-11's held-expectation is reachable,
-     * only the production seam starves it (F01).
+     * Guard reachability with the field present (stub-injected snapshot):
+     * post-F01-remediation BOTH lanes hold — the production seam above
+     * (real projection) and this stub lane agree on the held outcome.
      */
     public function testREC11UnknownFundingSourceIsHeldWhenTheSnapshotCarriesIt(): void
     {

@@ -57,7 +57,7 @@ Full evidence table in [REA-MAP.md](./REA-MAP.md) §8. Summary:
 - REC-08 duplicate settlement event: committed no-op.
 - REC-09 unsupported currency (EUR): held, zero anchor/ledger side effects.
 - REC-10 missing/invalid currency: fail closed.
-- REC-11 unknown coupon funding: **documents F01** — over the production seam the guard cannot fire (settles under platform policy); with the snapshot field present the guard fires correctly (HOLD, zero ledger). The production-seam assertion MUST be flipped to the held-expectation by the F01 remediation batch.
+- REC-11 unknown coupon funding: **documents F01** — over the production seam the guard cannot fire (settles under platform policy); with the snapshot field present the guard fires correctly (HOLD, zero ledger). The production-seam assertion MUST be flipped to the held-expectation by the F01 remediation batch. **[2026-12-25: flipped by FIN-CP02-F01-REM — the seam now HOLDS with zero ledger movement.]**
 - REC-12 unresolved cases never falsely settle (non-paid orders, cancelled orders, held adjustments — no ledger movement).
 - Plus the T-account conservation law asserted globally in every booking scenario, and the F14 design-posture test (living evidence).
 
@@ -67,7 +67,7 @@ Full detail with file:line evidence in [REA-MAP.md](./REA-MAP.md) §9. Dispositi
 
 | ID | Sev | Disposition |
 |---|---|---|
-| F01 coupon_snapshot omitted → funding guards dead in production | P1 | **Remediation batch required** (add the field to the projection + flip the REC-11 assertion + coverage) |
+| F01 coupon_snapshot omitted → funding guards dead in production | P1 | **CLOSED 2026-12-25 — FIN-CP02-F01-REM batch** (plan docs/plans/2026-12-25-fin-cp02-f01-coupon-snapshot-projection-remediation.md: the projection now emits the stored coupon_snapshot DECODED, REC-11 flipped to the held-expectation, projection coverage added; guards/schema untouched) |
 | F02 finance subscribers swallow Throwable → no auto-retry | P2 | Policy decision PD-01 (retry posture) + remediation when decided |
 | F03 no runtime Σdebit==Σcredit guard | P2 | Remediation candidate (defense-in-depth in `appendTransaction`) |
 | F04 currency whitelist not re-asserted at settlement/payout | P3 | Remediation candidate (small) |
