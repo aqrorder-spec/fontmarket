@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Config;
 
-use Common\Events\DomainEvent;
-use Throwable;
+use Modules\Finance\Application\Events\RefundAdjustmentSubscriber;
+use Modules\Finance\Application\Events\SettlementSubscriber;
 
 /**
  * Finance module service registration (FIN-001..006), invoked once at
@@ -22,9 +22,16 @@ use Throwable;
  *
  * Both subscriptions run post-commit via the outbox processor and are
  * IDEMPOTENT (one settlement per (order, kind); one adjustment per
- * (refund_ref, kind) — invariant 6). Handlers NEVER break the dispatching
- * (Order/Payment) module — failures degrade to logged retries (manual
- * replay: re-emit or reconcile via spark once Order history is intact).
+ * (refund_ref, kind) — invariant 6), so the drain's at-least-once
+ * redelivery can never double-book. FIN-CP02/F02 remediation: handler
+ * failures now PROPAGATE to the drain (the ONLY production dispatch
+ * path) — the OutboxProcessor retries the row with bounded exponential
+ * backoff (OUTBOX_MAX_ATTEMPTS=5, base 2^attempts) and finally marks it
+ * 'failed' (terminal) with last_error: an execution failure is the
+ * ROW's failure, visible, never a silently processed lie. Manual
+ * replay: spark finance:replay-settlement (idempotent projection
+ * repair). Malformed payloads are dropped with an error log (not
+ * retryable).
  *
  * Emitted events (Notification module reconciliation points):
  *   'finance.payout_requested'  (payload payout_ref, creator_id, amount_minor, currency)
@@ -144,60 +151,21 @@ final class Services
         // ------------------------------------------------------------
         // Domain-event subscriptions (append-only ledger projections)
         // ------------------------------------------------------------
+        // FIN-CP02/F02: the handlers are invokable subscriber classes with
+        // an injected LAZY command factory (resolution stays paid-on-
+        // dispatch). NO Throwable swallow: a booking failure is the
+        // outbox ROW's failure — the drain's bounded retry/backoff/
+        // terminal-'failed' machinery governs it (PD-01 resolved
+        // agent-side; see docs/plans/2026-12-25-fin-cp02-f02-
+        // subscriber-failure-semantics-remediation.md).
 
-        $settlementHandler = static function (DomainEvent $event): void {
-            $payload = $event->payload();
-            $orderId = (int) ($payload['order_id'] ?? 0);
+        $settlementHandler = new SettlementSubscriber(
+            static fn (): object => self::recordOrderSettlement(),
+        );
 
-            if ($orderId <= 0) {
-                log_message('error', '[finance] order.paid event without order_id (dropped).');
-
-                return;
-            }
-
-            try {
-                // Idempotent: an already-recorded settlement per
-                // (order_id, 'order_settlement') returns 0 safely.
-                self::recordOrderSettlement()->handle($orderId);
-            } catch (Throwable $failure) {
-                // Never break the dispatching (Payment/Order) module;
-                // eventual consistency is reconciled by the manual replay /
-                // audit trail once the failure cause is fixed.
-                log_message(
-                    'error',
-                    '[finance] settlement failed for order#{id}: {msg}',
-                    ['id' => $orderId, 'msg' => $failure->getMessage()],
-                );
-            }
-        };
-
-        $refundHandler = static function (DomainEvent $event): void {
-            $payload      = $event->payload();
-            $refundRef    = (string) ($payload['refund_ref'] ?? '');
-            $orderId      = (int) ($payload['order_id'] ?? 0);
-            $amountMinor  = (int) ($payload['amount_minor'] ?? 0);
-            $currency     = (string) ($payload['currency'] ?? '');
-
-            if ($refundRef === '' || $orderId <= 0 || $amountMinor <= 0 || $currency === '') {
-                log_message('error', '[finance] finance.refund_processed event without a complete payload (dropped).');
-
-                return;
-            }
-
-            try {
-                // Idempotent: an already-recorded adjustment per
-                // (refund_ref, 'refund_adjustment') returns 0 safely.
-                self::recordRefundAdjustment()->handle($refundRef, $orderId, $amountMinor, $currency);
-            } catch (Throwable $failure) {
-                // Never break the dispatching (Payment) module; replay
-                // guidance mirrors the settlement handler above.
-                log_message(
-                    'error',
-                    '[finance] refund adjustment failed for {ref}: {msg}',
-                    ['ref' => $refundRef, 'msg' => $failure->getMessage()],
-                );
-            }
-        };
+        $refundHandler = new RefundAdjustmentSubscriber(
+            static fn (): object => self::recordRefundAdjustment(),
+        );
 
         service('eventDispatcher')->subscribe('order.paid', $settlementHandler);
         service('eventDispatcher')->subscribe('finance.refund_processed', $refundHandler);

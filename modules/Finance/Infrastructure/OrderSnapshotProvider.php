@@ -40,9 +40,10 @@ final class OrderSnapshotProvider
 
     /**
      * True when the Order module's services registrar is installed. The
-     * 'order.paid' subscription catches Throwable and logs, so a missing
-     * Order module degrades to logged no-op settlement, while the manual
-     * retry surfaces the reason directly.
+     * 'order.paid' subscriber PROPAGATES failures to the outbox drain's
+     * bounded retry (FIN-CP02/F02), so a missing Order module surfaces as
+     * a retried-then-failed outbox row (last_error), while the manual
+     * replay surfaces the reason directly.
      */
     public static function orderModuleInstalled(): bool
     {
