@@ -68,18 +68,18 @@ final class RefundAdjustmentSubscriberTest extends TestCase
     }
 
     /**
-     * @return array<string, array<string, int|string>>
+     * @return array<string, list<array<string, int|string>>>
      */
-    public function incompletePayloadProvider(): array
+    public static function incompletePayloadProvider(): array
     {
         $complete = self::COMPLETE_PAYLOAD;
 
         return [
-            'no refund_ref'   => ['refund_ref' => '', 'order_id' => 42, 'amount_minor' => 1500, 'currency' => 'IDR'],
-            'no order_id'     => array_merge($complete, ['order_id' => 0]),
-            'no amount'      => array_merge($complete, ['amount_minor' => 0]),
-            'no currency'    => array_merge($complete, ['currency' => '']),
-            'empty payload'  => [],
+            'no refund_ref'  => [['refund_ref' => '', 'order_id' => 42, 'amount_minor' => 1500, 'currency' => 'IDR']],
+            'no order_id'    => [array_merge($complete, ['order_id' => 0])],
+            'no amount'      => [array_merge($complete, ['amount_minor' => 0])],
+            'no currency'    => [array_merge($complete, ['currency' => ''])],
+            'empty payload'  => [[]],
         ];
     }
 
