@@ -213,7 +213,12 @@ final class FinancialScaleMeasurementTest extends MysqlConcurrencyTestCase
     }
 
     // ----------------------------------------------------------------
-    // (2b) Webhook replay contention — 20 duplicate deliveries
+    // (2b) Webhook replay contention — 20 duplicate deliveries.
+    // The invariant under contention: the persisted side-effect set
+    // (one webhook row / one verified transaction / one markPaid) and
+    // success-family answers from every worker; the processed-vs-duplicate
+    // label split is recorded, not asserted (see the CI-feedback note at
+    // the assertions).
     // ----------------------------------------------------------------
 
     public function testDuplicateWebhookReplayContentionAt20Workers(): void
@@ -252,8 +257,21 @@ final class FinancialScaleMeasurementTest extends MysqlConcurrencyTestCase
         $processed = array_filter($outcomes, static fn (array $o): bool => ($o['processed'] ?? false) === true);
         $duplicate = array_filter($outcomes, static fn (array $o): bool => ($o['duplicate'] ?? false) === true);
 
-        $this->assertCount(1, $processed, 'Exactly one delivery processed the event.');
-        $this->assertCount(19, $duplicate, 'The other 19 deliveries answer duplicate.');
+        // CI-feedback (run 51790961103, 2026-12-25): the outcome-label SPLIT
+        // is timing-dependent by design, never an invariant. A duplicate
+        // delivery that resumes the undispositioned intake row and races
+        // the winner into the settlement protocol answers processed WITH
+        // disposition only — ProcessWebhook's documented "effect already in
+        // place" arms (the already-verified precheck + the ALREADY_SETTLED
+        // disposition-only arm) — while later deliveries land duplicate.
+        // What IS invariant: every worker answers a success-family label
+        // (never an error), at least one carried the business effect, and
+        // the persisted side-effect set below is exactly one of each —
+        // the same §6 rule the S-profile lesson codified: record the split,
+        // assert the effect counts.
+        $this->assertCount(20, $outcomes, 'Every delivery answered an outcome line.');
+        $this->assertSame(20, count($processed) + count($duplicate), 'Every delivery is success-family: processed (effect or disposition-only) or duplicate — never a 5xx/error.');
+        $this->assertGreaterThanOrEqual(1, count($processed), 'At least one delivery carried the business effect.');
 
         // The persisted side-effect counts: one webhook row, one verified
         // transaction, one order, one markPaid history — no duplicates.
@@ -267,8 +285,8 @@ final class FinancialScaleMeasurementTest extends MysqlConcurrencyTestCase
         error_log('[FIN-CP02-scale] ' . json_encode([
             'profile'      => 'webhook-replay-20w',
             'workers'      => 20,
-            'processed'    => 1,
-            'duplicate'    => 19,
+            'processed'    => count($processed),
+            'duplicate'    => count($duplicate),
             'wall_p50_ms'  => $stats['p50'],
             'wall_p95_ms'  => $stats['p95'],
             'wall_p99_ms'  => $stats['p99'],

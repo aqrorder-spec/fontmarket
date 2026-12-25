@@ -140,7 +140,7 @@ Honest reading notes: (a) the S3 profile concentrates 100k entries on a SINGLE c
 
 Over-reservation never occurred at any profile (Σ active reservations == payable in all runs; the serialized availability boundary holds under 50-way contention).
 
-**Duplicate-webhook replay (20 workers, same event id):** exactly 1 processed + 19 duplicates; exactly one webhook row / one verified transaction / one markPaid history / order paid once; wall p50 932 ms / p95 1385 ms / p99 1385 ms.
+**Duplicate-webhook replay (20 workers, same event id):** exactly 1 processed + 19 duplicates (this run's split — the label split is timing-dependent by design: a resumed duplicate racing the winner answers processed-with-disposition-only; the INVARIANT is the side-effect set below, which the lane asserts); exactly one webhook row / one verified transaction / one markPaid history / order paid once; wall p50 932 ms / p95 1385 ms / p99 1385 ms. [2026-12-25 addendum, CI-feedback run 51790961103: the 1/19 split is recorded measurement, never an asserted SLO — the lane now asserts the effect counts and records the observed split.]
 
 **Not measured in this lane (recorded, never guessed):** peak worker memory, deadlock counters, lock-wait-time internals, outbox/reconciliation backlog under load. Thresholds: none set — owner decision after review, per §6.
 
