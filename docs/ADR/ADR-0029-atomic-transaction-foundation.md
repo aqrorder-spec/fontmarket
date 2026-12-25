@@ -1,6 +1,6 @@
 # ADR-0029 — Atomic & transaction foundation (audit wave 3)
 
-- **Status:** ACCEPTED (2026-12-23, audit `a9d1743c` remediation — TXN-001, PAY-001..003, PAY-006, CHK-001, ORD-001, FIN-001/003, OUT-001, CRT-001, AUTH-001, DEL-001, MKT-001, CART-001)
+- **Status:** ACCEPTED (2026-12-23, audit `a9d1743c` remediation — TXN-001, PAY-001..003, PAY-006, CHK-001, ORD-001, FIN-001/003, OUT-001, CRT-001, AUTH-001, DEL-001, MKT-001, CART-001). Wording amended 2026-12-26 (FIN-CP02/F08 corrections to Decisions 3 & 4 — see the dated amendment notes).
 - **Context:** the production-readiness audit's wave 3: the money-critical commands
   committed with unchecked `transCommit()` returns (a silently-failed statement was
   COMMITTED — the "3-state" discipline existed only in `SettlePaymentSucceeded`),
@@ -33,8 +33,14 @@
 3. **PAY-002 — the cumulative-refund bound is a reservation model + a namespaced
    anchor.** `refundedTotalMinorFor()` sums every NON-rejected refund of the verified
    transaction (a requested refund RESERVES the money until explicitly rejected);
-   both refund writers (`ProcessRefund`, the refund_processed webhook lane) bound the
-   new refund against the unrefunded remainder. Schema: `refunds.provider`
+   `ProcessRefund` — its sole production caller — bounds each NEW refund against the
+   unrefunded remainder. *(FIN-CP02/F08 correction, 2026-12-26: the original wording
+   said "both refund writers (`ProcessRefund`, the refund_processed webhook lane)
+   bound the new refund against the unrefunded remainder" — drift: the webhook refund
+   lane never opens a NEW reservation, it only converges an existing OPEN one
+   through the exact-identity ladder, so the cumulative bound lives in `ProcessRefund`
+   alone. The invariant itself holds — no new reservation, no over-refund path.)*
+   Schema: `refunds.provider`
    (backfilled from the parent transaction — the ADR-0028 namespacing pattern) +
    composite UNIQUE `(provider, provider_refund_id)` — the physical double-refund
    backstop and the webhook movement-replay anchor (`findByProviderRefundId`).
@@ -46,7 +52,14 @@
    failed/refund lanes take the webhook-row lock (`lockForUpdate` seam) and re-check
    the disposition under it — the audit's exact "second request re-reads the first
    row and still dispatches" race closes. The refund lane resolves movement replays
-   through the composite anchor BEFORE the bound check.
+   through the composite anchor BEFORE the exact-identity correlation ladder
+   and the finalizer's guarded transition. *(FIN-CP02/F08 correction, 2026-12-26:
+   the original wording said "BEFORE the bound check" — drift: the webhook refund
+   lane contains no bound check at all; a movement replay resolves through the
+   composite anchor (`findByProviderRefundId`) into the recorded-only/no-effect
+   arm, and the finalizer's exact-identity agreement (expected amount/currency/
+   capture against the OPEN row) is the lane's guard. The cumulative cap stays in
+   `ProcessRefund`.)*
 5. **Conditional state transitions (compare-and-set).** `updateStatus` on checkout
    sessions, orders, payout requests (+ `CreatorApplicationRepository::update` with
    `$expectedStatus`) carries the expected source status in the WHERE and reports

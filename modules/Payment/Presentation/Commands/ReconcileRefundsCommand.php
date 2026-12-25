@@ -7,6 +7,7 @@ namespace Modules\Payment\Presentation\Commands;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 use Modules\Payment\Application\Commands\ReconcileRefunds;
+use Modules\Payment\Application\Commands\ReconcileRefundsExitCode;
 use Modules\Payment\Config\Services as PaymentServices;
 
 /**
@@ -24,6 +25,16 @@ use Modules\Payment\Config\Services as PaymentServices;
  * Idempotent and safe to re-run; intended cadence is an owner decision
  * (this module never edits app/Config/Tasks.php — the exact opt-in
  * schedule is documented in ADR-0034).
+ *
+ * Exit-code contract (FIN-CP02/F10 — the ops decision resolved: a
+ * manual-review backlog is operator attention, not success):
+ *   0 — clean scan AND an EMPTY manual-reconciliation worklist (the
+ *       only exit exit-code-based scheduling may treat as success);
+ *   1 — scan transport/lookup failures (the pre-existing semantics;
+ *       precedence over the backlog signal);
+ *   2 — clean scan but OPEN manual-reconciliation cases exist — the
+ *       durable operator worklist is non-empty and a scheduler must
+ *       be able to see it (see ReconcileRefundsExitCode).
  *
  * @covers PAY-007 P1-RF-02
  */
@@ -55,6 +66,12 @@ final class ReconcileRefundsCommand extends BaseCommand
 
         $result = PaymentServices::reconcileRefunds()->reconcile($limit, $dryRun);
 
+        // The open manual cases are the operator worklist — fetched FIRST
+        // so the summary color and the exit code key on the SAME clean-vs-
+        // attention decision (the durable backlog across runs, not this
+        // scan's manualReviewHeld count alone).
+        $cases = PaymentServices::refundRecoveryCaseRepository()->listOpen(100);
+
         CLI::write(sprintf(
             'payment:reconcile-refunds%s — %d scanned, %d retryable, %d lookup-confirmed, %d resolved, %d pending-held, %d manually-held, %d already-closed, %d failed.',
             $dryRun ? ' (dry-run)' : '',
@@ -66,10 +83,7 @@ final class ReconcileRefundsCommand extends BaseCommand
             $result->manualReviewHeld,
             $result->alreadyClosed,
             $result->failed,
-        ), $result->failed === 0 && $result->manualReviewHeld === 0 ? 'green' : 'yellow');
-
-        // The open manual cases are the operator worklist.
-        $cases = PaymentServices::refundRecoveryCaseRepository()->listOpen(100);
+        ), $result->failed === 0 && $cases === [] ? 'green' : 'yellow');
 
         if ($cases !== []) {
             CLI::write(sprintf('payment:reconcile-refunds — %d open manual-reconciliation case(s):', count($cases)));
@@ -91,6 +105,9 @@ final class ReconcileRefundsCommand extends BaseCommand
             CLI::write('  Resolve with: spark payment:resolve-refund <refundRef> --decision=processed|rejected --evidence=<reference> --by <operatorUserId>', 'dark_gray');
         }
 
-        return $result->failed === 0 ? 0 : 1;
+        // FIN-CP02/F10: the exit-code contract lives in the Application
+        // mapper — 0 clean, 1 scan failures (unchanged), 2 manual-review
+        // backlog (the operator attention a scheduler must see).
+        return ReconcileRefundsExitCode::resolve($result->failed, count($cases));
     }
 }
