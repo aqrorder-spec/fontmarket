@@ -25,6 +25,12 @@ use Modules\Asset\Domain\ValueObjects\ScanSubject;
  *     completed, so the upload stays quarantined in the scanning stage;
  *     nothing is ever marked passed by default. Scanning is NEVER
  *     silently skipped when the engine is unavailable;
+ *   - a READ ERROR on the staged bytes (fread === false — distinct from
+ *     the normal EOF empty string) fails closed BEFORE the zero-length
+ *     terminator is sent: an incomplete stream can never receive a
+ *     clean verdict for bytes that were never scanned (HARN-04); every
+ *     wire frame is written COMPLETELY — a short fwrite is retried, a
+ *     dead write fails closed;
  *   - "stream: OK" is the ONLY clean verdict (exact match);
  *   - a FOUND verdict -> ScanVerdict::REJECTED with the signature name
  *     (drives scanning -> rejected; the version can never become
@@ -163,26 +169,65 @@ final class ClamdAssetScanner implements AssetScannerInterface
         return $connection;
     }
 
-    /** @param resource $connection */
+    /**
+     * Stream the ENTIRE staged file as length-prefixed chunks.
+     *
+     * fread's return values are DISCRIMINATED (HARN-04): '' is the
+     * normal end-of-file; false is a READ ERROR. The old loop treated
+     * both as loop-exit and then sent the zero-length terminator — a
+     * partial stream that clamd happened to verdict OK became PASSED.
+     * Now a read error fails closed BEFORE the terminator: the
+     * complete bytes were never sent, so no clean verdict is possible.
+     *
+     * Every frame (command, chunk, terminator) is written COMPLETELY:
+     * a short fwrite is retried until the frame is fully sent; a false
+     * or zero-length write fails closed.
+     *
+     * @param resource $connection
+     * @param resource $fileHandle
+     */
     private function streamFile($connection, $fileHandle): void
     {
-        $written = @fwrite($connection, self::INSTREAM_COMMAND);
+        $this->writeEntireFrame($connection, self::INSTREAM_COMMAND);
 
-        if ($written === false) {
-            throw ScannerUnavailable::unreachable('failed to send the INSTREAM command');
-        }
+        while (true) {
+            $chunk = fread($fileHandle, self::CHUNK_SIZE);
 
-        while (($chunk = fread($fileHandle, self::CHUNK_SIZE)) !== false && $chunk !== '') {
-            $frame = pack('N', strlen($chunk)) . $chunk;
-
-            if (@fwrite($connection, $frame) === false) {
-                throw ScannerUnavailable::unreachable('failed to stream scan bytes');
+            if ($chunk === false) {
+                throw ScannerUnavailable::unreachable('staging file read failed mid-stream — the complete bytes were never sent');
             }
+
+            if ($chunk === '') {
+                break; // normal EOF
+            }
+
+            $this->writeEntireFrame($connection, pack('N', strlen($chunk)) . $chunk);
         }
 
-        // Zero-length chunk terminates the stream.
-        if (@fwrite($connection, pack('N', 0)) === false) {
-            throw ScannerUnavailable::unreachable('failed to terminate the scan stream');
+        // Zero-length chunk terminates the stream — only reached when
+        // the WHOLE file was streamed.
+        $this->writeEntireFrame($connection, pack('N', 0));
+    }
+
+    /**
+     * Write the full frame or fail closed: a short fwrite is a partial
+     * send (retry the remainder); a dead write is an unavailable engine.
+     *
+     * @param resource $connection
+     */
+    private function writeEntireFrame($connection, string $frame): void
+    {
+        $sent  = 0;
+        $total = strlen($frame);
+
+        while ($sent < $total) {
+            $written = @fwrite($connection, substr($frame, $sent));
+
+            if ($written === false || $written === 0) {
+                throw ScannerUnavailable::unreachable('failed to stream scan bytes to clamd (partial send)');
+            }
+
+            $sent += $written;
         }
     }
 

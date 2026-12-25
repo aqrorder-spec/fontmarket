@@ -224,6 +224,76 @@ final class ClamdAssetScannerTest extends TestCase
         @unlink((string) realpath(__DIR__ . '/../../../_support/Asset/' . $port . '.received'));
     }
 
+    /**
+     * HARN-04 (P1, the security remediation): a mid-stream READ ERROR
+     * (fread === false — distinct from the normal EOF '') on the staged
+     * bytes must fail closed BEFORE the zero-length terminator: the
+     * complete bytes were never sent, so no clean verdict may be
+     * returned. The fake clamd is in 'ok' mode — it WOULD verdict OK
+     * for whatever it received — which is exactly the false-clean
+     * condition the old loop produced (the red state).
+     */
+    public function testAMidStreamReadErrorFailsClosedNeverPassed(): void
+    {
+        $port = self::freePort();
+        $this->fakeClamd($port, 'ok');
+
+        try {
+            $this->scanner($port)->scan(self::failReadSubject());
+
+            self::fail('a mid-stream read error must fail closed — never a clean verdict for bytes that were never scanned');
+        } catch (ScannerUnavailable $unavailable) {
+            self::assertStringContainsString('read failed mid-stream', $unavailable->getMessage());
+            self::assertStringContainsString('scan NOT completed', $unavailable->getMessage());
+        }
+    }
+
+    /**
+     * HARN-04 evidence lane: the wire carried exactly the first partial
+     * chunk and the zero-length terminator NEVER fired — the fake
+     * server's recorded payload proves the incomplete stream (a
+     * complete stream would equal the full 64 KiB stat'ed size).
+     */
+    public function testAMidStreamReadErrorStreamsOnlyThePartialBytesNeverTheTerminator(): void
+    {
+        $port = self::freePort();
+        $this->fakeClamd($port, 'ok');
+
+        try {
+            $this->scanner($port)->scan(self::failReadSubject());
+
+            self::fail('a mid-stream read error must fail closed');
+        } catch (ScannerUnavailable) {
+            // the fail-closed lane above asserts the message
+        }
+
+        $receivedPath = __DIR__ . '/../../../_support/Asset/' . $port . '.received';
+
+        // The server writes .received after it sees the client's EOF —
+        // poll briefly (the client's socket closes on exception unwind).
+        $deadline = microtime(true) + 10;
+
+        while (microtime(true) < $deadline) {
+            clearstatcache();
+
+            if (is_file($receivedPath)) {
+                break;
+            }
+
+            usleep(50000);
+        }
+
+        self::assertFileExists($receivedPath, 'the fake clamd must record the streamed bytes');
+
+        // Exactly the first partial chunk (4096 'a's) — never the whole
+        // 65536-byte file, and no terminator-induced extra data.
+        self::assertSame(
+            str_repeat('a', 4096),
+            (string) file_get_contents($receivedPath),
+            'only the partial chunk ever reached clamd — the terminator was never sent',
+        );
+    }
+
     public function testMissingStagingFileFailsClosedBeforeAnyConnection(): void
     {
         $subject = new ScanSubject(
@@ -248,5 +318,102 @@ final class ClamdAssetScannerTest extends TestCase
             unixSocket: '/nonexistent/clamd.ctl',
             timeoutSeconds: $timeout,
         );
+    }
+
+    /**
+     * A ScanSubject over the `failread://` wrapper: is_file() passes via
+     * url_stat, fopen() opens via the wrapper, and fread() returns one
+     * partial chunk then FALSE — a read ERROR, not EOF. Deterministic
+     * by construction on PHP 8.4 (the wrapper's stream_read returning
+     * false propagates as fread() === false — the php-src path
+     * userspace.c IS_FALSE → -1 → read_to_str → NULL → RETURN_FALSE,
+     * verified against the php-src sources; not a timing-dependent
+     * assertion).
+     */
+    private static function failReadSubject(): ScanSubject
+    {
+        self::registerFailReadStream();
+
+        return new ScanSubject(
+            stagingPath: 'failread://staging/object.bin',
+            objectKey: 'quarantine/2Nn7wZscZ4kxJ2CcBMV3JK.bin',
+            checksumSha256: null,
+            sizeBytes: 65536,
+            contentType: 'application/octet-stream',
+        );
+    }
+
+    private static function registerFailReadStream(): void
+    {
+        if (! in_array('failread', stream_get_wrappers(), true)) {
+            stream_wrapper_register('failread', FailReadStreamWrapper::class);
+        }
+    }
+}
+
+/**
+ * Stream wrapper for the HARN-04 mid-stream read-error lanes: the
+ * first fread() returns a 4096-byte chunk; the second returns FALSE —
+ * a READ ERROR, distinct from EOF ('') at exactly the seam the adapter
+ * must discriminate. Test infrastructure only; never registered in
+ * production bindings.
+ */
+final class FailReadStreamWrapper
+{
+    public $context;
+
+    private int $reads = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_read(int $count): string|false
+    {
+        $this->reads++;
+
+        if ($this->reads === 1) {
+            return str_repeat('a', min($count, 4096));
+        }
+
+        return false; // READ ERROR — not EOF
+    }
+
+    public function stream_eof(): bool
+    {
+        return $this->reads >= 2;
+    }
+
+    /** @return array<string, int>|false */
+    public function stream_stat()
+    {
+        return self::fakeStat();
+    }
+
+    /** @return array<string, int>|false */
+    public function url_stat(string $path, int $flags)
+    {
+        return self::fakeStat();
+    }
+
+    /** @return array<string, int> */
+    private static function fakeStat(): array
+    {
+        return [
+            'dev'     => 0,
+            'ino'     => 0,
+            'mode'   => 0100644, // a regular file — is_file() passes
+            'nlink'  => 1,
+            'uid'    => 0,
+            'gid'    => 0,
+            'rdev'   => 0,
+            'size'   => 65536,
+            'atime'  => 0,
+            'mtime'  => 0,
+            'ctime'  => 0,
+            'blksize' => 4096,
+            'blocks' => 128,
+        ];
     }
 }
