@@ -52,3 +52,14 @@ F14 (the T-account model itself stays the documented owner decision — the guar
 ## 6. Evidence plan + honesty notes
 
 Local php lane unavailable in this sandbox (F01/F02 precedent): red states argued in §3, CI is the batch's sole executor. Push at batch completion, monitor CI to GREEN, record run ids in the ledger rows. No new scale lane: the guard is O(entries) integer arithmetic before the append — no measurable latency claim beyond that statement.
+
+---
+
+## 7. CI-feedback correction (run 51810263234 @ 319ac33 — the guard fired on CI for real)
+
+The guard's first CI exposure produced exactly the evidence a defense-in-depth seam should:
+
+1. **FinanceRepositoryTest (2 errors — the guard correctly REJECTED the fixtures):** the read-path aggregation fixture (`appendLedgerFixture`) booked a CREATOR-ONLY batch (credit gross + debit fee/refund/payout, NO platform mirror, NO payable leg) — an unbalanced caller by the law. Fix: the fixture now books the legal settlement shape (creator legs + the platform mirror + the payable credit); the aggregation numbers are IDENTICAL because `netMinorForCreator`/`totalsForPeriod` filter `owner_type='creator'` — the platform legs are invisible to the read paths under test.
+2. **Two of the batch's OWN unit tests were mathematically over-claiming (2 failures):** `testAMisSizedPayableCreditIsRejected` and `testAMisSizedSubsidyLegIsRejected` asserted rejections that the law CANNOT make — the law is a NECESSITY per batch, and a mis-sized payable (2701 for a 2700 claim) or subsidy (451 for 450) merely shifts the imbalance onto itself and still balances; catching mis-sized money needs the ORDER context (the buyer-cash equation), which is the reconciliation oracle's job, not the append seam's. Fix: both cases became DOCUMENTED-BOUNDARY tests (assert the non-throw + the explanation), the service docblock states the boundary, and a genuinely-rejected case was added (`testASpuriousUncancelledDebitIsRejected` — a stray uncancelled payout debit on a settlement batch).
+
+The corrections are part of the batch's honest history: the guard's scope is exactly "dropped mirror legs / spurious uncancelled legs / cross-currency entries / garbage batches"; mis-sized payable/subsidy stays oracle-side (the buyer-cash equation over the order context).

@@ -37,6 +37,15 @@ use RuntimeException;
  * cross-currency batches are a hard defect (FIN-INV-11's canonical
  * single-currency ledger; the writers are single-currency by design).
  *
+ * BOUNDARY (documented, the CI-feedback correction): the law is a
+ * NECESSARY condition per batch — a MIS-SIZED payable or subsidy leg
+ * merely shifts the imbalance onto itself and still balances; catching
+ * mis-sized money requires the ORDER context (the buyer-cash equation
+ * payable credits − promotion_expense debits == captured total), which
+ * is the reconciliation oracle's job (FinancialReconciliationInvariant
+ * Test), not the append seam's. What the seam DOES catch: dropped
+ * mirror legs, spurious uncancelled legs, cross-currency entries.
+ *
  * @covers FIN-002 FIN-INV-04
  */
 final class LedgerBatchConservation

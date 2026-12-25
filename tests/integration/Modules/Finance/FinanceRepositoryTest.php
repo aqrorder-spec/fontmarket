@@ -347,19 +347,30 @@ final class FinanceRepositoryTest extends TestCase
         );
         $transactions = new DatabaseLedgerTransactionRepository(new LedgerTransactionModel(), new LedgerEntryModel(), $this->clock);
 
-        $creator = $accounts->findOrCreateCreatorAccount(self::CREATOR_ID, 'USD');
+        $creator  = $accounts->findOrCreateCreatorAccount(self::CREATOR_ID, 'USD');
+        $platform = $accounts->findOrCreatePlatformAccount('USD');
 
+        // FIN-CP02/F03: the append seam's conservation guard now rejects
+        // unbalanced batches — the fixture books the LEGAL settlement
+        // shape (creator legs + the platform mirror + the payable leg), so
+        // the aggregation numbers stay identical (the read paths filter
+        // owner_type='creator', the platform legs are invisible to them).
         $entries = [
             LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::GROSS_SALES, $gross, 'USD'),
             LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PLATFORM_FEE, $fee, 'USD'),
+            LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::GROSS_SALES, $gross, 'USD'),
+            LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PLATFORM_FEE, $fee, 'USD'),
+            LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, $gross - $fee, 'USD'),
         ];
 
         if ($refund > 0) {
             $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::REFUND, $refund, 'USD');
+            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::REFUND, $refund, 'USD');
         }
 
         if ($payout > 0) {
             $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PAYOUT, $payout, 'USD');
+            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PAYOUT, $payout, 'USD');
         }
 
         $transactions->appendTransaction(

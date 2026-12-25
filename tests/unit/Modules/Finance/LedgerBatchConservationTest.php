@@ -141,11 +141,13 @@ final class LedgerBatchConservationTest extends TestCase
         LedgerBatchConservation::assertBalanced($this->transaction(), $legs);
     }
 
-    public function testAMisSizedPayableCreditIsRejected(): void
+    public function testASpuriousUncancelledDebitIsRejected(): void
     {
-        // The payable credit is 2701 — one minor unit off.
-        $legs = $this->settlementLegs(1, 2, 3000, 300, 0);
-        $legs[4] = LedgerEntry::new(2, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, 2701, 'USD');
+        // A settlement batch carrying an EXTRA debit leg that mirrors
+        // nothing (a stray payout debit) — the imbalance stops being
+        // carried by the payable/subsidy legs.
+        $legs   = $this->settlementLegs(1, 2, 3000, 300, 0);
+        $legs[] = LedgerEntry::new(2, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PAYOUT, 100, 'USD');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('conservation law is violated');
@@ -153,16 +155,37 @@ final class LedgerBatchConservationTest extends TestCase
         LedgerBatchConservation::assertBalanced($this->transaction(), $legs);
     }
 
-    public function testAMisSizedSubsidyLegIsRejected(): void
+    public function testAMisSizedPayableCreditSelfBalancesAndStaysTheOraclesJob(): void
     {
-        // The subsidy debit is 451, the discount was 450.
+        // The guard's documented boundary (plan §7, the CI-feedback
+        // correction): the conservation law is a NECESSARY condition per
+        // batch — a mis-sized payable (2701 for a 2700 claim) merely
+        // shifts the imbalance onto itself and still balances; catching
+        // it needs the ORDER context (the buyer-cash equation
+        // payable credits − promo debits == captured total), which is the
+        // reconciliation oracle's job (FinancialReconciliationInvariantTest),
+        // not the append seam's.
+        $legs = $this->settlementLegs(1, 2, 3000, 300, 0);
+        $legs[4] = LedgerEntry::new(2, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, 2701, 'USD');
+
+        // Does NOT throw — by the necessary-condition math.
+        LedgerBatchConservation::assertBalanced($this->transaction(), $legs);
+
+        $this->expectNotToPerformAssertions();
+    }
+
+    public function testAMisSizedSubsidyLegSelfBalancesAndStaysTheOraclesJob(): void
+    {
+        // Same boundary: a mis-sized subsidy debit (451 for a 450
+        // discount) self-balances per batch; the buyer-cash oracle
+        // catches it over the order's captured total.
         $legs = $this->settlementLegs(1, 2, 4500, 0, 450);
         $legs[5] = LedgerEntry::new(2, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PROMOTION_EXPENSE, 451, 'USD');
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('conservation law is violated');
-
+        // Does NOT throw.
         LedgerBatchConservation::assertBalanced($this->transaction(), $legs);
+
+        $this->expectNotToPerformAssertions();
     }
 
     public function testACrossCurrencyEntryIsRejectedAsAHardDefect(): void
