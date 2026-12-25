@@ -257,18 +257,20 @@ final class HarnessTargetIsolation
             return null;
         }
 
-        if (preg_match('#^\[(?P<host>[^\]]+)\](?::(?P<port>\d+))?$#', $value, $bracketed) === 1) {
+        if (preg_match('#^\[(?P<host>[^\]]+)\](?::(?P<port>\d+))?$#', $value, $bracketed, PREG_UNMATCHED_AS_NULL) === 1) {
             return [
                 'host' => strtolower($bracketed['host']),
-                // an unmatched optional group is '' (never unset) — discriminate on that
-                'port' => $bracketed['port'] !== '' ? (int) $bracketed['port'] : null,
+                // PREG_UNMATCHED_AS_NULL: an unmatched optional group is NULL,
+                // never a silently-absent key (the CI-feedback lesson — an
+                // absent 'port' key was a runtime warning/ErrorException)
+                'port' => $bracketed['port'] === null ? null : (int) $bracketed['port'],
             ];
         }
 
-        if (preg_match('#^(?P<host>[^\s:/]+)(?::(?P<port>\d+))?$#', $value, $plain) === 1) {
+        if (preg_match('#^(?P<host>[^\s:/]+)(?::(?P<port>\d+))?$#', $value, $plain, PREG_UNMATCHED_AS_NULL) === 1) {
             return [
                 'host' => strtolower($plain['host']),
-                'port' => $plain['port'] !== '' ? (int) $plain['port'] : null,
+                'port' => $plain['port'] === null ? null : (int) $plain['port'],
             ];
         }
 
