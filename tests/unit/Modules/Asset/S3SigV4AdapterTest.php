@@ -66,6 +66,136 @@ final class S3SigV4AdapterTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // HARN-08: the canonical bare host[:port] endpoint contract
+    // (fail-closed construction + the exact effective transport URL)
+    // ----------------------------------------------------------------
+
+    /**
+     * The HARN-08 lane: a scheme-prefixed endpoint would make the
+     * adapter build scheme://scheme://host — the URL host becomes the
+     * SCHEME token, not the target. Construction fails closed and the
+     * transport NEVER sees a request.
+     */
+    public function testASchemePrefixedEndpointFailsClosedAtConstruction(): void
+    {
+        foreach (['http://127.0.0.1:9100', 'https://127.0.0.1:9100', 'ftp://example.com'] as $endpoint) {
+            $transport = new S3FakeTransport();
+
+            try {
+                new S3SigV4Adapter(
+                    'example-bucket',
+                    'us-east-1',
+                    self::signer(),
+                    $transport,
+                    $endpoint,
+                );
+
+                self::fail(sprintf('endpoint "%s" must fail closed at construction (HARN-08)', $endpoint));
+            } catch (StorageAdapterException $exception) {
+                self::assertStringContainsString('canonical bare host[:port]', $exception->getMessage());
+                self::assertStringContainsString($endpoint, $exception->getMessage());
+            }
+
+            self::assertSame([], $transport->requests(), 'no request is ever sent to a non-canonical endpoint target');
+        }
+    }
+
+    /** Path/query/fragment/userinfo/whitespace endpoint forms fail closed at construction too. */
+    public function testNonCanonicalEndpointFormsFailClosedAtConstruction(): void
+    {
+        foreach ([
+            '127.0.0.1:9100/path',
+            '127.0.0.1:9100?query=1',
+            '127.0.0.1:9100#fragment',
+            'user:pass@127.0.0.1:9100',
+            '127.0.0.1 :9100',
+        ] as $endpoint) {
+            $transport = new S3FakeTransport();
+
+            try {
+                new S3SigV4Adapter(
+                    'example-bucket',
+                    'us-east-1',
+                    self::signer(),
+                    $transport,
+                    $endpoint,
+                );
+
+                self::fail(sprintf('endpoint "%s" must fail closed at construction (HARN-08)', $endpoint));
+            } catch (StorageAdapterException $exception) {
+                self::assertStringContainsString('canonical bare host[:port]', $exception->getMessage());
+            }
+
+            self::assertSame([], $transport->requests());
+        }
+    }
+
+    /**
+     * The HARN-08 ACCEPTANCE lane: with the documented local harness
+     * endpoint (`127.0.0.1:9100`, path-style, plain HTTP), the EXACT
+     * effective transport URL the adapter builds carries the loopback
+     * host and the harness port — proven on the captured request and
+     * decomposed with parse_url, so the URL host is never a scheme
+     * token or anything but 127.0.0.1:9100.
+     */
+    public function testTheEffectiveTransportUrlCarriesTheLoopbackHostAndPortForTheLocalHarnessEndpoint(): void
+    {
+        $adapter = new S3SigV4Adapter(
+            'fontmarket-harness',
+            'us-east-1',
+            self::signer(),
+            $this->transport,
+            '127.0.0.1:9100',
+            true,  // path-style (the documented MinIO posture)
+            false, // useHttps=false — asset.s3.useHttp=true
+        );
+
+        $this->transport->queueResponse(200);
+
+        $adapter->put('assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip', 'bytes', 'text/plain');
+
+        $request = $this->transport->requests()[0];
+
+        // The exact URL, as one string:
+        self::assertSame('http://127.0.0.1:9100/fontmarket-harness/assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip', $request['url']);
+        self::assertSame('127.0.0.1:9100', $request['headers']['host']);
+
+        // ...and decomposed — the effective host/port identity:
+        $parts = parse_url($request['url']);
+
+        self::assertIsArray($parts);
+        self::assertSame('http', $parts['scheme']);
+        self::assertSame('127.0.0.1', $parts['host'], 'the effective URL host IS the loopback (never a scheme token)');
+        self::assertSame(9100, $parts['port'], 'the effective URL port IS the harness MinIO port');
+        self::assertSame('/fontmarket-harness/assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip', $parts['path']);
+    }
+
+    /** A canonical bare regional endpoint still constructs and reaches the transport. */
+    public function testACanonicalBareRegionalEndpointStillConstructs(): void
+    {
+        $adapter = new S3SigV4Adapter(
+            'example-bucket',
+            'us-east-1',
+            self::signer(),
+            $this->transport,
+            's3.us-east-1.amazonaws.com',
+        );
+
+        $this->transport->queueResponse(200);
+
+        $adapter->put('assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip', 'bytes', 'text/plain');
+
+        $url = $this->transport->requests()[0]['url'];
+
+        self::assertSame('https://example-bucket.s3.us-east-1.amazonaws.com/assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip', $url);
+    }
+
+    private static function signer(): S3SigV4Signer
+    {
+        return new S3SigV4Signer('AKIDEXAMPLE', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'us-east-1');
+    }
+
+    // ----------------------------------------------------------------
     // put / get / exists / delete / copy contracts
     // ----------------------------------------------------------------
 

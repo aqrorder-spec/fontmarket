@@ -18,7 +18,15 @@ namespace Modules\Asset\Infrastructure\Adapters\Storage;
  *   - asset.s3.accessKeyId   (mandatory, secret)
  *   - asset.s3.secretAccessKey (mandatory, secret)
  *   - asset.s3.endpoint      (optional host override, e.g. a regional
- *                              endpoint or an S3-compatible gateway)
+ *                              endpoint or an S3-compatible gateway;
+ *                              CANONICAL BARE host[:port] ONLY — no
+ *                              scheme/path/query/fragment/userinfo/
+ *                              whitespace: the adapter prefixes its own
+ *                              scheme onto this raw host string, so a
+ *                              scheme-prefixed value would make the URL
+ *                              host the SCHEME token, not the target
+ *                              (HARN-08 fail-closed: construction
+ *                              throws endpointNotCanonical))
  *   - asset.s3.pathStyle     (optional bool, default false = virtual-
  *                              hosted style)
  *   - asset.s3.useHttps      (optional bool, default true)
@@ -67,6 +75,18 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
             throw StorageAdapterException::configurationMissing(
                 'asset.s3.bucket / asset.s3.region are mandatory for the S3 adapter',
             );
+        }
+
+        // HARN-08: the endpoint is consumed as a RAW host string — the
+        // adapter prefixes its own scheme and builds scheme://host[:port]/uri,
+        // so anything but the canonical bare form would change the effective
+        // URL host (e.g. "http://127.0.0.1:9100" -> host token "http").
+        // Fail closed at construction: no request can ever be sent to a
+        // target the caller did not spell out canonically. The harness
+        // isolation gate (HarnessTargetIsolation) parses through the SAME
+        // S3Endpoint contract, so gate and transport can never disagree.
+        if ($this->endpointHost !== '' && S3Endpoint::parse($this->endpointHost) === null) {
+            throw StorageAdapterException::endpointNotCanonical($this->endpointHost);
         }
     }
 

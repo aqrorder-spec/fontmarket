@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Common\Harness;
 
+use Modules\Asset\Infrastructure\Adapters\Storage\S3Endpoint;
+
 /**
  * HARN-07: the fail-closed LOCAL-TARGET isolation gate for the harness
  * drills. `postureGate` (HARN-03) proved the SELECTION labels
@@ -11,10 +13,15 @@ namespace Common\Harness;
  * the drills may only ever execute against the DOCUMENTED local
  * harness services (runbook §1/§2 + deploy/local-harness compose):
  *
- *   S3     endpoint loopback:9100, path-style, plain HTTP, bucket
- *          exactly `fontmarket-harness` — an EMPTY endpoint is the
- *          adapter's AWS `s3.<region>.amazonaws.com` default and is
- *          REMOTE, therefore denied;
+ *   S3     endpoint CANONICAL BARE host:port loopback:9100, path-style,
+ *          plain HTTP, bucket exactly `fontmarket-harness` — parsed
+ *          through the ADAPTER'S OWN S3Endpoint contract (HARN-08: the
+ *          gate must judge the exact value the transport consumes,
+ *          never a normalized reinterpretation — a scheme/path/query/
+ *          fragment/userinfo/whitespace form is denied as not
+ *          canonical); an EMPTY endpoint is the adapter's AWS
+ *          s3.<region>.amazonaws.com default and is REMOTE, therefore
+ *          denied;
  *   clamd  TCP loopback:3310 (the documented harness target; an empty
  *          host is unix-socket mode, a different, undocumented target
  *          — denied; an empty port with a host set resolves to the
@@ -136,10 +143,13 @@ final class HarnessTargetIsolation
         if (trim($targets->s3Endpoint) === '') {
             $violations[] = 'asset.s3.endpoint is empty — S3SigV4Adapter falls back to the AWS s3.<region>.amazonaws.com default: a REMOTE target';
         } else {
-            $target = self::parseHostPort($targets->s3Endpoint);
+            $target = S3Endpoint::parse($targets->s3Endpoint);
 
             if ($target === null) {
-                $violations[] = sprintf('asset.s3.endpoint "%s" is not a parseable host:port target', $targets->s3Endpoint);
+                $violations[] = sprintf(
+                    'asset.s3.endpoint "%s" is not a canonical bare host[:port] target — scheme/path/query/fragment/userinfo/whitespace forms are rejected (the S3 adapter consumes the endpoint as a raw host string and prefixes its own scheme; HARN-08)',
+                    $targets->s3Endpoint,
+                );
             } else {
                 if (! in_array($target['host'], self::LOOPBACK_HOSTS, true)) {
                     $violations[] = sprintf('asset.s3.endpoint "%s" is not a loopback host (the local harness MinIO is 127.0.0.1:%d)', $targets->s3Endpoint, self::MINIO_S3_PORT);
@@ -228,52 +238,5 @@ final class HarnessTargetIsolation
         }
 
         return $violations;
-    }
-
-    /**
-     * Tolerant host:port parse of a drill endpoint: an explicit scheme
-     * prefix (and any path/query fragment) is stripped so the target
-     * IDENTITY is still judged on the host and port — a scheme-prefixed
-     * REMOTE endpoint can never be waved through as unparseable. IPv6
-     * bracket form ([::1]:9100) is understood.
-     *
-     * @return array{host: string, port: int|null}|null
-     */
-    private static function parseHostPort(string $endpoint): ?array
-    {
-        $value = trim($endpoint);
-
-        if ($value === '') {
-            return null;
-        }
-
-        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $value, $scheme) === 1) {
-            $value = substr($value, strlen($scheme[0]));
-        }
-
-        $value = (string) (preg_split('#[/?\s]#', $value)[0] ?? '');
-
-        if ($value === '') {
-            return null;
-        }
-
-        if (preg_match('#^\[(?P<host>[^\]]+)\](?::(?P<port>\d+))?$#', $value, $bracketed, PREG_UNMATCHED_AS_NULL) === 1) {
-            return [
-                'host' => strtolower($bracketed['host']),
-                // PREG_UNMATCHED_AS_NULL: an unmatched optional group is NULL,
-                // never a silently-absent key (the CI-feedback lesson — an
-                // absent 'port' key was a runtime warning/ErrorException)
-                'port' => $bracketed['port'] === null ? null : (int) $bracketed['port'],
-            ];
-        }
-
-        if (preg_match('#^(?P<host>[^\s:/]+)(?::(?P<port>\d+))?$#', $value, $plain, PREG_UNMATCHED_AS_NULL) === 1) {
-            return [
-                'host' => strtolower($plain['host']),
-                'port' => $plain['port'] === null ? null : (int) $plain['port'],
-            ];
-        }
-
-        return null;
     }
 }

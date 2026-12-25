@@ -81,12 +81,47 @@ final class HarnessTargetIsolationTest extends TestCase
         self::assertNull(HarnessTargetIsolation::gate('', $this->snapshot(ciEnvironment: 'testing')));
     }
 
-    /** A scheme-prefixed LOCAL endpoint is still judged on the host/port (tolerant parse, never a wave-through). */
-    public function testASchemePrefixedLocalEndpointIsJudgedOnTheHostAndPort(): void
+    // ----------------------------------------------------------------
+    // HARN-08: the endpoint is judged through the ADAPTER'S canonical
+    // bare host[:port] contract (S3Endpoint) — the gate must see the
+    // EXACT value the transport consumes, never a normalized
+    // reinterpretation.
+    // ----------------------------------------------------------------
+
+    /**
+     * The HARN-08 lane, REVERSED from the HARN-07 batch: a
+     * scheme-prefixed endpoint is NOT the adapter's effective host (the
+     * adapter prefixes its own scheme onto the raw string — the URL
+     * host would become the SCHEME token "http", never the loopback).
+     * Denied, TARGET_NOT_ISOLATED.
+     */
+    public function testASchemePrefixedLocalEndpointIsDenied(): void
     {
-        self::assertNull(HarnessTargetIsolation::gate('minio', $this->snapshot(
-            s3Endpoint: 'http://127.0.0.1:9100',
-        )));
+        foreach (['http://127.0.0.1:9100', 'https://127.0.0.1:9100'] as $endpoint) {
+            $gate = HarnessTargetIsolation::gate('minio', $this->snapshot(s3Endpoint: $endpoint));
+
+            $this->assertDenial($gate);
+            self::assertStringContainsString('canonical bare host[:port]', $gate->summary);
+            self::assertStringContainsString($endpoint, $gate->summary);
+        }
+    }
+
+    /** Every non-canonical form (path/query/fragment/userinfo/whitespace) is denied. */
+    public function testNonCanonicalEndpointFormsAreDenied(): void
+    {
+        foreach ([
+            '127.0.0.1:9100/path',
+            '127.0.0.1:9100?query=1',
+            '127.0.0.1:9100#fragment',
+            'user:pass@127.0.0.1:9100',
+            'http://user:pass@127.0.0.1:9100',
+            '127.0.0.1 :9100',
+        ] as $endpoint) {
+            $gate = HarnessTargetIsolation::gate('minio', $this->snapshot(s3Endpoint: $endpoint));
+
+            $this->assertDenial($gate);
+            self::assertStringContainsString('canonical bare host[:port]', $gate->summary);
+        }
     }
 
     // ----------------------------------------------------------------

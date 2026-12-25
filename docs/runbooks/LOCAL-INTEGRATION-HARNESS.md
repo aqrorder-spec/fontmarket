@@ -51,7 +51,7 @@ ADR-0022/0023; the stale `storage.*` names predate those ADRs):
 ```ini
 # S3-compatible storage (MinIO) — ADR-0022
 asset.storageAdapter = s3
-asset.s3.endpoint = 127.0.0.1:9100
+asset.s3.endpoint = 127.0.0.1:9100    # BARE host:port ONLY — scheme/path/query/userinfo forms are rejected fail-closed (the adapter + the HARN-07/08 isolation gate share the S3Endpoint canonical contract)
 asset.s3.region = us-east-1
 asset.s3.bucket = fontmarket-harness
 asset.s3.accessKeyId = fontmarket-harness

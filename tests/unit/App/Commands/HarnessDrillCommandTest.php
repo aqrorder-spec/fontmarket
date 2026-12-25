@@ -176,6 +176,35 @@ final class HarnessDrillCommandTest extends TestCase
         self::assertSame(0, $invocations, 'fail-closed: the drill factory is never invoked against a remote target');
     }
 
+    /**
+     * HARN-08 through the command wiring: a scheme-prefixed endpoint
+     * (`http://127.0.0.1:9100`) is NOT the adapter's effective host —
+     * the gate parses through the adapter's canonical bare host[:port]
+     * contract and denies it for BOTH invocations; the drill factory
+     * is never invoked (exit 1, TARGET_NOT_ISOLATED).
+     */
+    public function testASchemePrefixedEndpointNeverInvokesTheDrillFactory(): void
+    {
+        $this->forceDocumentedLocalTargets();
+        $this->forceEnv(['asset.s3.endpoint' => 'http://127.0.0.1:9100']);
+
+        foreach ([["minio"], []] as $params) {
+            $invocations = 0;
+
+            $command = $this->command(function () use (&$invocations): HarnessDrill {
+                $invocations++;
+
+                return $this->allGreenDrill();
+            });
+
+            self::assertSame(1, $command->run($params), sprintf(
+                'a scheme-prefixed endpoint is not the canonical bare host[:port] target the transport would use — denied for the %s invocation',
+                $params === [] ? 'default smoke run' : 'minio profile',
+            ));
+            self::assertSame(0, $invocations, 'fail-closed: the drill factory is never invoked for a non-canonical endpoint');
+        }
+    }
+
     public function testTheProductionEnvironmentIsRejectedBeforeAnyDrillFactoryRuns(): void
     {
         $this->forceDocumentedLocalTargets();
