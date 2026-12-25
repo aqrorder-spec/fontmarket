@@ -19,10 +19,16 @@ use Throwable;
  * production flows run, so a green drill is evidence about the CONFIGURED
  * environment, not about a parallel test harness.
  *
- *   storage — put + read-back + delete round-trip of a probe object
- *             through the configured storage adapter (local or
+ *   storage — put + read-back + delete + VERIFIED ABSENCE of a probe
+ *             object through the configured storage adapter (local or
  *             S3/MinIO; under the harness this proves the SigV4 path
- *             against MinIO);
+ *             against MinIO). The probe key is minted in the
+ *             server-minted object-key shape (^[a-z0-9-]+/
+ *             [0-9A-Za-z]{22}\.[a-z0-9]{1,8}$ — the contract BOTH
+ *             built-in adapters validate before any I/O; HARN-01) and
+ *             the drill NEVER reports PASS on an unverified deletion
+ *             — cleanup runs on every path once the put was attempted
+ *             and its outcome is part of the verdict (HARN-02);
  *   scanner — the EICAR test bytes must be REJECTED and the clean probe
  *             bytes PASSED through the configured scanner (clamd
  *             posture); an unreachable clamd is a FAIL, never a skip —
@@ -70,45 +76,105 @@ final class HarnessDrill
     }
 
     /**
-     * Put + read-back + delete through the configured adapter. The probe
-     * bytes are random per run (no fixture coupling to a previous drill).
+     * Put + read-back + delete + verified absence through the
+     * configured adapter. The probe bytes are random per run (no fixture
+     * coupling to a previous drill).
+     *
+     * Verdict rules (HARN-01 + HARN-02):
+     *   - the probe key MUST satisfy the adapters' public key contract
+     *     (a malformed key means the drill never tested the adapter);
+     *   - cleanup is attempted on EVERY path once put was attempted —
+     *     a partial write may have landed the probe object;
+     *   - a primary failure (put refused / read-back failure / mismatch)
+     *     is FAIL, and the cleanup outcome is appended — never masked,
+     *     never replacing the primary;
+     *   - a round-trip is only PASS when the deletion is VERIFIED (the
+     *     object is absent afterwards) — an unverified deletion is
+     *     FAIL, never a false-green PASS.
      *
      * @return array{status: string, detail: string}
      */
     private function storageDrill(): array
     {
-        $key   = 'harness/drill-' . bin2hex(random_bytes(8)) . '.txt';
+        $key   = 'harness/' . bin2hex(random_bytes(11)) . '.txt';
         $bytes = 'fontmarket-harness-probe ' . microtime(true) . ' ' . bin2hex(random_bytes(4));
+
+        $primary = null;
+        $read    = null;
 
         try {
             $this->storage->put($key, $bytes, 'text/plain');
-
-            $read = $this->storage->get($key);
-
-            try {
-                $this->storage->delete($key);
-            } catch (Throwable $cleanup) {
-                // The drill's verdict does not depend on the cleanup; the
-                // probe key is namespaced and inert.
-            }
-
-            if ($read !== $bytes) {
-                return [
-                    'status' => 'FAIL',
-                    'detail' => sprintf('read-back mismatch for key %s (put %d bytes, got %s)', $key, strlen($bytes), $read === null ? 'null' : strlen((string) $read) . ' bytes'),
-                ];
-            }
-
-            return [
-                'status' => 'PASS',
-                'detail' => sprintf('object round-trip OK (put/read-back/delete, %d bytes, key %s)', strlen($bytes), $key),
-            ];
         } catch (Throwable $failure) {
+            $primary = sprintf('storage adapter refused the drill (%s): %s', get_class($this->storage), $failure->getMessage());
+        }
+
+        if ($primary === null) {
+            try {
+                $read = $this->storage->get($key);
+            } catch (Throwable $failure) {
+                $primary = sprintf('read-back failed before cleanup: %s', $failure->getMessage());
+            }
+        }
+
+        // Cleanup ALWAYS attempted once put was attempted (a partial
+        // write may have landed the probe; a get() failure above must
+        // not orphan it either).
+        $cleanup = $this->verifyCleanup($key);
+
+        $cleanupNote = $cleanup === null
+            ? ''
+            : sprintf(' — cleanup also failed (%s)', $cleanup);
+
+        if ($primary !== null) {
             return [
                 'status' => 'FAIL',
-                'detail' => sprintf('storage adapter refused the drill (%s): %s', get_class($this->storage), $failure->getMessage()),
+                'detail' => $primary . $cleanupNote,
             ];
         }
+
+        if ($read !== $bytes) {
+            return [
+                'status' => 'FAIL',
+                'detail' => sprintf('read-back mismatch for key %s (put %d bytes, got %s)', $key, strlen($bytes), $read === null ? 'null' : strlen((string) $read) . ' bytes') . $cleanupNote,
+            ];
+        }
+
+        if ($cleanup !== null) {
+            return [
+                'status' => 'FAIL',
+                'detail' => sprintf('object round-trip OK but cleanup NOT verified for key %s (%s) — the drill never reports PASS on an unverified deletion', $key, $cleanup),
+            ];
+        }
+
+        return [
+            'status' => 'PASS',
+            'detail' => sprintf('object round-trip OK (put/read-back/delete-verified, %d bytes, key %s)', strlen($bytes), $key),
+        ];
+    }
+
+    /**
+     * Delete the probe and VERIFY the absence. Returns null when the
+     * cleanup is clean, or a short failure reason (delete threw /
+     * object survived / the exists() check itself failed) — the caller
+     * folds it into the verdict (never a full PASS when non-null).
+     */
+    private function verifyCleanup(string $key): ?string
+    {
+        try {
+            $this->storage->delete($key);
+        } catch (Throwable $failure) {
+            return sprintf('delete threw (%s)', $failure->getMessage());
+        }
+
+        try {
+            if ($this->storage->exists($key)) {
+                return 'object still present after delete';
+            }
+        } catch (Throwable $failure) {
+            return sprintf('post-delete exists() check failed (%s)', $failure->getMessage());
+        }
+
+        return null;
     }
 
     /**
