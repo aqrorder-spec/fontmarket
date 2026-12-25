@@ -101,7 +101,28 @@ production flows run — not a parallel harness):
 
 Exit contract (fail-closed): **0** = no drill failed (PASSED all-green,
 or PARTIAL with skips — the summary distinguishes them); **1** = any
-drill FAILED, or the requested profile is NOT_CONFIGURED.
+drill FAILED, the requested profile is NOT_CONFIGURED, or the
+configured targets are not the isolated local harness targets.
+
+Target isolation (HARN-07, 2026-12-26 re-audit): before ANY drill
+executes — for BOTH invocations — the command fail-closes
+(`TARGET_NOT_ISOLATED`, exit 1, the drill factory is never invoked)
+unless every configured target is the documented local harness target
+from §1/§2: the MinIO endpoint must be a loopback host on port 9100
+with `asset.s3.pathStyle=true`, `asset.s3.useHttp=true`, and the exact
+harness bucket `fontmarket-harness` (an EMPTY `asset.s3.endpoint` is
+the SigV4 adapter's AWS `s3.<region>.amazonaws.com` default — a remote
+target, denied); clamd must be the TCP target `127.0.0.1:3310` (an
+unset port resolves to the scanner's own 3310 default and passes; the
+unix-socket mode is a different, undocumented target — denied); the
+mail relay must be the Mailpit `127.0.0.1:1025` (an unset
+`email.SMTPPort` resolves to the app default 587 — a production relay
+posture — denied; an empty `email.SMTPHost` stays a SKIP, no target).
+`CI_ENVIRONMENT=production` is rejected outright, and so is an UNSET
+`CI_ENVIRONMENT` (CodeIgniter boots production by default). The local
+harness never touches a remote or production target, and there is no
+acknowledgment bypass: real-provider smoke testing is a separate,
+explicitly authorized surface, never this command.
 
 ## 4. Optional deeper drills (the external plan's owner steps, against local stand-ins)
 

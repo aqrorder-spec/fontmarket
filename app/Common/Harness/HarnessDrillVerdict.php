@@ -29,6 +29,12 @@ namespace Common\Harness;
  *            PARTIAL — a SKIP never masquerades as the full posture;
  *    PASSED  (exit 0) — all drills green: the only full-posture claim.
  *
+ * A third, sibling decision lives in HarnessTargetIsolation (HARN-07,
+ * the local-TARGET isolation gate): it reuses this verdict VO and
+ * constructs its denials through denial() — TARGET_NOT_ISOLATED, exit
+ * 1, drills never executed — so the CLI wrapper delegates every
+ * decision to the same tested contract shape.
+ *
  * The exit-code contract (0 green/partial, 1 failure/not-configured) is
  * the operator-facing surface: exit-code-based scheduling reads it.
  *
@@ -50,6 +56,9 @@ final class HarnessDrillVerdict
     public const FAILED = 'FAILED';
 
     public const NOT_CONFIGURED = 'NOT_CONFIGURED';
+
+    /** HARN-07: the local-target isolation denial (drills never executed). */
+    public const TARGET_NOT_ISOLATED = 'TARGET_NOT_ISOLATED';
 
     private function __construct(
         public readonly string $verdict,
@@ -113,6 +122,17 @@ final class HarnessDrillVerdict
         }
 
         return null; // profile requested and the posture satisfies it — run the drills
+    }
+
+    /**
+     * A fail-closed denial verdict (exit 1) for the sibling gates that
+     * reuse this VO (HARN-07's HarnessTargetIsolation) — the constructor
+     * stays private; every verdict in the system is born from a named,
+     * documented decision.
+     */
+    public static function denial(string $verdict, string $summary): self
+    {
+        return new self($verdict, self::EXIT_FAILURE, $summary);
     }
 
     /**
