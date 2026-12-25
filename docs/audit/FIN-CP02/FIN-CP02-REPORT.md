@@ -33,14 +33,14 @@ Full evidence table in [REA-MAP.md](./REA-MAP.md) §8. Summary:
 | FIN-INV-01 | HOLDS — 3-state commit + attempt-row lock; verified-row/identity guards; late capture never falsely settles |
 | FIN-INV-02 | HOLDS — `(provider, provider_event_id)` UNIQUE + re-read; finalizer terminal no-op; ONE outbox event per operation; movement-replay pre-check |
 | FIN-INV-03 | HOLDS — provider-namespaced composite uniques; amount is never identity |
-| FIN-INV-04 | **DESIGN_DIVERGENCE (F14)** — the ledger is a T-account model; the literal global per-transaction debit==credit reading does not hold BY DESIGN; the real conservation laws (buyer-cash equation; Σcredits−ΣΣdebits == Σpayable_credits − outstanding_subsidy) are now ORACLE-ASSERTED; no runtime guard (F03); **POLICY_DECISION_REQUIRED** |
+| FIN-INV-04 | **DESIGN_DIVERGENCE (F14)** — the ledger is a T-account model; the literal global per-transaction debit==credit reading does not hold BY DESIGN; the real conservation laws (buyer-cash equation; Σcredits−Σdebits == Σpayable_credits − outstanding_subsidy) are now ORACLE-ASSERTED **and seam-guarded** (F03 CLOSED 2026-12-25: LedgerBatchConservation rejects unbalanced batches at appendTransaction — the guard encodes the documented law, boundary recorded); **POLICY_DECISION_REQUIRED (F14 stays owner-side)** |
 | FIN-INV-05 | HOLDS — account_key / source_key / payout_request_id UNIQUE + fail-loud translation |
-| FIN-INV-06 | **GUARD UNREACHABLE in production (F01)** — OrderSnapshotQuery omits `coupon_snapshot`; harmless today only because `Coupon::snapshot()` hardcodes `'platform'`; remediation batch required before a non-platform funding source can ever exist |
+| FIN-INV-06 | **HOLDS (remediated 2026-12-25 — F01 CLOSED by FIN-CP02-F01-REM: the seam projects the stored coupon_snapshot decoded; REC-11 holds over the production seam)** — was guard-unreachable in production; now the funding-source HOLD guards fire over the real seam |
 | FIN-INV-07 | HOLDS — cumulative cap inside the locked reservation; cap re-asserted globally by the REC oracle |
 | FIN-INV-08 | HOLDS — pure key derivation; lease + NULL-token strict fencing; ambiguous → durable manual case |
 | FIN-INV-09 | HOLDS — available = payable − active reservations under the creator-account row lock (re-measured under 5/20/50-worker contention) |
-| FIN-INV-10 | PARTIAL (F02/F05) — outbox append atomic everywhere + idempotent consumers; BUT finance subscriber failures are swallowed (at-most-once execution, manual replay) and the settlement audit row rides outside the ledger commit |
-| FIN-INV-11 | PARTIAL (F04) — gated at every upstream boundary + the refund lane; NOT re-asserted at settlement/payout lanes; the REC oracle proves fail-closed behavior for missing/invalid/unsupported/mismatched currency events |
+| FIN-INV-10 | **HOLDS (remediated 2026-12-25 — F02+F05 CLOSED): outbox append atomic everywhere + idempotent consumers; subscriber failures PROPAGATE to the drain's bounded retry (at-least-once execution, terminal 'failed' + last_error visible, manual replay surface real); the settlement audit row commits INSIDE the booking boundary** |
+| FIN-INV-11 | **HOLDS (remediated 2026-12-25 — F04 CLOSED): gated at every upstream boundary + the refund lane AND now re-asserted at the settlement/payout lanes (fail-closed audited holds/typed refusals before any side effect)** |
 | FIN-INV-12 | HOLDS — late-recovery table, no false terminal; unresolved statuses never guessed (REC-12) |
 
 ## 3. Independent reconciliation oracle (Task 2)
@@ -68,12 +68,12 @@ Full detail with file:line evidence in [REA-MAP.md](./REA-MAP.md) §9. Dispositi
 | ID | Sev | Disposition |
 |---|---|---|
 | F01 coupon_snapshot omitted → funding guards dead in production | P1 | **CLOSED 2026-12-25 — FIN-CP02-F01-REM batch** (plan docs/plans/2026-12-25-fin-cp02-f01-coupon-snapshot-projection-remediation.md: the projection now emits the stored coupon_snapshot DECODED, REC-11 flipped to the held-expectation, projection coverage added; guards/schema untouched) |
-| F02 finance subscribers swallow Throwable → no auto-retry | P2 | Policy decision PD-01 (retry posture) + remediation when decided |
-| F03 no runtime Σdebit==Σcredit guard | P2 | Remediation candidate (defense-in-depth in `appendTransaction`) |
-| F04 currency whitelist not re-asserted at settlement/payout | P3 | Remediation candidate (small) |
-| F05 settlement audit row outside the ledger commit | P3 | Remediation candidate |
-| F06 refund-resolution CLI actor self-asserted (no in-code permission gate) | P3 | Policy decision (procedural vs enforced authorization) |
-| F07 authenticated-unauthorized route denial not HTTP-proven | P3 | Coverage addition candidate |
+| F02 finance subscribers swallow Throwable → no auto-retry | P2 | **CLOSED 2026-12-25 — FIN-CP02-F02-REM batch** (plan docs/plans/2026-12-25-fin-cp02-f02-subscriber-failure-semantics-remediation.md: invokable subscriber classes propagate failures to the post-commit OutboxProcessor's bounded retry — 5 attempts, 2^attempts backoff, terminal 'failed' + last_error; manual replay via spark finance:replay-settlement; **PD-01 resolved agent-side** under the owner's auto-remediation authorization; CI 51807392625 GREEN after the provider-shape feedback fix) |
+| F03 no runtime Σdebit==Σcredit guard | P2 | **CLOSED 2026-12-25 — FIN-CP02-F03-REM batch** (plan docs/plans/2026-12-25-fin-cp02-f03-conservation-guard-remediation.md: `Domain\Services\LedgerBatchConservation` guards `appendTransaction` with the DOCUMENTED T-account conservation law — the necessary condition per batch; dropped mirror legs / spurious uncancelled legs / cross-currency batches rejected at the seam before any write; mis-sized payable/subsidy stays oracle-side (documented boundary, plan §7); the guard ENCODES the F14 design, it does not decide it; CI 51809825827 + feedback-fix 51811074003 GREEN) |
+| F04 currency whitelist not re-asserted at settlement/payout | P3 | **CLOSED 2026-12-25 — FIN-CP02-F04+F05-REM batch** (plan docs/plans/2026-12-25-fin-cp02-f04-f05-settlement-lane-hardening-remediation.md: settlement holds fail-closed with an audited 'finance.settlement_held_currency_invalid' + canonicalization; RequestPayout asserts BEFORE any side effect (no second account bucket for differently-cased input); ProcessPayout re-asserts the stored row fail-closed; CI 51808894038 GREEN) |
+| F05 settlement audit row outside the ledger commit | P3 | **CLOSED 2026-12-25 — FIN-CP02-F04+F05-REM batch** (the settlement booking — accounts, entries, ledger append, audit row — commits inside ONE AtomicTransaction boundary; an audit-write failure rolls the whole settlement back incl. the lazily-created account rows — the refund/payout lane symmetry restored; CI 51808894038 GREEN) |
+| F06 refund-resolution CLI actor self-asserted (no in-code permission gate) | P3 | **CLOSED 2026-12-25 — FIN-CP02-F06+F07-REM batch, the policy decision resolved ENFORCED under the owner's auto-remediation authorization** (plan docs/plans/2026-12-25-fin-cp02-f06-f07-authorization-evidence-remediation.md: `ActorContextFactory::forUserId` resolves the operator against the real RBAC directory; the use case requires finance.refunds.process — unknown/unprivileged operators get an audited refusal 'payment.manual_resolution_refused_unauthorized' + a typed exception, zero state movement; LatePaymentRecoveryCommand's --by note-annotator recorded as an owner-side follow-up; CI 51811074003 GREEN) |
+| F07 authenticated-unauthorized route denial not HTTP-proven | P3 | **CLOSED 2026-12-25 — FIN-CP02-F06+F07-REM batch** (authenticated buyer + creator HTTP requests to /admin/finance assert the 403 denied state — 'Permission denied', no ledger data rendered; audit §6 check 1 caveat closed; CI 51811074003 GREEN) |
 | F08 ADR-0029 webhook bound-check wording drift | P3 | Docs correction |
 | F09 SettlePaymentSucceeded off-AtomicTransaction (documented exception) | P3 | Accepted posture, recorded |
 | F10 reconcile-refunds CLI exit 0 with manual-review backlog | P3 | Ops decision |
@@ -151,7 +151,7 @@ Over-reservation never occurred at any profile (Σ active reservations == payabl
 - Milestone/split settlement: no PRD/module definition → `SCOPE_UNCONFIRMED`.
 - No escrow/milestone/affiliate behavior was audited or claimed.
 
-**Policy decisions required:** PD-01 (finance event-failure retry posture — F02), PD-02 (fee/tax couponed-refund formula — DEC-010 HOLD interim), PD-03 (commission-rule dormancy), PD-04 (F14 T-account ledger model acceptance).
+**Policy decisions required:** ~~PD-01 (finance event-failure retry posture — F02)~~ **RESOLVED agent-side 2026-12-25 by FIN-CP02-F02-REM under the owner's auto-remediation authorization** (bounded auto-retry via the outbox drain — thresholds stay NotificationRules constants for owner re-tuning); PD-02 (fee/tax couponed-refund formula — DEC-010 HOLD interim), PD-03 (commission-rule dormancy), PD-04 (F14 T-account ledger model acceptance) REMAIN owner-side.
 
 ## 10. PRODUCTION_GAPS_DEFERRED (owner-side — never implied by this audit's greens)
 
@@ -161,10 +161,12 @@ Over-reservation never occurred at any profile (Σ active reservations == payabl
 4. Production database migration execution and production secret management.
 5. Staging load test + quarterly backup-restore rehearsal + WAV-01 sign-off (docs/runbooks/WAV-01-HANDOFF.md).
 6. Thresholds/SLOs for the §8 measurements; peak-memory/deadlock/backlog instrumentation if desired.
-7. F01 remediation approval (source change needs its own batch) + F14 design decision.
+7. ~~F01 remediation approval~~ (CLOSED 2026-12-25 by FIN-CP02-F01-REM) + F14 design decision (owner-side).
 
 ## 11. Conclusion
 
 Every internal-control check that is in scope and testable WITHOUT account credentials has been executed and is green: the financial invariants hold (with the two documented divergences F01/F14 owned by findings, not silently passed), the independent oracle reconciles the ledger exactly, duplicates cannot double-book, concurrency cannot over-reserve or over-refund, the schema contract matrix is verified on both engines at the current lineage, and the full credentialless gate chain is green in CI.
 
 **`CREDENTIALLESS_READY` is therefore declared for the agent-side scope, with the eleven findings/observations and four policy decisions delivered for owner disposition. This status explicitly does NOT certify production payment, payout, or infrastructure behavior — those remain `PRODUCTION_GAPS_DEFERRED`.**
+
+**Remediation addendum (2026-12-25, later same day):** the owner authorized the automatic remediation of F02–F07 (`lanjut auto F02–F07`). All six findings are now **CLOSED** by their own superpowers-pipeline batches (spec + TDD plan + CI evidence): F01 (51792180116), F02 (51807392625), F04+F05 (51808894038), F03 (51809825827 + the boundary-correction feedback fix), F06+F07 (carried by 51811074003). PD-01 is resolved agent-side (bounded auto-retry); F06's procedural-vs-enforced decision was resolved ENFORCED. The FIN-INV-06/10/11 verdicts now read HOLDS (remediated). REMAINING owner-side: F08 (docs correction), F10 (ops decision), F14 + PD-02/PD-03/PD-04, and the PRODUCTION_GAPS_DEFERRED list — never implied by these greens.
