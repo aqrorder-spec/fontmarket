@@ -9,6 +9,7 @@ use Common\Pagination\PageResult;
 use Common\Time\Clock;
 use Modules\Finance\Domain\Contracts\LedgerTransactionRepositoryInterface;
 use Modules\Finance\Domain\Entities\LedgerTransaction;
+use Modules\Finance\Domain\Services\LedgerBatchConservation;
 use Modules\Finance\Infrastructure\Models\LedgerEntryModel;
 use Modules\Finance\Infrastructure\Models\LedgerTransactionModel;
 
@@ -17,6 +18,12 @@ use Modules\Finance\Infrastructure\Models\LedgerTransactionModel;
  * there is NO update()/delete() here by design (invariant 9).
  * appendTransaction() writes the transaction row and every entry inside ONE
  * database transaction (transStart/transComplete).
+ *
+ * FIN-CP02/F03: every append is guarded by the T-account conservation law
+ * (Domain\Services\LedgerBatchConservation::assertBalanced — the documented
+ * F14 design's law, NOT the naive debit==credit reading) BEFORE any database
+ * write: an unbalanced batch is rejected at the seam instead of persisting
+ * silently.
  *
  * @covers FIN-001 FIN-002 FIN-003
  */
@@ -33,6 +40,13 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
 
     public function appendTransaction(LedgerTransaction $transaction, array $entries): int
     {
+        // FIN-CP02/F03: the runtime conservation guard — PURE validation,
+        // zero database work before it passes. The T-account law (see
+        // LedgerBatchConservation) holds for every legal writer (settlement /
+        // refund adjustment / payout); an unbalanced or cross-currency batch
+        // is rejected here, never persisted.
+        LedgerBatchConservation::assertBalanced($transaction, $entries);
+
         $db = \Config\Database::connect();
         $db->transStart();
 
