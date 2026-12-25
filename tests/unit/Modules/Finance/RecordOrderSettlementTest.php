@@ -67,10 +67,26 @@ final class RecordOrderSettlementTest extends TestCase
 
     private function paidSnapshot(): OrderWithItems
     {
-        return $this->snapshot('paid', [
+        return $this->paidSnapshotWithCurrency('USD');
+    }
+
+    /**
+     * FIN-CP02/F04 seam: the paid snapshot with a controllable order
+     * currency (stored values reach the settlement lane verbatim).
+     */
+    private function paidSnapshotWithCurrency(string $currency): OrderWithItems
+    {
+        $snapshot = $this->snapshot('paid', [
             ['creator_id' => self::CREATOR_A, 'total_minor' => 3000, 'fee_minor' => 300],
             ['creator_id' => self::CREATOR_B, 'total_minor' => 2000, 'fee_minor' => 200],
         ]);
+
+        return new OrderWithItems(
+            $snapshot->id,
+            $snapshot->orderNumber,
+            array_merge($snapshot->order, ['currency' => $currency]),
+            $snapshot->items,
+        );
     }
 
     public function testRecordsPerCreatorEntriesInOneTransaction(): void
@@ -305,6 +321,69 @@ final class RecordOrderSettlementTest extends TestCase
         $entriesA = $this->ledger->entriesForAccount($accountA->id);
 
         self::assertSame(300, $this->categorySum($entriesA, LedgerEntryCategory::PLATFORM_FEE, LedgerEntry::DIRECTION_DEBIT), 'The item-level fee_minor is booked as the platform_fee debit.');
+    }
+
+    // ----------------------------------------------------------------
+    // FIN-CP02/F04: the canonical currency whitelist re-asserted at the
+    // settlement lane (fail-closed auditable hold)
+    // ----------------------------------------------------------------
+
+    public function testUnsupportedSnapshotCurrencyHoldsTheSettlementFailClosed(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshotWithCurrency('EUR'));
+
+        self::assertSame(0, $this->command->handle(77), 'An unsupported stored currency never settles.');
+        self::assertSame([], $this->ledger->transactions, 'No ledger transaction was booked.');
+        self::assertSame([], $this->ledger->entries, 'No entries — no foreign-currency ledger bucket.');
+        self::assertSame([], $this->ledger->accounts, 'No account rows — the guard fires before any account side effect.');
+        self::assertContains('finance.settlement_held_currency_invalid', $this->audit->actions(), 'The hold is an auditable outcome (the P2-RR-08 vocabulary mirrored on the settlement lane).');
+    }
+
+    public function testLowercaseSupportedCurrencySettlesOnTheCanonicalBucket(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshotWithCurrency('usd'));
+
+        self::assertSame(2, $this->command->handle(77), 'A differently-cased supported input settles — canonically.');
+
+        $transaction = reset($this->ledger->transactions);
+
+        self::assertSame('USD', $transaction->currency, 'The canonicalized value is the only value that flows downstream.');
+        self::assertNotContains('usd', array_map(
+            static fn (\Modules\Finance\Domain\Entities\LedgerAccount $account): string => $account->currency,
+            $this->ledger->accounts,
+        ), 'No second lowercase account bucket is minted.');
+    }
+
+    // ----------------------------------------------------------------
+    // FIN-CP02/F05: the audit write joins the booking boundary — a
+    // failure PROPAGATES (rollback of the real DB writes is proven on
+    // the SQLite integration lane, SettlementBoundaryTest)
+    // ----------------------------------------------------------------
+
+    public function testAnAuditWriteFailurePropagatesOutOfTheCommand(): void
+    {
+        $this->orders->setSnapshot($this->paidSnapshot());
+
+        $command = new \Modules\Finance\Application\Commands\RecordOrderSettlement(
+            $this->orders,
+            $this->rules,
+            $this->ledger,
+            $this->ledger,
+            new class () implements \Common\Contracts\AuditWriterInterface {
+                public function record(string $action, string $targetType, int|string|null $targetId, array $context = []): void
+                {
+                    throw new \RuntimeException('audit lane failure (test double)');
+                }
+            },
+            new \Tests\Support\Finance\FixedClock(),
+        );
+
+        try {
+            $command->handle(77);
+            self::fail('The audit failure must propagate (F05: never a settled ledger without its audit trail).');
+        } catch (\RuntimeException $expected) {
+            self::assertStringContainsString('audit lane failure', $expected->getMessage());
+        }
     }
 
     // ------------------------------------------------------------------

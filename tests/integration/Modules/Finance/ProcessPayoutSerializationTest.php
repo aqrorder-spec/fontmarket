@@ -196,6 +196,43 @@ final class ProcessPayoutSerializationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // FIN-CP02/F04: the stored currency whitelist re-asserted at the
+    // processing lane (fail closed — a legacy/foreign row never books)
+    // ----------------------------------------------------------------
+
+    public function testAnApprovedRequestCarryingAnUnsupportedCurrencyIsRefusedFailClosed(): void
+    {
+        // A legacy/foreign row: staged directly (RequestPayout now
+        // asserts the whitelist at write time, so this row could only
+        // pre-date that gate or arrive by data manipulation).
+        $requestId = $this->requests->insert(
+            PayoutRequest::new('PO-FinSerEur00000000001', self::CREATOR_ID, 4000, 'EUR', 99, 'legacy'),
+        );
+
+        $scanned = $this->requests->find($requestId);
+
+        $this->requests->updateStatus(
+            $scanned->withStatus(PayoutRequestStatus::Approved->value, $this->clock->now()),
+            'requested',
+        );
+
+        try {
+            $this->command()->handle($requestId, 'PROV-REF-EUR');
+
+            self::fail('An unsupported stored currency must refuse processing (fail closed).');
+        } catch (\RuntimeException $refused) {
+            self::assertStringContainsString('EUR', $refused->getMessage());
+            self::assertStringContainsString('fail closed', $refused->getMessage());
+        }
+
+        // The request stays 'approved' for ops resolution; nothing booked.
+        self::assertSame('approved', $this->requests->find($requestId)?->status);
+        self::assertSame(0, (int) db()->table('payout_transactions')->where('payout_request_id', $requestId)->countAllResults());
+        self::assertSame(0, (int) db()->table('ledger_entries')->where('category', 'payout')->countAllResults());
+        self::assertSame(0, (int) db()->table('ledger_accounts')->countAllResults(), 'No EUR account bucket is minted.');
+    }
+
+    // ----------------------------------------------------------------
     // Fixture helpers
     // ----------------------------------------------------------------
 

@@ -248,4 +248,46 @@ final class RequestPayoutTest extends TestCase
 
         self::assertSame(42, $view->requestedBy, 'The ops actor is recorded as the requester.');
     }
+
+    // ----------------------------------------------------------------
+    // FIN-CP02/F04: the canonical currency whitelist re-asserted at the
+    // payout-request lane — BEFORE any account/request/outbox/audit side
+    // effect; the canonical value flows downstream
+    // ----------------------------------------------------------------
+
+    public function testUnsupportedCurrencyIsRejectedBeforeAnySideEffect(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        try {
+            $this->command->handle($actor, self::CREATOR_ID, 100, 'EUR');
+            self::fail('An unsupported marketplace currency must be rejected (fail closed).');
+        } catch (\InvalidArgumentException $rejected) {
+            self::assertStringContainsString('EUR', $rejected->getMessage());
+            self::assertStringContainsString('supported', $rejected->getMessage());
+        }
+
+        self::assertSame([], $this->payoutRequests->requests, 'No request row was written.');
+        self::assertSame([], $this->outbox->events, 'No outbox event was emitted.');
+        self::assertSame([], $this->audit->actions(), 'No audit row was written.');
+        self::assertNotContains('EUR', array_map(
+            static fn (\Modules\Finance\Domain\Entities\LedgerAccount $account): string => $account->currency,
+            $this->ledger->accounts,
+        ), 'No foreign-currency account bucket was minted (the guard fires before the anchor).');
+    }
+
+    public function testADifferentlyCasedSupportedCurrencySettlesOnTheCanonicalBucket(): void
+    {
+        $this->seedLedger(9000);
+        $actor = $this->actorContext(self::CREATOR_ID, ['creator'], ['finance.payouts.request']);
+
+        $view = $this->command->handle($actor, self::CREATOR_ID, 100, 'usd');
+
+        self::assertSame('USD', $view->currency, 'The canonicalized currency is what the request row carries.');
+        self::assertNotContains('usd', array_map(
+            static fn (\Modules\Finance\Domain\Entities\LedgerAccount $account): string => $account->currency,
+            $this->ledger->accounts,
+        ), 'A lowercase input never mints a second account bucket (account_key canonical).');
+    }
 }

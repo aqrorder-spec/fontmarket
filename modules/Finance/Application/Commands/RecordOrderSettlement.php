@@ -7,7 +7,9 @@ namespace Modules\Finance\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
 use Common\Money\Money;
+use Common\Money\SupportedCurrencies;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Finance\Config\FinanceRules;
 use Modules\Finance\Domain\Contracts\CommissionRuleRepositoryInterface;
 use Modules\Finance\Domain\Contracts\LedgerAccountRepositoryInterface;
@@ -53,7 +55,16 @@ use Modules\Order\Application\DTO\OrderWithItems;
  * CONFIG (rate bps + rule version, or the DEC-010 default 0 bps) is
  * snapshotted into commission_config_snapshot — history never rewrites.
  *
- * Audited: 'finance.order_settlement_recorded'.
+ * Audited: 'finance.order_settlement_recorded'; a currency the canonical
+ * marketplace policy does not support is HELD fail-closed
+ * ('finance.settlement_held_currency_invalid' — FIN-CP02/F04, the
+ * P2-RR-08 vocabulary mirrored from the refund lane).
+ *
+ * FIN-CP02/F05: the whole booking (account resolution, entries, ledger
+ * append, audit row) commits inside ONE AtomicTransaction boundary —
+ * an audit-write failure rolls the settlement back ENTIRELY (the
+ * refund/payout lane symmetry; the pre-batch audit-after-commit could
+ * leave a settled ledger without its audit trail).
  *
  * @covers FIN-001 FIN-002
  */
@@ -97,10 +108,39 @@ final class RecordOrderSettlement
             return 0;
         }
 
-        $currency = (string) ($snapshot->order['currency'] ?? '');
+        $currency = strtoupper(trim((string) ($snapshot->order['currency'] ?? '')));
 
         if ($currency === '') {
             log_message('error', '[finance] settlement skipped: order #{id} has no currency.', ['id' => $orderId]);
+
+            return 0;
+        }
+
+        // F04 (FIN-CP02): the canonical marketplace currency whitelist is
+        // re-asserted at the settlement lane BEFORE any account/ledger side
+        // effect — Common\Money\SupportedCurrencies (IDR+USD, owner decision
+        // 2026-12-22) is THE policy, reused, never a second allowlist. The
+        // canonicalized value above is the ONLY currency that flows
+        // downstream (accounts, entries, transaction, audit). An unsupported
+        // stored currency HOLDS fail-closed as an auditable outcome — never a
+        // reinterpretation, never a foreign-currency ledger bucket.
+        if (! SupportedCurrencies::isSupported($currency)) {
+            log_message(
+                'error',
+                '[finance] settlement HELD for order #{id}: currency "{currency}" is not supported by the canonical marketplace currency policy.',
+                ['id' => $orderId, 'currency' => $currency],
+            );
+
+            $this->audit->record(
+                'finance.settlement_held_currency_invalid',
+                'order',
+                $orderId,
+                [
+                    'order_id'   => $orderId,
+                    'currency'   => $currency,
+                    'correlation' => 'finance.settlement',
+                ],
+            );
 
             return 0;
         }
@@ -157,74 +197,87 @@ final class RecordOrderSettlement
         }
 
         $ruleSnapshot = $this->commissionSnapshot($currency);
-        $platform     = $this->accounts->findOrCreatePlatformAccount($currency);
-        $createdAt    = $this->clock->now();
 
-        $entries = [];
+        // F05 (FIN-CP02): the booking boundary — account resolution, the
+        // entries construction, the ledger append and the audit row commit
+        // together (AtomicTransaction, the refund/payout lane shape; the
+        // nested transStart inside appendTransaction joins this boundary by
+        // CI4's depth counter). An audit-write failure now rolls the ledger
+        // append AND the lazily-created account rows back — never a settled
+        // ledger without its audit trail.
+        return AtomicTransaction::run(
+            'order_settlement#' . $orderId,
+            function () use ($orderId, $currency, $perCreatorGross, $perCreatorFee, $discountMinor, $ruleSnapshot): int {
+                $platform  = $this->accounts->findOrCreatePlatformAccount($currency);
+                $createdAt = $this->clock->now();
 
-        foreach ($perCreatorGross as $creatorId => $grossMinor) {
-            $feeMinor   = $perCreatorFee[$creatorId] ?? 0;
-            $creator    = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
-            $payable    = Money::fromMinor($grossMinor, $currency)->subtract(
-                Money::fromMinor($feeMinor, $currency),
-            );
+                $entries = [];
 
-            // Creator side: earnings credited, commission withheld (debit).
-            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::GROSS_SALES, $grossMinor, $currency, $createdAt);
-            $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PLATFORM_FEE, $feeMinor, $currency, $createdAt);
+                foreach ($perCreatorGross as $creatorId => $grossMinor) {
+                    $feeMinor = $perCreatorFee[$creatorId] ?? 0;
+                    $creator  = $this->accounts->findOrCreateCreatorAccount($creatorId, $currency);
+                    $payable  = Money::fromMinor($grossMinor, $currency)->subtract(
+                        Money::fromMinor($feeMinor, $currency),
+                    );
 
-            // Platform side (mirror): cash in, commission revenue, payable owed.
-            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::GROSS_SALES, $grossMinor, $currency, $createdAt);
-            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PLATFORM_FEE, $feeMinor, $currency, $createdAt);
-            $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, $payable->minor, $currency, $createdAt);
-        }
+                    // Creator side: earnings credited, commission withheld (debit).
+                    $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::GROSS_SALES, $grossMinor, $currency, $createdAt);
+                    $entries[] = LedgerEntry::new($creator->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::PLATFORM_FEE, $feeMinor, $currency, $createdAt);
 
-        // F-03 — the platform-funded subsidy leg: the platform absorbed
-        // the buyer discount D; its cost books EXPLICITLY (platform
-        // account only — never on creator accounts, never in the creator
-        // payable computation). The reconciliation equation:
-        //   creator_payable credits - promotion_expense debits == captured total
-        // holds under the fee=0 DEC-010 TBD posture the ledger documents.
-        if ($discountMinor > 0) {
-            $entries[] = LedgerEntry::new(
-                $platform->id,
-                LedgerEntry::DIRECTION_DEBIT,
-                LedgerEntryCategory::PROMOTION_EXPENSE,
-                $discountMinor,
-                $currency,
-                $createdAt,
-            );
-        }
+                    // Platform side (mirror): cash in, commission revenue, payable owed.
+                    $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_DEBIT, LedgerEntryCategory::GROSS_SALES, $grossMinor, $currency, $createdAt);
+                    $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::PLATFORM_FEE, $feeMinor, $currency, $createdAt);
+                    $entries[] = LedgerEntry::new($platform->id, LedgerEntry::DIRECTION_CREDIT, LedgerEntryCategory::CREATOR_PAYABLE, $payable->minor, $currency, $createdAt);
+                }
 
-        $transaction = LedgerTransaction::new(
-            'LT-' . OpaqueId::generate()->__toString(),
-            LedgerTransactionKind::ORDER_SETTLEMENT,
-            $currency,
-            $orderId,
-            null,
-            null,
-            $ruleSnapshot,
-            $createdAt,
+                // F-03 — the platform-funded subsidy leg: the platform absorbed
+                // the buyer discount D; its cost books EXPLICITLY (platform
+                // account only — never on creator accounts, never in the creator
+                // payable computation). The reconciliation equation:
+                //   creator_payable credits - promotion_expense debits == captured total
+                // holds under the fee=0 DEC-010 TBD posture the ledger documents.
+                if ($discountMinor > 0) {
+                    $entries[] = LedgerEntry::new(
+                        $platform->id,
+                        LedgerEntry::DIRECTION_DEBIT,
+                        LedgerEntryCategory::PROMOTION_EXPENSE,
+                        $discountMinor,
+                        $currency,
+                        $createdAt,
+                    );
+                }
+
+                $transaction = LedgerTransaction::new(
+                    'LT-' . OpaqueId::generate()->__toString(),
+                    LedgerTransactionKind::ORDER_SETTLEMENT,
+                    $currency,
+                    $orderId,
+                    null,
+                    null,
+                    $ruleSnapshot,
+                    $createdAt,
+                );
+
+                $transactionId = $this->transactions->appendTransaction($transaction, $entries);
+
+                $this->audit->record(
+                    'finance.order_settlement_recorded',
+                    'ledger_transaction',
+                    $transactionId,
+                    [
+                        'order_id'      => $orderId,
+                        'creators'      => count($perCreatorGross),
+                        'currency'      => $currency,
+                        'rate_bps'      => $ruleSnapshot['rate_bps'] ?? 0,
+                        'discount_minor' => $discountMinor,
+                        'funding_source' => $discountMinor > 0 ? FinanceRules::COUPON_FUNDING_PLATFORM : null,
+                        'correlation'   => 'finance.settlement',
+                    ],
+                );
+
+                return count($perCreatorGross);
+            },
         );
-
-        $transactionId = $this->transactions->appendTransaction($transaction, $entries);
-
-        $this->audit->record(
-            'finance.order_settlement_recorded',
-            'ledger_transaction',
-            $transactionId,
-            [
-                'order_id'      => $orderId,
-                'creators'      => count($perCreatorGross),
-                'currency'      => $currency,
-                'rate_bps'      => $ruleSnapshot['rate_bps'] ?? 0,
-                'discount_minor' => $discountMinor,
-                'funding_source' => $discountMinor > 0 ? FinanceRules::COUPON_FUNDING_PLATFORM : null,
-                'correlation'   => 'finance.settlement',
-            ],
-        );
-
-        return count($perCreatorGross);
     }
 
     /**

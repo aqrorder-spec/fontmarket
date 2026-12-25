@@ -7,6 +7,7 @@ namespace Modules\Finance\Application\Commands;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
+use Common\Money\SupportedCurrencies;
 use Common\State\InvalidTransitionException;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
@@ -93,6 +94,20 @@ final class ProcessPayout
 
         if ($request === null) {
             throw PayoutRequestNotFound::forId($payoutRequestId);
+        }
+
+        // F04 (FIN-CP02): the stored request row's currency is re-asserted
+        // before ANY account/ledger side effect — a legacy/foreign row never
+        // books (fail closed): the request stays 'approved' for ops
+        // resolution, the typed refusal surfaces the bad currency. The
+        // STORED value itself flows downstream (rows are canonical:
+        // RequestPayout asserts the whitelist at write time).
+        if (! SupportedCurrencies::isSupported($request->currency)) {
+            throw new \RuntimeException(sprintf(
+                'payout_request #%d carries the unsupported marketplace currency "%s" — processing refused (fail closed).',
+                $payoutRequestId,
+                $request->currency,
+            ));
         }
 
         $now = $this->clock->now();

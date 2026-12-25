@@ -10,6 +10,7 @@ use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
+use Common\Money\SupportedCurrencies;
 use Common\Time\Clock;
 use Modules\Finance\Application\Contracts\PayableQueryInterface;
 use Modules\Finance\Application\DTO\PayoutView;
@@ -94,6 +95,17 @@ final class RequestPayout
         if ($minimum > 0 && $amountMinor < $minimum) {
             throw InsufficientPayable::belowMinimum($amountMinor, $minimum, $currency);
         }
+
+        // F04 (FIN-CP02): the canonical marketplace currency whitelist is
+        // re-asserted BEFORE any side effect — the account anchor lock/create,
+        // the request row, the outbox event and the audit row all sit below
+        // this gate. Common\Money\SupportedCurrencies (IDR+USD, owner
+        // decision 2026-12-22) is THE policy — reused, never a second
+        // allowlist; the returned CANONICAL value is the only currency that
+        // flows downstream, so a differently-cased input never mints a second
+        // account bucket. Unsupported/empty throws (fail closed — zero
+        // side effects).
+        $currency = SupportedCurrencies::assertSupported($currency);
 
         $now     = $this->clock->now();
         $request = PayoutRequest::new(
