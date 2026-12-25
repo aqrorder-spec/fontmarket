@@ -1042,3 +1042,14 @@ Owner instruction `lanjut auto F02–F07` authorized the automatic remediation o
 
 Audit trail annotated (additive): FIN-CP02-REPORT (F02–F07 dispositions + FIN-INV-04/06/10/11 remediated verdicts + PD-01 resolution + remediation addendum) + REA-MAP (the same rows). Sandbox had no PHP runtime all session — CI is the sole executor everywhere (plans §6, honestly recorded).
 - **Next: owner-side only — F08/F10 minor dispositions, F14 + PD-02..04 policy decisions, PRODUCTION_GAPS_DEFERRED. No agent-side FIN-CP02 work is pending.**
+
+
+## Session 2026-12-26 (FIN-CP02 minor dispositions — F08/F10 CLOSED)
+
+Owner instruction `lanjut disposisi F08/F10 (kecil)` authorized the two remaining minor dispositions agent-side. One superpowers-pipeline batch (FIN-CP02-F08-F10-REM, plan docs/plans/2026-12-26-fin-cp02-f08-f10-adr-wording-reconcile-exit-code-remediation.md, baseline 255e5ea):
+
+- **F08 (P3) CLOSED @ f3b2fbe (CI 51813770857 GREEN, first pass)** — ADR-0029 Decisions 3 & 4 amended with dated correction notes (ADR-0036 D4 precedent — the decision record stays intact): the cumulative-refund bound lives in `ProcessRefund` alone (`refundedTotalMinorFor`'s sole production caller; the webhook refund lane never opens a NEW reservation — replays resolve through the composite anchor into the no-effect arm); the webhook refund lane contains no bound check at all (the finalizer's exact-identity agreement is the lane's guard). The invariant already held; the docs now match the code.
+- **F10 (P3) CLOSED @ f3b2fbe (same run)** — the ops decision resolved: a manual-review backlog is operator attention, not success. `ReconcileRefundsExitCode` (Application layer, pure mapper): 0 CLEAN (clean scan + EMPTY durable worklist — the only success), 1 SCAN_FAILURE (the pre-existing exit-1 semantics, precedence over the backlog — a failed scan is the louder alert), 2 MANUAL_REVIEW_BACKLOG (the F10 correction). The command keys summary color + exit code on the durable `listOpen` worklist (across runs, not this scan's `manualReviewHeld` alone).
+
+Zero schema paths (PK/FK audit N/A). Local PHP lane unavailable — CI is the sole executor (plan §6). No CI-feedback round needed: first-pass green (51813770857).
+- **Next: owner-side only — F14 + PD-02/PD-03/PD-04 policy decisions, PRODUCTION_GAPS_DEFERRED. No agent-side FIN-CP02 work is pending.**
