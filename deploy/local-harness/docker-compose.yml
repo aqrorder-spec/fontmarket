@@ -5,6 +5,23 @@
 #   - ClamAV: clamd daemon on TCP 127.0.0.1:3310 (INSTREAM protocol — ADR-0023)
 #   - Mailpit: SMTP catch-all on 127.0.0.1:1025 (web UI :8025)
 #
+# HARN-05 remediation (the 2026-12-25 harness audit): every image is
+# PINNED to a verified tag (`latest` is not reproducible) and every
+# long-running service carries an EXPLICIT image-native healthcheck —
+# `docker compose ps` can now show all three services healthy, and the
+# drills start only against ready services. Pins verified 2026-12-26:
+#   - quay.io/minio/minio:RELEASE.2025-10-15T17-29-55Z — the FINAL
+#     community release. Registry note: the MinIO community project was
+#     archived upstream in Feb-2026 and its Docker Hub images were
+#     removed; quay.io is the official remaining registry.
+#   - quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z — the last client
+#     release (the one-shot bucket creator).
+#   - clamav/clamav:1.5.5-debian13-slim — ships clamdcheck.sh (the
+#     image's own HEALTHCHECK uses it with a 6m start period for the
+#     first signature-DB download, mirrored below).
+#   - axllent/mailpit:v1.35.1 — ships /mailpit readyz (the image's own
+#     HEALTHCHECK, mirrored below).
+#
 # NEVER a production posture: the credentials below are the vendors' local
 # development defaults, env-overridable, and exist only so the drills can
 # talk to the services. Production uses the owner-selected providers with
@@ -13,6 +30,7 @@
 #
 # Usage:
 #   docker compose -f deploy/local-harness/docker-compose.yml up -d
+#   docker compose -f deploy/local-harness/docker-compose.yml ps    # all three (healthy) before drilling
 #   docker compose -f deploy/local-harness/docker-compose.yml logs -f
 #   docker compose -f deploy/local-harness/docker-compose.yml down -v
 
@@ -20,7 +38,7 @@ name: fontmarket-local-harness
 
 services:
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:RELEASE.2025-10-15T17-29-55Z
     container_name: fontmarket-minio
     command: server /data --address :9000 --console-address ":9001"
     environment:
@@ -41,7 +59,7 @@ services:
 
   # One-shot bucket creator (the app expects asset.s3.bucket to exist).
   createbuckets:
-    image: minio/mc:latest
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
     container_name: fontmarket-minio-init
     depends_on:
       minio:
@@ -58,18 +76,25 @@ services:
       "
 
   clamav:
-    image: clamav/clamav:latest
+    image: clamav/clamav:1.5.5-debian13-slim
     container_name: fontmarket-clamav
     ports:
       - "127.0.0.1:3310:3310"  # clamd TCP (INSTREAM — the adapter's default TCP port)
     volumes:
       - clamd-data:/var/lib/clamav
-    # freshclam + clamd both run in the official image; first start takes a
-    # minute while the signature DB downloads. The drill itself is the
-    # readiness check (a FAIL with "unreachable" means still booting).
+    # freshclam + clamd both run in the official image; the first start
+    # downloads the signature DB — the start_period covers it (mirrors
+    # the image's own 6m HEALTHCHECK period; clamdcheck.sh ships in the
+    # image and pings the daemon).
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 6m
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.35.1
     container_name: fontmarket-mailpit
     ports:
       - "127.0.0.1:1025:1025"  # SMTP (no auth, catch-all)
@@ -78,6 +103,14 @@ services:
       # Everything is caught; nothing is relayed (MP_SMTP_ACCEPT_ANY + no relay).
       MP_SMTP_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
+    # The image's own HEALTHCHECK (/mailpit readyz hits /readyz — the
+    # documented liveness endpoint), mirrored explicitly.
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
 volumes:
   minio-data:
