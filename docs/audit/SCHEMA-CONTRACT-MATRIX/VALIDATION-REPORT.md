@@ -1,58 +1,48 @@
 # Validation report — Schema Contract Matrix
 
-**Repository:** `https://github.com/aqrorder-spec/fontmarket`  
-**Reviewed source commit:** `a9d1743c70967cd065efd258f9cf8f01706ac9d9`  
-**Target DB engines:** MySQL 8.4 and MariaDB 11.4  
+**Repository:** `https://github.com/aqrorder-spec/fontmarket`
+**Current reviewed source commit:** `e070b7f2fdfcc9fbe0525ebaf1674c9fae3cd2e0` (FIN-CP02 audit lineage; the manifest itself is sourced at `b1d223235ff0fd394b3501d7e306a20e0f3b0f3a` and no migration file changed between `b1d2232` and the audit HEADs — verified by `git diff --name-only 649adc5..HEAD | grep Migrations` = 0 files)
+**Target DB engines:** MySQL 8.4 and MariaDB 11.4
 **Target PHP:** 8.4
+**Report version:** 2.0 (regenerated 2026-12-25 by FIN-CP02 §5.3 — supersedes the `a9d1743c`-era v1 numbers: 29 migrations / 57 tables / 539 columns / 49 unique / 86 FK. Those numbers described the tree BEFORE the Engagement tables, the financial idempotency anchors, the refund namespacing/recovery metadata, and the redaction migrations landed; they were stale and are not copied forward.)
 
-## Source inspection
+## Source inspection (current tree, verified 2026-12-25)
 
-- Git tree at the reviewed commit contains exactly 29 module migration files.
-- The migration inventory matches the contract's 29 relative paths.
-- Each migration path now has a pinned Git blob SHA-1 fingerprint in the manifest.
-- Current repository `.github/workflows/ci.yml` still runs its existing MySQL 8.4 lane; it does not yet contain the dual-engine contract workflow.
-- Current `app/Commands/MigrationsGateCommand.php` table inventory predates the four Engagement production tables. `patches/patch-migrations-gate.diff` updates it from 64 to 68 expected production tables and changes the aggregate FK/unique values into safety floors.
+- Git tree at `e070b7f` contains exactly **38 module migration files** (`modules/*/Database/Migrations`; there is no `app/Database/Migrations` production path).
+- The migration inventory validator (`php spark migrations:gate inventory`) passes on the same set: six-digit runner-format filenames, namespace/class/file consistency, zero duplicate versions or classes.
+- Every migration path carries a pinned Git blob SHA-1 fingerprint in the manifest (**38 fingerprints**, `migration_blob_sha1`), keyed from the manifest's source commit `b1d2232`; the fingerprint set is unchanged through the audit HEADs.
+- `app/Commands/MigrationsGateCommand.php` currently codes an expected-table manifest of **72 tables**, a foreign-key floor of **72** and a unique-index floor of **40** (comment text in the file still says "71 tables" / "70 foreign keys" — cosmetic doc drift recorded as FIN-CP02 F11; the coded values are authoritative and green in CI).
 
-## Contract manifest
+## Contract manifest (scripts/database/schema-contract.json, contract_version 4)
 
 | Measure | Verified count |
 |---|---:|
-| Module migration files | 29 |
-| Expected production tables | 68 |
-| Module-owned tables | 57 |
-| Module-defined columns | 539 |
-| Primary-key assertions | 57 |
-| UNIQUE-index assertions | 49 |
-| Required query-index assertions | 47 |
-| Foreign-key assertions | 86 |
-| Migration source fingerprints | 29 |
+| Module migration files | 38 |
+| Migration source fingerprints (blob SHA-1) | 38 |
+| Expected production tables | 72 |
+| Module-owned tables | 61 |
+| Module-defined columns | 596 |
+| Primary-key assertions | 61 |
+| UNIQUE-index assertions | 58 |
+| Required query-index assertions | 50 |
+| Foreign-key assertions | 97 |
+| Required-column tables / rules | 61 / 10 |
+| Known gaps | none (`known_gaps: []`) |
 
-## Tests executed in this preparation environment
+## Live database matrix (GitHub Actions, dual engine + parity)
 
-- `php -l scripts/database/schema-contract.php` — passed.
-- `php -l scripts/database/compare-schema-contracts.php` — passed.
-- JSON parse and internal manifest count/coverage assertions — passed.
-- `--contract <path> --check-only` positive fixture — passed.
-- Modified migration source against pinned blob hash negative fixture — failed as expected.
-- Schema comparator equivalent-snapshot positive fixture — passed.
-- Schema comparator changed-column-type negative fixture — failed as expected.
-- GitHub Actions workflow YAML parse — passed.
-- `bash -n` for every workflow `run:` block — passed.
-- `php tests/run-schema-contract-fixtures.php` — passed as a self-contained regression suite, including separated and equals CLI option forms.
+- **FIN-CP02 re-run on the current audit HEAD — run `51784007481` on `e070b7f` (dispatched 2026-12-25): ALL THREE JOBS `success`:**
+  - Contract on PHP 8.4 / **MySQL 8.4** — success.
+  - Contract on PHP 8.4 / **MariaDB 11.4** — success.
+  - **MySQL 8.4 vs MariaDB 11.4 parity** — success.
+  - https://github.com/aqrorder-spec/fontmarket/actions/runs/51784007481
+- Prior matrix green in the same manifest era: run `51638148794` on `9f149a1` (the redaction-migration batch C head), which resynced the fixtures expectations to the 38-fingerprint contract (36→38 files, 71→72 tables, 574→596 columns) after the matrix run `51636874668` correctly failed closed on the inventory drift.
+- The matrix workflow is path-filtered (migrations / repositories / queries / gate command / `scripts/database/**`); the FIN-CP02 audit batches (docs + tests only) touch none of those paths, so the `e070b7f` run above IS the current-HEAD schema verification demanded by the checkpoint: the migration set is byte-identical from `649adc5` through the audit HEADs.
 
-The CLI option parser was corrected to accept both `--output path` and `--output=path`. The previous workflow used the former while the exporter only supported the latter, which would have prevented snapshot creation.
+## Migration rollback discipline (checked, not executed against production)
 
-## Not executed
-
-- Live migrations and schema assertions on MySQL 8.4.
-- Live migrations and schema assertions on MariaDB 11.4.
-- Real cross-engine parity using database-generated snapshots.
-- Full PHPUnit suite against MariaDB.
-
-The preparation container has PHP 8.4 but does not have `ext-mysqli`, Docker Engine, MySQL client/server, or MariaDB client/server. Therefore no live DB result is claimed. The new GitHub Actions workflow is prepared but has not been committed or run against the repository.
+All 38 migrations carry a `down()`; the financial set (Finance 4 + Payment 7 + Promotion 1 + Order 2 + Checkout 3) was reviewed line-by-line in FIN-CP02 Task 4: forward-only data preflights fail loudly on pre-existing duplicates; the idempotency-anchor migration's `down()` restores the legacy plain keys and drops the anchor columns; the taxonomy rollback fix (ADR-0028 D7) drops only the indexes it created. Down/re-up cycles on a disposable database are exercised by the matrix lanes and the contract fixtures; no production rollback is performed or claimed.
 
 ## Status
 
-**Static preparation: PASS. Live database matrix: NOT RUN.**
-
-Do not mark the database checkpoint complete until both engine jobs and the schema parity job are green and their artifacts are retained.
+**Live database matrix: PASS (MySQL 8.4 + MariaDB 11.4 + parity) at the current audit HEAD.** The v1 preparation-era "NOT RUN" status is superseded: the dual-engine workflow is committed, path-gated, and green (latest: run `51784007481` on `e070b7f`, 2026-12-25, dispatched by FIN-CP02).
