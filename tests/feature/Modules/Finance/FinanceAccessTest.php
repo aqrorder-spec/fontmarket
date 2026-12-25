@@ -104,6 +104,64 @@ final class FinanceAccessTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // FIN-CP02/F07 — authenticated-but-unauthorized denial proven over
+    // HTTP (the audit's Authorizer-level caveat closed): a logged-in
+    // buyer requesting /admin/finance gets the 403 denied state, never
+    // a data leak
+    // ----------------------------------------------------------------
+
+    public function testAnAuthenticatedBuyerIsDeniedAdminFinanceOverHttp(): void
+    {
+        $buyer = $this->stageShieldUser('buyer');
+
+        $this->loginShieldUser($buyer);
+
+        $result = $this->get('admin/finance');
+
+        $result->assertStatus(403);
+        $result->assertSee('Permission denied', 'h2');
+        $result->assertDontSee('Totals — last 30 days'); // the denied state renders no ledger data
+    }
+
+    public function testAnAuthenticatedCreatorIsDeniedAdminFinanceOverHttp(): void
+    {
+        $creator = $this->stageShieldUser('creator');
+
+        $this->loginShieldUser($creator);
+
+        $result = $this->get('admin/finance');
+
+        $result->assertStatus(403);
+        $result->assertSee('Permission denied', 'h2');
+        $result->assertDontSee('Totals — last 30 days');
+    }
+
+    /**
+     * Stage a real Shield principal in the given group (the
+     * ReviewSubmitOwnTest stageUser + loginShieldUserById idiom).
+     */
+    private function stageShieldUser(string $group): \CodeIgniter\Shield\Entities\User
+    {
+        helper('auth');
+
+        $users  = model(\CodeIgniter\Shield\Models\UserModel::class);
+        $suffix = bin2hex(random_bytes(4));
+
+        $user = new \CodeIgniter\Shield\Entities\User();
+        $user->fill([
+            'username' => 'fin_access_' . $suffix,
+            'email'    => 'fin_access_' . $suffix . '@example.test',
+            'password' => 'Secret1234!',
+        ]);
+        $users->save($user);
+
+        $saved = $users->findById((int) $users->getInsertID());
+        $saved?->addGroup($group);
+
+        return $saved;
+    }
+
+    // ----------------------------------------------------------------
     // IDOR negative (creator B must never see creator A's statements)
     // ----------------------------------------------------------------
 

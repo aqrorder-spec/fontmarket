@@ -67,6 +67,12 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
 
         PaymentTestDatabase::stageAll([self::BUYER]);
 
+        // FIN-CP02/F06: the manual-resolution operator gate — the
+        // self-asserted CLI actors (202/303 below) are staged as REAL
+        // principals holding finance.refunds.process.
+        $this->stageAuthorizedOperator(202);
+        $this->stageAuthorizedOperator(303);
+
         PaymentTestDatabase::order(self::BUYER, self::ORDER_NUMBER, [
             'id'             => self::ORDER_ID,
             'order_number'   => self::ORDER_NUMBER,
@@ -547,6 +553,33 @@ final class RefundRetryRecoveryIntegrationTest extends TestCase
     // P1-FIN-RR-06 — the resolved-case/terminal-refund verdict
     // consistency on the REAL schema
     // ----------------------------------------------------------------
+
+
+    /**
+     * FIN-CP02/F06: stage a principal holding finance.refunds.process
+     * (the 'finance' group) for a KNOWN operator id (the users table
+     * persists across tests while its auth_groups_users child is
+     * truncated per tearDown — both branches are idempotent).
+     */
+    private function stageAuthorizedOperator(int $operatorId): void
+    {
+        if (db()->table('users')->select('id')->where('id', $operatorId)->limit(1)->get()->getRowArray() === null) {
+            db()->table('users')->insert([
+                'id'       => $operatorId,
+                'username' => 'fin_op_' . $operatorId,
+                'status'   => 'active',
+                'active'   => 1,
+            ]);
+        }
+
+        if (db()->table('auth_groups_users')->select('id')->where('user_id', $operatorId)->where('group', 'finance')->limit(1)->get()->getRowArray() === null) {
+            db()->table('auth_groups_users')->insert([
+                'user_id'    => $operatorId,
+                'group'      => 'finance',
+                'created_at' => '2026-12-24 12:00:00',
+            ]);
+        }
+    }
 
     private function manualResolution(): ResolveRefundManually
     {

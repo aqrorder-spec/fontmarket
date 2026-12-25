@@ -87,6 +87,28 @@ final class RefundRecoveryLifecycleTest extends TestCase
             ),
         );
 
+        // FIN-CP02/F06: the manual-resolution operator gate — the
+        // operators the handle() call sites self-assert (101/202/303) are
+        // staged as REAL principals holding finance.refunds.process.
+        foreach ([101, 202, 303] as $operatorId) {
+            if (db()->table('users')->select('id')->where('id', $operatorId)->limit(1)->get()->getRowArray() === null) {
+                db()->table('users')->insert([
+                    'id'       => $operatorId,
+                    'username' => 'fin_op_' . $operatorId,
+                    'status'   => 'active',
+                    'active'   => 1,
+                ]);
+            }
+
+            if (db()->table('auth_groups_users')->select('id')->where('user_id', $operatorId)->where('group', 'finance')->limit(1)->get()->getRowArray() === null) {
+                db()->table('auth_groups_users')->insert([
+                    'user_id'    => $operatorId,
+                    'group'      => 'finance',
+                    'created_at' => '2026-12-24 12:00:00',
+                ]);
+            }
+        }
+
         $this->verifiedTransactionId = $this->transactions->insert(PaymentTransaction::recordVerified(
             attemptId: $attemptId,
             provider: 'fake',

@@ -858,9 +858,9 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         // F-06 lesson (run 51428563098): resolved_by is FK-bound to
         // users.id — the acting operators must be REAL users rows or
         // InnoDB rejects the resolution UPDATE inside the boundary.
-        $operatorA = $this->insertUser();
-        $operatorB = $this->insertUser();
-        $operatorLate = $this->insertUser();
+        $operatorA = $this->insertAuthorizedOperator();
+        $operatorB = $this->insertAuthorizedOperator();
+        $operatorLate = $this->insertAuthorizedOperator();
 
         $refundRef = 'RF-' . $this->opaque22('r12');
         $refundId  = $this->insertOpenReservation($txnId, $orderId, $buyerId, $refundRef, 2500, [
@@ -1223,6 +1223,25 @@ final class RefundConcurrencyTest extends MysqlConcurrencyTestCase
         ]);
 
         return (int) db()->insertID();
+    }
+
+    /**
+     * FIN-CP02/F06: a principal holding finance.refunds.process (the
+     * 'finance' group) — the manual-resolution operator gate resolves the
+     * self-asserted actor against the real RBAC directory on this MySQL
+     * lane too.
+     */
+    private function insertAuthorizedOperator(): int
+    {
+        $operatorId = $this->insertUser();
+
+        db()->table('auth_groups_users')->insert([
+            'user_id'    => $operatorId,
+            'group'      => 'finance',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return $operatorId;
     }
 
     private function insertPaidOrder(int $buyerId, string $orderNumber): int

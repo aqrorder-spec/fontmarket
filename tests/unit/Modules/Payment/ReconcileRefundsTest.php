@@ -62,6 +62,9 @@ final class ReconcileRefundsTest extends TestCase
 
     private int $verifiedTransactionId;
 
+    /** FIN-CP02/F06: the authorized principal the manual resolutions act through. */
+    private int $operatorId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -73,6 +76,7 @@ final class ReconcileRefundsTest extends TestCase
         $this->outbox         = new SpyOutbox();
         $this->audit          = new SpyAuditWriter();
         $this->orderStatus    = new SpyOrderStatusMutation();
+        $this->operatorId      = self::stageAuthorizedOperator();
 
         $attemptId = (new InMemoryPaymentAttemptRepository())->insert(
             \Modules\Payment\Domain\Entities\PaymentAttempt::initiate(
@@ -113,6 +117,32 @@ final class ReconcileRefundsTest extends TestCase
             $this->audit,
             new FixedClock(self::NOW),
         );
+    }
+
+    /**
+     * FIN-CP02/F06: stage a principal holding finance.refunds.process
+     * (the 'finance' group) — the manual-resolution operator gate
+     * resolves the self-asserted actor against the REAL RBAC directory.
+     */
+    private static function stageAuthorizedOperator(): int
+    {
+        $suffix = bin2hex(random_bytes(4));
+
+        db()->table('users')->insert([
+            'username' => 'fin_op_' . $suffix,
+            'status'   => 'active',
+            'active'   => 1,
+        ]);
+
+        $operatorId = (int) db()->insertID();
+
+        db()->table('auth_groups_users')->insert([
+            'user_id'    => $operatorId,
+            'group'      => 'finance',
+            'created_at' => '2026-12-24 12:00:00',
+        ]);
+
+        return $operatorId;
     }
 
     private function finalizer(): FinalizeRefundOperation
@@ -278,7 +308,7 @@ final class ReconcileRefundsTest extends TestCase
             new FixedClock(self::NOW),
         );
 
-        $view = $resolution->handle($seeded->refundRef, 33, 'processed', 'evidence://paypal-history/ABC-99');
+        $view = $resolution->handle($seeded->refundRef, $this->operatorId, 'processed', 'evidence://paypal-history/ABC-99');
 
         $this->assertSame('processed', $view->status);
 
@@ -291,7 +321,7 @@ final class ReconcileRefundsTest extends TestCase
         $case = $this->recoveryCases->find($caseId);
         $this->assertSame('resolved', $case->status);
         $this->assertSame('processed', $case->resolution);
-        $this->assertSame(33, $case->resolvedBy);
+        $this->assertSame($this->operatorId, $case->resolvedBy);
         $this->assertSame('evidence://paypal-history/ABC-99', $case->evidenceRef);
         $this->assertNotNull($case->resolvedAt);
 
@@ -323,7 +353,7 @@ final class ReconcileRefundsTest extends TestCase
             new FixedClock(self::NOW),
         );
 
-        $view = $resolution->handle($seeded->refundRef, 33, 'rejected', 'evidence://no-movement-found');
+        $view = $resolution->handle($seeded->refundRef, $this->operatorId, 'rejected', 'evidence://no-movement-found');
 
         $this->assertSame('rejected', $view->status);
         $this->assertSame(0, $this->refunds->refundedTotalMinorFor($this->verifiedTransactionId), 'The manual rejection released the cap exactly once.');
@@ -345,7 +375,7 @@ final class ReconcileRefundsTest extends TestCase
 
         // no case at all -> refused
         try {
-            $resolution->handle($seeded->refundRef, 33, 'processed', 'evidence://x');
+            $resolution->handle($seeded->refundRef, $this->operatorId, 'processed', 'evidence://x');
             $this->fail('A resolution without a recovery case must be refused.');
         } catch (\RuntimeException $refused) {
             $this->assertStringContainsString('carries no recovery case', $refused->getMessage());
@@ -365,10 +395,104 @@ final class ReconcileRefundsTest extends TestCase
         ));
 
         try {
-            $resolution->handle($seeded->refundRef, 33, 'processed', '  ');
+            $resolution->handle($seeded->refundRef, $this->operatorId, 'processed', '  ');
             $this->fail('An empty evidence reference must be refused.');
         } catch (\RuntimeException $refused) {
             $this->assertStringContainsString('evidence reference', $refused->getMessage());
         }
+    }
+
+    // ----------------------------------------------------------------
+    // FIN-CP02/F06 — the operator gate: the self-asserted actor is an
+    // AUTHORIZED PRINCIPAL or the resolution is refused fail-closed
+    // ----------------------------------------------------------------
+
+    public function testAnUnknownOperatorIdIsRefusedFailClosedWithAnAuditedRefusal(): void
+    {
+        $seeded = $this->seedReservation([]);
+        $this->recoveryCases->insert(RefundRecoveryCase::open(
+            refundId: (int) $seeded->id,
+            refundRef: $seeded->refundRef,
+            paymentTransactionId: $this->verifiedTransactionId,
+            orderId: self::ORDER_ID,
+            provider: 'fake',
+            providerCaptureId: null,
+            amountMinor: 1000,
+            currency: 'USD',
+            reasonCode: RefundRecoveryCase::REASON_MANUAL_HOLD,
+        ));
+
+        $resolution = new ResolveRefundManually(
+            $this->transactions,
+            $this->refunds,
+            $this->recoveryCases,
+            $this->finalizer(),
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $resolution->handle($seeded->refundRef, 999999, 'processed', 'evidence://x');
+            $this->fail('A self-asserted id that names no principal must be refused.');
+        } catch (\RuntimeException $refused) {
+            $this->assertStringContainsString('not an authorized principal', $refused->getMessage());
+        }
+
+        $this->assertContains('payment.manual_resolution_refused_unauthorized', $this->audit->actions(), 'The refusal is audited (the ops-visible refusal trail).');
+        $this->assertNotContains('payment.refund_recovery_resolved', $this->audit->actions(), 'No resolution happened.');
+        $this->assertSame([], $this->outbox->eventNames(), 'No finance event moved.');
+        $this->assertNotEquals('processed', $this->refunds->find((int) $seeded->id)->statusValue(), 'The refund reservation never moved.');
+    }
+
+    public function testAKnownOperatorWithoutThePermissionIsRefusedFailClosed(): void
+    {
+        // A principal that exists but carries only the buyer group.
+        $suffix = bin2hex(random_bytes(4));
+
+        db()->table('users')->insert([
+            'username' => 'buyer_op_' . $suffix,
+            'status'   => 'active',
+            'active'   => 1,
+        ]);
+
+        $buyerOperatorId = (int) db()->insertID();
+
+        db()->table('auth_groups_users')->insert([
+            'user_id'    => $buyerOperatorId,
+            'group'      => 'buyer',
+            'created_at' => '2026-12-24 12:00:00',
+        ]);
+
+        $seeded = $this->seedReservation([]);
+        $this->recoveryCases->insert(RefundRecoveryCase::open(
+            refundId: (int) $seeded->id,
+            refundRef: $seeded->refundRef,
+            paymentTransactionId: $this->verifiedTransactionId,
+            orderId: self::ORDER_ID,
+            provider: 'fake',
+            providerCaptureId: null,
+            amountMinor: 1000,
+            currency: 'USD',
+            reasonCode: RefundRecoveryCase::REASON_MANUAL_HOLD,
+        ));
+
+        $resolution = new ResolveRefundManually(
+            $this->transactions,
+            $this->refunds,
+            $this->recoveryCases,
+            $this->finalizer(),
+            $this->audit,
+            new FixedClock(self::NOW),
+        );
+
+        try {
+            $resolution->handle($seeded->refundRef, $buyerOperatorId, 'processed', 'evidence://x');
+            $this->fail('A principal without finance.refunds.process must be refused.');
+        } catch (\RuntimeException $refused) {
+            $this->assertStringContainsString('not an authorized principal', $refused->getMessage());
+        }
+
+        $this->assertContains('payment.manual_resolution_refused_unauthorized', $this->audit->actions());
+        $this->assertSame([], $this->outbox->eventNames());
     }
 }

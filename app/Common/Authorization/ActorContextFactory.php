@@ -70,6 +70,52 @@ final class ActorContextFactory
     }
 
     /**
+     * FIN-CP02/F06 — resolve an ActorContext for a PRINCIPAL by user id,
+     * WITHOUT a session (the CLI money surfaces' operator authorization:
+     * spark payment:resolve-refund self-asserts --by=<operatorUserId>,
+     * which was never verified against the real RBAC directory).
+     *
+     * Returns null when the id resolves to no user (a self-asserted id
+     * that names no principal fails closed at the caller's gate).
+     * Deliberately does NOT touch the ERN-2 $builds counter — this is
+     * not a request-scoped build(); the ActorContextSingleBuildTest
+     * bound stays per-request only.
+     */
+    public static function forUserId(int $userId): ?ActorContext
+    {
+        if ($userId <= 0 || ! function_exists('model')) {
+            return null;
+        }
+
+        $user = model(\CodeIgniter\Shield\Models\UserModel::class)->findById($userId);
+
+        if ($user === null) {
+            return null;
+        }
+
+        $groups = method_exists($user, 'getGroups')
+            ? (array) $user->getGroups()
+            : [];
+
+        return new ActorContext(
+            (int) $user->id,
+            (string) $user->email,
+            $groups,
+            self::resolvePermissions($groups),
+            CorrelationId::current(),
+        );
+    }
+
+    /**
+     * @param list<string> $groups
+     * @return list<string>
+     */
+    public static function permissionsForGroups(array $groups): array
+    {
+        return self::resolvePermissions($groups);
+    }
+
+    /**
      * @param list<string> $groups
      * @return list<string>
      */

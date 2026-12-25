@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Application\Commands;
 
+use Common\Authorization\ActorContextFactory;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
@@ -59,6 +62,16 @@ use RuntimeException;
  * order mutation, the outbox event, and the audit row — one
  * three-valued-commit boundary, never a half-resolved case.
  *
+ * FIN-CP02/F06 (2026-12-25; docs/plans/2026-12-25-fin-cp02-f06-f07-
+ * authorization-evidence-remediation.md): the operator is an
+ * AUTHORIZED PRINCIPAL, not a self-asserted id — before anything else
+ * the actor is resolved against the REAL RBAC directory
+ * (ActorContextFactory::forUserId: a user that exists) and must hold
+ * finance.refunds.process (the 'finance' group / the admin wildcard).
+ * An unauthorized or unknown operator is refused fail-closed WITH an
+ * audited refusal row — the security check "manual recovery requires
+ * actor and evidence" is now ENFORCED, not procedural.
+ *
  * @covers PAY-007 P1-RF-02 P1-FIN-RR-03
  */
 final class ResolveRefundManually
@@ -84,6 +97,40 @@ final class ResolveRefundManually
      */
     public function handle(string $refundRef, int $actorId, string $decision, string $evidenceRef): RefundView
     {
+        // F06 (FIN-CP02): the OPERATOR GATE — the self-asserted CLI
+        // actor is resolved against the real RBAC directory BEFORE any
+        // other work. An unknown id (no principal) or a principal
+        // without finance.refunds.process is refused fail-closed, with
+        // an audited refusal: the operator's attestation is the
+        // disposition authority, so the authority itself is now
+        // verified, not assumed.
+        $operator = ActorContextFactory::forUserId($actorId);
+
+        if ($operator === null || ! Authorizer::forActor($operator)->can(Permissions::FINANCE_REFUNDS_PROCESS)) {
+            log_message(
+                'error',
+                '[payment] manual resolution REFUSED for refund "{ref}": operator #{id} is not an authorized principal (finance.refunds.process required).',
+                ['ref' => $refundRef, 'id' => $actorId],
+            );
+
+            $this->audit->record(
+                'payment.manual_resolution_refused_unauthorized',
+                'user',
+                $actorId,
+                [
+                    'refund_ref' => $refundRef,
+                    'operator_id' => $actorId,
+                    'required_permission' => Permissions::FINANCE_REFUNDS_PROCESS,
+                    'correlation' => 'payment.manual_resolution',
+                ],
+            );
+
+            throw new RuntimeException(sprintf(
+                'Operator #%d is not an authorized principal for manual refund resolution (finance.refunds.process required — the finance group or the admin wildcard).',
+                $actorId,
+            ));
+        }
+
         $refundRef = trim($refundRef);
 
         if (! in_array($decision, [RefundRecoveryCase::RESOLUTION_PROCESSED, RefundRecoveryCase::RESOLUTION_REJECTED], true)) {
