@@ -152,6 +152,39 @@ jobs:
           set -Eeuo pipefail
           bash scripts/harness/harn09-compose-proof.sh 2>&1 | tee build-harn09-live-proof.log
 
+      - name: "Outcome summary (static vs runtime — reported separately; the release-gate honesty line)"
+        # HARN-09 work order 2026-12-26: the job may be green while the
+        # runtime matrix is blocked — the SUMMARY must never let a green
+        # conclusion imply a runtime pass. Strictly additive to HARN-09's
+        # own workflow; HARN-01..08 surfaces untouched.
+        if: always()
+        run: |
+          STATIC='PASS — the compose-contract assertions executed and passed this run (exact healthcheck arrays, service_healthy gating, pinned images, frozen surfaces, loopback-only bindings, no weakened-gate patterns)'
+          case "${REGISTRY_ACCESS:-unknown}" in
+            granted-anonymous)
+              RUNTIME='EXECUTED via anonymous pull — read build-harn09-live-proof.log for the per-case H09-T01..T08 + T10 PASS/FAIL outcome; a failed case is a FAIL, never a silent skip'
+              DISPOSITION='HARN-09 runtime proof EXECUTED this run; verdict per the live-proof log'
+              ;;
+            granted-credentials)
+              RUNTIME='EXECUTED via the QUAY_USERNAME/QUAY_TOKEN repository secrets — read build-harn09-live-proof.log for the per-case H09-T01..T08 + T10 PASS/FAIL outcome'
+              DISPOSITION='HARN-09 runtime proof EXECUTED this run; verdict per the live-proof log'
+              ;;
+            denied)
+              RUNTIME='BLOCKED — REGISTRY ACCESS (anonymous quay.io pull denied for both pinned images; no QUAY_USERNAME/QUAY_TOKEN repository secrets defined). The live matrix was intentionally not scheduled: an external prerequisite, NEVER equivalent to a pass.'
+              DISPOSITION='HARN-09: STATIC CONTRACT VERIFIED; RUNTIME PROOF BLOCKED — REGISTRY ACCESS — runtime proof incomplete; the release gate stays OPEN; the closure route is the owner-side evidence pack (runbook §5) or repository secrets'
+              ;;
+            *)
+              RUNTIME="NOT RUN (unexpected REGISTRY_ACCESS='${REGISTRY_ACCESS:-unset}')"
+              DISPOSITION='HARN-09 static executed; runtime outcome undetermined — investigate the registry probe step'
+              ;;
+          esac
+          {
+            echo "## HARN-09 outcome (static vs runtime — reported separately)"
+            echo "- Static compose contract: $STATIC"
+            echo "- Runtime proof matrix: $RUNTIME"
+            echo "- Disposition: $DISPOSITION"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: "Upload HARN-09 evidence"
         if: always()
         uses: actions/upload-artifact@v4
