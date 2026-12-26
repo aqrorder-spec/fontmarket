@@ -44,13 +44,39 @@ php spark list > /dev/null && echo "install OK"
 
    The acknowledgment is logged loudly on every boot; remove it the day
    the real adapters land.
-5. **Seed the baseline roles** (OWNER decision on production data):
+5. **Production email configuration gate (FM-ST-12).** Production
+   refuses to boot while the transactional sender is still the
+   `no-reply@fontmarket.invalid` reserved placeholder or the SMTP
+   transport is incomplete (protocol `smtp` with blank host/user/pass).
+   Configure a verified real sender first:
+
+   ```bash
+   # .env — the real production email posture (values are owner secrets)
+   email.fromEmail = 'no-reply@<verified-domain>'
+   email.SMTPHost = <verified relay host>
+   email.SMTPUser = <relay user>
+   email.SMTPPass = <relay password>
+   ```
+
+   Interim deferral ONLY while real SMTP is still pending — logged
+   loudly on every boot, independent from the ERN-6 storage/scanner
+   acknowledgment:
+
+   ```bash
+   FONTMARKET_ACK_EMAIL_POSTURE=1
+   ```
+
+   SPF/DKIM/DMARC, envelope alignment, bounce handling and real
+   delivery for the five template families remain OWNER-side release
+   evidence (the re-audit gate); the boot gate only makes the
+   placeholder impossible to ship silently.
+6. **Seed the baseline roles** (OWNER decision on production data):
 
    ```bash
    php spark db seed RolePermissionSeeder
    ```
 
-6. **Frontend assets**: `npm ci && npm run build` (Vite output to
+7. **Frontend assets**: `npm ci && npm run build` (Vite output to
    `public/build/`).
 
 ## 3. Every release

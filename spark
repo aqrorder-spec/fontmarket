@@ -108,5 +108,20 @@ require FCPATH . '../vendor/autoload.php';
 
 (new Common\Boot\ProductionPostureGuard())->assert();
 
+/*
+ * --------------------------------------------------------------------
+ * FM-ST-12 production email configuration gate — CLI entry
+ * (storefront re-audit 2026-12-26, Batch D remainder).
+ * --------------------------------------------------------------------
+ * Same dual-entry discipline as the ERN-6 gate above: under
+ * CI_ENVIRONMENT=production the transactional email posture must be
+ * real — a reserved .invalid placeholder sender or an incomplete SMTP
+ * transport (protocol smtp with blank host/user/pass) refuses to run
+ * commands unless the owner acknowledges the deferral explicitly via
+ * FONTMARKET_ACK_EMAIL_POSTURE=1. The environment resolves the same
+ * way the guard itself resolves it (Boot defineEnvironment precedence).
+ */
+(new Common\Boot\ProductionEmailConfigurationGuard())->assert();
+
 exit(Boot::bootSpark($paths));
 

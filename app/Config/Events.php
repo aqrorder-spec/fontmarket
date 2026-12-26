@@ -62,6 +62,20 @@ Events::on('pre_system', static function (): void {
 
     /*
      * --------------------------------------------------------------------
+     * FM-ST-12 production email posture guard (storefront re-audit
+     * 2026-12-26, Batch D remainder): boot fails closed when the
+     * transactional email identity is still the RFC 2606 reserved
+     * .invalid placeholder (or empty) or the SMTP transport is
+     * incomplete under CI_ENVIRONMENT=production — unless the owner
+     * acknowledges the deferral via FONTMARKET_ACK_EMAIL_POSTURE (a
+     * SEPARATE, independent owner decision from the ERN-6
+     * FONTMARKET_ACK_UNSAFE_POSTURE storage/scanner deferral).
+     * --------------------------------------------------------------------
+     */
+    (new \Common\Boot\ProductionEmailConfigurationGuard())->assert(ENVIRONMENT);
+
+    /*
+     * --------------------------------------------------------------------
      * Debug Toolbar Listeners.
      * --------------------------------------------------------------------
      * If you delete, they will no longer be collected.
