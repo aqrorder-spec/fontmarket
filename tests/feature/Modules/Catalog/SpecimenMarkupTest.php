@@ -108,11 +108,17 @@ final class SpecimenMarkupTest extends TestCase
         self::assertMatchesRegularExpression('/<section[^>]*data-fm-specimen[^>]*data-endpoint="/', $body);
         self::assertMatchesRegularExpression('/<section[^>]*data-fm-specimen[^>]*data-csrf="/', $body);
 
-        // Every control the script binds (specimen.js:24-27).
-        $result->assertSeeElement('input[data-fm-specimen-text]');
-        $result->assertSeeElement('input[data-fm-specimen-size]');
-        $result->assertSeeElement('input[data-fm-specimen-leading]');
-        $result->assertSeeElement('select[data-fm-specimen-align]');
+        // Every control the script binds (specimen.js:24-27) — raw-body
+        // markup assertions: CI4's DOMParser selector grammar is
+        // attr=value ONLY (parseSelector explode('=') fatals on a bare
+        // attribute name with no value — run 51945703495 diagnosed the
+        // 'Undefined array key 1'); the [tag + attr + delimiter] regex
+        // pins each bare hook exactly (the -size regex stays distinct
+        // from the -size-value span by the <input anchor).
+        self::assertMatchesRegularExpression('/<input[^>]*\sdata-fm-specimen-text[\s>]/', $body);
+        self::assertMatchesRegularExpression('/<input[^>]*\sdata-fm-specimen-size[\s>]/', $body);
+        self::assertMatchesRegularExpression('/<input[^>]*\sdata-fm-specimen-leading[\s>]/', $body);
+        self::assertMatchesRegularExpression('/<select[^>]*\sdata-fm-specimen-align[\s>]/', $body);
 
         // The preview payload carries the family name (data-initial — the
         // JS restore value) and the beacon pins THIS product's id.
