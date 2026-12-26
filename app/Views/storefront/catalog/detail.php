@@ -16,6 +16,13 @@
  * @var array<string, mixed> $product detail payload:
  *      product (row), family_name, foundry, styles, metadata,
  *      categories, tags, license_options
+ *
+ * STOREFRONT FM-ST-02: the licenses section carries the CSRF-protected
+ * add-to-cart form — identifiers + quantity only (hidden product_slug,
+ * radio license_option_id, number quantity); the price column is
+ * display-only server-rendered text and AddItemToCart re-resolves the
+ * live price server-side. Unpriced options render disabled (never
+ * submittable). Guests submit into the session filter's login redirect.
  */
 $product     = $product ?? [];
 $p           = $product['product'] ?? [];
@@ -161,37 +168,69 @@ $options     = $product['license_options'] ?? [];
     <?php endif; ?>
 
     <?php if ($options !== []): ?>
+        <?php
+        // STOREFRONT FM-ST-02: an option is SUBMITTABLE only when a price
+        // resolves server-side (option override or the product base) — the
+        // add-to-cart form submits identifiers + quantity ONLY, never a
+        // price; AddItemToCart re-resolves the live price at mutation time.
+        $optionIsPriced = static fn (array $option): bool => ($option['price_override'] ?? null) !== null
+            || (isset($p['price_amount_minor']) && $p['price_amount_minor'] !== null);
+        ?>
         <section class="fm-catalog-detail__licenses" aria-labelledby="licenses-heading">
             <h2 id="licenses-heading">Licenses</h2>
-            <table class="fm-table">
-                <thead>
-                <tr>
-                    <th scope="col">License</th>
-                    <th scope="col">Price</th>
-                </tr>
-                </thead>
-                <tbody>
-                <?php foreach ($options as $option): ?>
+            <form method="post" action="/cart/items" class="fm-license-form" aria-describedby="licenses-heading">
+                <?= csrf_input() ?>
+                <input type="hidden" name="product_slug" value="<?= esc($p['slug'] ?? '') ?>">
+                <table class="fm-table">
+                    <thead>
                     <tr>
-                        <td>
-                            <?= esc($option['template_name'] ?? ('Template #' . ($option['license_template_id'] ?? 0))) ?>
-                            <?php if (! empty($option['is_default'])): ?>
-                                <span class="fm-badge fm-badge--ok">Default</span>
-                            <?php endif; ?>
-                        </td>
-                        <td class="fm-money">
-                            <?php if (isset($option['price_override']) && $option['price_override'] !== null): ?>
-                                <?= esc(number_format(((int) $option['price_override']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
-                            <?php elseif (isset($p['price_amount_minor']) && $p['price_amount_minor'] !== null): ?>
-                                <?= esc(number_format(((int) $p['price_amount_minor']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
-                            <?php else: ?>
-                                <span class="fm-muted">To be configured</span>
-                            <?php endif; ?>
-                        </td>
+                        <th scope="col">Choose</th>
+                        <th scope="col">License</th>
+                        <th scope="col">Price</th>
                     </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($options as $option): ?>
+                        <tr>
+                            <td>
+                                <?php if ($optionIsPriced($option)): ?>
+                                    <input type="radio" name="license_option_id" required
+                                           value="<?= esc((string) ($option['id'] ?? 0)) ?>"
+                                           aria-label="<?= esc('Buy under ' . ($option['template_name'] ?? ('Template #' . ($option['license_template_id'] ?? 0)))) ?>"
+                                           <?= ! empty($option['is_default']) ? 'checked' : '' ?>>
+                                <?php else: ?>
+                                    <input type="radio" name="license_option_id"
+                                           value="<?= esc((string) ($option['id'] ?? 0)) ?>" disabled>
+                                    <span class="fm-muted">Unavailable</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?= esc($option['template_name'] ?? ('Template #' . ($option['license_template_id'] ?? 0))) ?>
+                                <?php if (! empty($option['is_default'])): ?>
+                                    <span class="fm-badge fm-badge--ok">Default</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="fm-money">
+                                <?php if (isset($option['price_override']) && $option['price_override'] !== null): ?>
+                                    <?= esc(number_format(((int) $option['price_override']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
+                                <?php elseif (isset($p['price_amount_minor']) && $p['price_amount_minor'] !== null): ?>
+                                    <?= esc(number_format(((int) $p['price_amount_minor']) / 100, 2)) ?> <?= esc($p['currency'] ?? '') ?>
+                                <?php else: ?>
+                                    <span class="fm-muted">To be configured</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+                <div class="fm-license-form__controls">
+                    <label for="fm-add-quantity">Quantity</label>
+                    <input type="number" id="fm-add-quantity" name="quantity"
+                           value="1" min="<?= \Modules\Cart\Config\CartRules::QUANTITY_MIN ?>"
+                           max="<?= \Modules\Cart\Config\CartRules::QUANTITY_MAX ?>" required>
+                    <button type="submit" class="fm-btn fm-btn--primary">Add to cart</button>
+                </div>
+            </form>
             <p class="fm-muted">Purchases snapshot the price and license at checkout time.</p>
         </section>
     <?php else: ?>

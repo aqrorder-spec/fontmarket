@@ -65,6 +65,13 @@ final class MaintenanceModeFilterTest extends TestCase
         $search = $this->get('search');
         $search->assertStatus(503);
 
+        // STOREFRONT FM-ST-01: the root landing (now the catalog listing
+        // route registered by the Catalog module) stays behind the same
+        // maintenance gate — the '' URI pattern covers it.
+        $root = $this->get('/');
+        $root->assertStatus(503);
+        self::assertStringContainsString('Maintenance in progress', (string) $root->response()->getBody());
+
         // The operator's way in stays up: auth renders normally.
         $auth = $this->get('auth/login');
         self::assertNotSame(503, $auth->response()->getStatusCode());
@@ -76,5 +83,9 @@ final class MaintenanceModeFilterTest extends TestCase
 
         $storefront = $this->get('catalog/products');
         self::assertNotSame(503, $storefront->response()->getStatusCode());
+
+        // The root landing re-opens with the storefront (FM-ST-01).
+        $root = $this->get('/');
+        self::assertNotSame(503, $root->response()->getStatusCode());
     }
 }

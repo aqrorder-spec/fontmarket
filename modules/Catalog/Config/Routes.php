@@ -26,7 +26,18 @@ use CodeIgniter\Router\RouteCollection;
 
 // --------------------------------------------------------------------
 // Public storefront (CAT-007: published-only reads; guests included).
+//
+// Storefront root (STOREFRONT FM-ST-01): the catalog listing IS the
+// marketplace landing — the SAME published-products page served at
+// /catalog/products (guests read; CAT-007 published-only). Route-level
+// 'namespace' option (CI 4.7 RouteCollection::create prepends
+// options['namespace'] when the handler carries none) — no app-side
+// stand-in controller. The maintenance filter's '' URI pattern keeps
+// the root gated; the central aggregator's temporary welcome route is
+// retired by this registration.
 // --------------------------------------------------------------------
+$routes->get('/', 'PublicCatalogController::index', ['as' => 'storefront-home', 'namespace' => 'Modules\Catalog\Presentation']);
+
 $routes->group('catalog', ['namespace' => 'Modules\Catalog\Presentation'], static function (RouteCollection $routes): void {
     $routes->get('products', 'PublicCatalogController::index', ['as' => 'catalog-products-index']);
     $routes->get('products/(:segment)', 'PublicCatalogController::show/$1', ['as' => 'catalog-products-show']);

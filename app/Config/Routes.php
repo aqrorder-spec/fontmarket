@@ -10,6 +10,10 @@ declare(strict_types=1);
  * the 'routes' alias is deliberately removed). Module route files are
  * required here explicitly, in a fixed order: public surface first,
  * authenticated areas next, admin last (PRD §11.2 route groups).
+ *
+ * The storefront root `/` is registered by the Catalog module's own route
+ * file (STOREFRONT FM-ST-01: the published-products listing is the
+ * marketplace landing) — no app-side home controller stands in anymore.
  */
 
 use CodeIgniter\Router\RouteCollection;
@@ -22,11 +26,6 @@ $routes->setAutoRoute(false); // explicit routes only (PRD §9.4)
 // Health (internal; not public probing surface)
 // --------------------------------------------------------------------
 $routes->get('healthz', static fn () => service('response')->setStatusCode(200)->setBody('ok'));
-
-// --------------------------------------------------------------------
-// Home (temporary welcome page; Catalog module replaces `/` later)
-// --------------------------------------------------------------------
-$routes->get('/', '\App\Controllers\Home::index');
 
 // --------------------------------------------------------------------
 // Module route files (merge order matters)
