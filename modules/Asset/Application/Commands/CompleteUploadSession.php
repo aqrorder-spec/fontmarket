@@ -216,7 +216,7 @@ final class CompleteUploadSession
             return $this->failTransport($session, $transport->violations);
         }
 
-        // ---- S3-M02 SEAL: the verified bytes become immutable --------------
+        // ---- S3-M02 SEAL: the verified DIRECT bytes become immutable -------
         // The version row will anchor THIS key — a NEW server-minted
         // quarantine key, never the mutable staging key a still-live
         // presigned URL points at (AST-S3-04). The copy runs BEFORE the
@@ -224,15 +224,22 @@ final class CompleteUploadSession
         // exist; a rolled-back transaction leaves the staging object in
         // place (retry material) and only an unreferenced sealed orphan
         // (the S3-M09 reconciliation input).
-        $sealedKey = ObjectKey::forStaging(
-            OpaqueId::generate(),
-            $session->stagingKey->extension(),
-        );
+        //
+        // PROXIED path: NO seal — the staging key is server-internal in the
+        // proxied flow (no presigned URL ever pointed at it, so the reuse
+        // hazard does not exist) and the version keeps anchoring the
+        // staging key exactly as the frozen contract describes. Sealing is
+        // strictly the DIRECT-flow mitigation (AST-S3-04).
+        $sealedKey = $receivedBytesPath === null
+            ? ObjectKey::forStaging(OpaqueId::generate(), $session->stagingKey->extension())
+            : null;
 
-        try {
-            $this->storage->copy($session->stagingKey->value, $sealedKey->value);
-        } catch (\Throwable $exception) {
-            return $this->failTransport($session, ['sealing copy failed: ' . $exception->getMessage()]);
+        if ($sealedKey !== null) {
+            try {
+                $this->storage->copy($session->stagingKey->value, $sealedKey->value);
+            } catch (\Throwable $exception) {
+                return $this->failTransport($session, ['sealing copy failed: ' . $exception->getMessage()]);
+            }
         }
 
         // ---- uploading -> uploaded (version row created) ------------------
@@ -247,7 +254,7 @@ final class CompleteUploadSession
             $version = $this->versions->insert(AssetVersion::uploaded(
                 assetId: (int) $asset->id,
                 versionNo: $this->versions->nextVersionNumberFor((int) $asset->id),
-                stagingKey: $sealedKey,
+                stagingKey: $sealedKey ?? $session->stagingKey,
                 uploadedBy: (int) $actor->userId,
                 storageBucket: $this->storage->bucketName(),
             ));
@@ -298,22 +305,26 @@ final class CompleteUploadSession
             throw $exception;
         }
 
-        // ---- S3-M02 post-commit staging cleanup (best-effort) --------------
+        // ---- S3-M02 post-commit staging cleanup (DIRECT mode only) ----------
         // The version row now anchors the SEALED key; the staging object lost
         // its anchor with the commit (this ordering is deliberate — the
         // AST-S3-07 row-first-purge lesson: never delete the bytes' only
         // anchor before the durable record exists). A failed delete leaves
-        // a staging orphan the S3-M09 reconciliation must sweep.
-        try {
-            $this->storage->delete($session->stagingKey->value);
-        } catch (\Throwable $failure) {
-            log_message('error', sprintf(
-                '[assets] session %d sealed to "%s" but the staging object "%s" could not be deleted: %s (orphan — S3-M09 reconciliation input)',
-                (int) $session->id,
-                $sealedKey->value,
-                $session->stagingKey->value,
-                $failure->getMessage(),
-            ));
+        // a staging orphan the S3-M09 reconciliation must sweep. The PROXIED
+        // path keeps the classic lifecycle (the promotion owns the staging
+        // copy, AST-DC-03).
+        if ($sealedKey !== null) {
+            try {
+                $this->storage->delete($session->stagingKey->value);
+            } catch (\Throwable $failure) {
+                log_message('error', sprintf(
+                    '[assets] session %d sealed to "%s" but the staging object "%s" could not be deleted: %s (orphan — S3-M09 reconciliation input)',
+                    (int) $session->id,
+                    $sealedKey->value,
+                    $session->stagingKey->value,
+                    $failure->getMessage(),
+                ));
+            }
         }
 
         return $session;

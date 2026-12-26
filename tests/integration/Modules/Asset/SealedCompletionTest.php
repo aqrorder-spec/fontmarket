@@ -96,7 +96,7 @@ final class SealedCompletionTest extends TestCase
 
         self::assertSame(UploadStatus::UPLOADED->value, $completed->status->value);
 
-        $version = $this->versions->findById((int) $session->versionId);
+        $version = $this->versions->findById((int) $completed->versionId);
         self::assertNotNull($version);
 
         // The version anchors the SEALED key: a DIFFERENT server-minted
@@ -117,7 +117,7 @@ final class SealedCompletionTest extends TestCase
         $ready = $this->processCommand()->handle($actor, (int) $session->id);
         self::assertSame(UploadStatus::READY->value, $ready->status->value);
 
-        $promoted = $this->versions->findById((int) $session->versionId);
+        $promoted = $this->versions->findById((int) $completed->versionId);
         self::assertStringStartsWith('private-master/', $promoted->objectKey->value);
         self::assertSame(self::SFNT_BYTES, $this->storage->get($promoted->objectKey->value));
     }
@@ -129,7 +129,7 @@ final class SealedCompletionTest extends TestCase
         $this->storage->put($session->stagingKey->value, self::SFNT_BYTES, 'application/octet-stream');
 
         $completed = $this->completeCommand()->handle($actor, (int) $session->id);
-        $version   = $this->versions->findById((int) $session->versionId);
+        $version   = $this->versions->findById((int) $completed->versionId);
 
         // The still-live presigned URL lets a client re-PUT the staging key
         // (the re-PUT lands, that is S3 semantics) — but the accepted bytes
@@ -140,7 +140,7 @@ final class SealedCompletionTest extends TestCase
 
         // And processing still promotes the SEALED bytes.
         $this->processCommand()->handle($actor, (int) $session->id);
-        $promoted = $this->versions->findById((int) $session->versionId);
+        $promoted = $this->versions->findById((int) $completed->versionId);
         self::assertSame(self::SFNT_BYTES, $this->storage->get($promoted->objectKey->value));
     }
 
@@ -226,7 +226,7 @@ final class SealedCompletionTest extends TestCase
         self::assertSame(UploadStatus::FAILED->value, $stored->status->value);
     }
 
-    public function testTheProxiedPathSealsIdentically(): void
+    public function testTheProxiedPathKeepsTheClassicAnchor(): void
     {
         $actor   = $this->actorContext(7, ['creator'], ['assets.upload']);
         $session = $this->initiateCommand()->handle($actor, 'private-master', 'font-file', 'otf');
@@ -237,10 +237,18 @@ final class SealedCompletionTest extends TestCase
         $completed = $this->completeCommand()->handle($actor, (int) $session->id, $temp);
         self::assertSame(UploadStatus::UPLOADED->value, $completed->status->value);
 
-        $version = $this->versions->findById((int) $session->versionId);
-        self::assertNotSame($session->stagingKey->value, $version->objectKey->value, 'The proxied path seals too — one code path, one contract.');
+        // The PROXIED path needs no seal: no presigned URL ever pointed at
+        // the staging key (the reuse hazard does not exist) — the version
+        // keeps anchoring the staging key exactly as the frozen contract
+        // describes, and the promotion owns the staging copy (AST-DC-03).
+        $version = $this->versions->findById((int) $completed->versionId);
+        self::assertSame($session->stagingKey->value, $version->objectKey->value, 'The proxied path anchors the staging key (API compatibility retained).');
         self::assertSame(self::SFNT_BYTES, $this->storage->get($version->objectKey->value));
-        self::assertFalse($this->storage->exists($session->stagingKey->value));
+        self::assertTrue($this->storage->exists($session->stagingKey->value), 'The staging object survives until promotion (AST-DC-03).');
+
+        $this->processCommand()->handle($actor, (int) $session->id);
+        $promoted = $this->versions->findById((int) $completed->versionId);
+        self::assertStringStartsWith('private-master/', $promoted->objectKey->value);
 
         unlink($temp);
     }

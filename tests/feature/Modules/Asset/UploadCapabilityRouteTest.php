@@ -62,7 +62,7 @@ final class UploadCapabilityRouteTest extends TestCase
         $response = $this->get('creator/assets/sessions/9999/capability');
 
         $response->assertStatus(404);
-        $payload = json_decode((string) $response->getBody(), true);
+        $payload = json_decode((string) $response->response()->getBody(), true);
         self::assertSame('not_found', (string) ($payload['error'] ?? ''), 'Foreign/unknown sessions resolve the same 404 (no existence reveal).');
     }
 
@@ -75,7 +75,7 @@ final class UploadCapabilityRouteTest extends TestCase
         $response = $this->get('creator/assets/sessions/' . $sessionId . '/capability');
 
         $response->assertStatus(200);
-        $payload = json_decode((string) $response->getBody(), true);
+        $payload = json_decode((string) $response->response()->getBody(), true);
 
         self::assertSame('proxied', (string) ($payload['mode'] ?? ''), 'The local adapter cannot presign — the client falls back to the multipart path.');
         self::assertNull($payload['upload'] ?? 'unset', 'No presigned URL is issued in the proxied posture.');
@@ -109,7 +109,7 @@ final class UploadCapabilityRouteTest extends TestCase
         $response = $this->get('creator/assets/sessions/' . $sessionId . '/capability');
 
         $response->assertStatus(409);
-        $payload = json_decode((string) $response->getBody(), true);
+        $payload = json_decode((string) $response->response()->getBody(), true);
         self::assertStringContainsString('no longer active', (string) ($payload['error'] ?? ''));
     }
 
