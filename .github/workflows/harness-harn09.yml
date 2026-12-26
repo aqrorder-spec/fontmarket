@@ -22,10 +22,28 @@ name: Harness HARN-09 (MinIO healthcheck proof)
 #    anonymous pulls, or via QUAY_USERNAME/QUAY_TOKEN repository secrets
 #    (docker login; credentials NEVER in source control, PRD §13.1).
 #    While access is denied the step records a notice and is skipped:
-#    an external registry condition, recorded NOT release-blocking (the
-#    composer-audit RECORD-ONLY precedent) — this is explicitly NOT a
-#    healthcheck proof; the runtime evidence for HARN-09's closure remains
-#    the owner-side evidence pack (runbook §5).
+#    registry denied — CI evidence lane completed; HARN-09 runtime remains
+#    BLOCKED. This is NOT a CI-job failure, but the HARN-09 release gate
+#    remains OPEN. This is explicitly NOT a healthcheck proof; the runtime
+#    evidence for HARN-09's closure remains the owner-side evidence pack
+#    (runbook §5).
+#
+# RF-01..RF-03 hardening (the 2026-12-26 "HARN-09 Runtime Proof Hardening"
+# work order): the proof harness now uses run-scoped container names via a
+# generated per-run Compose override so no fixed global container name is
+# ever inspected, restarted or removed and no other project can collide
+# (RF-01); the dependency gating is PROVEN with timestamped state/timing
+# observations on both the concurrent-start positive lane and the negative
+# control (RF-02); and every run produces a machine-readable evidence pack
+# — build/harn09-evidence/manifest.json initialized BEFORE the registry
+# probe, always-written runtime-status.json + live-proof record, an
+# always-on matrix-outcome recorder so a blocked/skipped matrix is never
+# silent, a manifest-reported summary, and an always-run upload of the
+# whole evidence directory that ERRORS when evidence is unexpectedly
+# absent (RF-03). HARN-01..08 surfaces remain byte-identical; the base
+# compose file is untouched (its fixed container names are a frozen
+# surface the static contract keeps pinning — the proof's override only
+# affects the proof's OWN isolated project).
 
 on:
   push:
@@ -47,13 +65,22 @@ jobs:
           docker --version
           docker compose version
 
+      - name: "HARN-09 proof-harness hardening tests (RF-01..RF-03; always-on)"
+        run: |
+          set -Eeuo pipefail
+          bash scripts/harness/tests/harn09-proof-hardening-tests.sh
+
       - name: "HARN-09 compose-contract assertions (always-on: frozen surfaces + hardening invariants)"
         run: |
           set -Eeuo pipefail
           COMPOSE=deploy/local-harness/docker-compose.yml
+          EVIDENCE=build/harn09-evidence
+          # RF-03: the evidence directory + manifest exist BEFORE any external
+          # prerequisite (the registry probe follows this step).
+          bash scripts/harness/harn09-compose-proof.sh init
           docker compose -f "$COMPOSE" config --quiet
           docker compose -f "$COMPOSE" config --format json > build-harn09-rendered.json
-          python3 - <<'PY'
+          if python3 - <<'PY'
           import json
 
           cfg = json.load(open('build-harn09-rendered.json'))
@@ -98,6 +125,14 @@ jobs:
                 'service_healthy gating, pinned images, frozen ClamAV/Mailpit surfaces, '
                 'loopback-only bindings, no weakened-gate patterns')
           PY
+          then
+            cp build-harn09-rendered.json "$EVIDENCE/compose-rendered.json"
+            rm -f build-harn09-rendered.json
+            bash scripts/harness/harn09-compose-proof.sh static PASS
+          else
+            bash scripts/harness/harn09-compose-proof.sh static FAIL || true
+            exit 1
+          fi
 
       - name: "Registry access probe (HARN-10 evidence recorder; the H09-T01 acquisition attempt)"
         env:
@@ -105,6 +140,7 @@ jobs:
           QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
         run: |
           set -Eeuo pipefail
+          EVIDENCE=build/harn09-evidence
           python3 - <<'PY'
           import base64
           import json
@@ -143,55 +179,46 @@ jobs:
             echo "[harn09] registry access: anonymous pull granted — the live proof matrix will execute"
           else
             echo "REGISTRY_ACCESS=denied" >> "$GITHUB_ENV"
-            echo "::notice::HARN-10: anonymous quay.io pull is DENIED for the pinned MinIO images (outcome recorded in the lane log) — the HARN-09 live proof matrix is SKIPPED this run: an external registry condition, recorded NOT release-blocking (the composer-audit RECORD-ONLY precedent; explicitly NOT a healthcheck proof). Define QUAY_USERNAME/QUAY_TOKEN repository secrets to enable the full proof automatically."
+            echo "::notice::HARN-10: anonymous quay.io pull is DENIED for the pinned MinIO images (the grant comes back with an empty action set; outcome recorded in the evidence pack). Registry denied — CI evidence lane completed; HARN-09 runtime remains BLOCKED. This is NOT a CI-job failure, but the HARN-09 release gate remains OPEN. Define QUAY_USERNAME/QUAY_TOKEN repository secrets to enable the full proof automatically."
           fi
+          cp build-harn09-registry-probe.log "$EVIDENCE/registry-probe.log"
+          bash scripts/harness/harn09-compose-proof.sh registry "${REGISTRY_ACCESS:-unknown}"
 
       - name: "HARN-09 live proof matrix (H09-T01..T08 + T10 negative control; runs only when image pull access exists)"
         if: env.REGISTRY_ACCESS == 'granted-anonymous' || env.REGISTRY_ACCESS == 'granted-credentials'
         run: |
           set -Eeuo pipefail
-          bash scripts/harness/harn09-compose-proof.sh 2>&1 | tee build-harn09-live-proof.log
+          bash scripts/harness/harn09-compose-proof.sh 2>&1 | tee build/harn09-evidence/live-proof.log
 
-      - name: "Outcome summary (static vs runtime — reported separately; the release-gate honesty line)"
-        # HARN-09 work order 2026-12-26: the job may be green while the
-        # runtime matrix is blocked — the SUMMARY must never let a green
-        # conclusion imply a runtime pass. Strictly additive to HARN-09's
-        # own workflow; HARN-01..08 surfaces untouched.
+      - name: "Matrix outcome recorder (denied/unset — the runtime status is never silent; no-op when the matrix executed)"
         if: always()
         run: |
-          STATIC='PASS — the compose-contract assertions executed and passed this run (exact healthcheck arrays, service_healthy gating, pinned images, frozen surfaces, loopback-only bindings, no weakened-gate patterns)'
-          case "${REGISTRY_ACCESS:-unknown}" in
-            granted-anonymous)
-              RUNTIME='EXECUTED via anonymous pull — read build-harn09-live-proof.log for the per-case H09-T01..T08 + T10 PASS/FAIL outcome; a failed case is a FAIL, never a silent skip'
-              DISPOSITION='HARN-09 runtime proof EXECUTED this run; verdict per the live-proof log'
-              ;;
-            granted-credentials)
-              RUNTIME='EXECUTED via the QUAY_USERNAME/QUAY_TOKEN repository secrets — read build-harn09-live-proof.log for the per-case H09-T01..T08 + T10 PASS/FAIL outcome'
-              DISPOSITION='HARN-09 runtime proof EXECUTED this run; verdict per the live-proof log'
+          set -Eeuo pipefail
+          case "${REGISTRY_ACCESS:-unset}" in
+            granted-anonymous|granted-credentials)
+              echo "[harn09] matrix was scheduled on this run — the matrix step itself recorded the per-case statuses in the manifest"
               ;;
             denied)
-              RUNTIME='BLOCKED — REGISTRY ACCESS (anonymous quay.io pull denied for both pinned images; no QUAY_USERNAME/QUAY_TOKEN repository secrets defined). The live matrix was intentionally not scheduled: an external prerequisite, NEVER equivalent to a pass.'
-              DISPOSITION='HARN-09: STATIC CONTRACT VERIFIED; RUNTIME PROOF BLOCKED — REGISTRY ACCESS — runtime proof incomplete; the release gate stays OPEN; the closure route is the owner-side evidence pack (runbook §5) or repository secrets'
+              bash scripts/harness/harn09-compose-proof.sh skip-matrix REGISTRY_ACCESS_DENIED
               ;;
             *)
-              RUNTIME="NOT RUN (unexpected REGISTRY_ACCESS='${REGISTRY_ACCESS:-unset}')"
-              DISPOSITION='HARN-09 static executed; runtime outcome undetermined — investigate the registry probe step'
+              bash scripts/harness/harn09-compose-proof.sh skip-matrix REGISTRY_ACCESS_UNSET
               ;;
           esac
-          {
-            echo "## HARN-09 outcome (static vs runtime — reported separately)"
-            echo "- Static compose contract: $STATIC"
-            echo "- Runtime proof matrix: $RUNTIME"
-            echo "- Disposition: $DISPOSITION"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Outcome summary (static vs runtime — reported separately; manifest-reported; the release-gate honesty line)"
+        # HARN-09 RF-03 (2026-12-26 work order): the summary is REPORTED FROM
+        # THE MANIFEST, not from env-case prose — a green job conclusion can
+        # never imply a runtime pass while the matrix is blocked/skipped.
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          bash scripts/harness/harn09-compose-proof.sh summary | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: "Upload HARN-09 evidence"
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: harn09-evidence
-          path: |
-            build-harn09-rendered.json
-            build-harn09-registry-probe.log
-            build-harn09-live-proof.log
-          if-no-files-found: warn
+          path: build/harn09-evidence
+          if-no-files-found: error
