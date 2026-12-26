@@ -547,22 +547,27 @@ final class AssetS3ContractFreezeTest extends TestCase
     }
 
     // ----------------------------------------------------------------
-    // GUARD-A — presignUpload() stays unwired (S3-M01 freeze boundary)
+    // GUARD-A — presignUpload() appears ONLY in its adapter definitions
+    //           + the one sanctioned wiring command (S3-M02)
     // ----------------------------------------------------------------
 
     public function testGuardAPresignUploadRemainsUnwiredInProductionCode(): void
     {
-        $definitions = [
+        // S3-M02 wires presignUpload() into the upload-intent flow through
+        // EXACTLY ONE sanctioned application command — the capability
+        // issuer. Every other production site stays a definition.
+        $sanctioned = [
             'modules/Asset/Infrastructure/Adapters/Storage/S3PresignedAdapterInterface.php',
             'modules/Asset/Infrastructure/Adapters/Storage/S3SigV4Adapter.php',
             'modules/Asset/Infrastructure/Adapters/Storage/S3SigV4UnavailableAdapter.php',
+            'modules/Asset/Application/Commands/IssueUploadCapability.php',
         ];
 
         $violations = [];
 
         foreach ($this->productionPhpFiles() as $file) {
-            if (in_array($file, $definitions, true)) {
-                continue; // the seam's own definitions
+            if (in_array($file, $sanctioned, true)) {
+                continue; // the seam's own definitions + the one sanctioned wiring
             }
 
             if (str_contains((string) file_get_contents($file), 'presignUpload(')) {
@@ -573,7 +578,7 @@ final class AssetS3ContractFreezeTest extends TestCase
         self::assertSame(
             [],
             $violations,
-            "S3-M01 is freeze-only: presignUpload() must stay unwired outside its adapter definitions until S3-M02 wires it:\n"
+            "presignUpload() may appear ONLY in its adapter definitions and the ONE sanctioned wiring command (IssueUploadCapability, S3-M02):\n"
             . implode("\n", $violations),
         );
     }
