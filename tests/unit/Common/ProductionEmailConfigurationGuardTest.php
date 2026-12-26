@@ -78,9 +78,9 @@ final class ProductionEmailConfigurationGuardTest extends TestCase
 
             self::assertStringContainsString('production email gate (FM-ST-12)', $message);
             self::assertStringContainsString('.invalid', $message);
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST, $message);
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_USER, $message);
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_PASS, $message);
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST . ' is blank', $message);
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_USER . ' is blank', $message);
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_PASS . ' is blank', $message);
             self::assertStringContainsString(ProductionEmailConfigurationGuard::ACK_ENV, $message);
         }
     }
@@ -118,9 +118,9 @@ final class ProductionEmailConfigurationGuardTest extends TestCase
         } catch (\RuntimeException $exception) {
             $message = $exception->getMessage();
 
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_USER, $message);
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_PASS, $message);
-            self::assertStringNotContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST, $message, 'The host is set: it must not be named among the blank fields.');
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_USER . ' is blank', $message);
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_PASS . ' is blank', $message);
+            self::assertStringNotContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST . ' is blank', $message, 'The host is set: it must not be named among the blank fields.');
             self::assertStringNotContainsString('.invalid', $message, 'The sender is real: no placeholder violation may be reported.');
         }
     }
@@ -236,7 +236,7 @@ final class ProductionEmailConfigurationGuardTest extends TestCase
 
             self::assertCount(2, $violations, sprintf('ack value "%s" must be honored as an acknowledged deferral.', $ack));
             self::assertStringContainsString('.invalid', implode(' ', $violations));
-            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST, implode(' ', $violations));
+            self::assertStringContainsString(ProductionEmailConfigurationGuard::ENV_SMTP_HOST . ' is blank', implode(' ', $violations));
         }
 
         foreach (['0', 'false', 'off', '', 'maybe'] as $nonAck) {
