@@ -172,12 +172,15 @@ jobs:
           PY
           if [ -n "${QUAY_USERNAME:-}" ] && [ -n "${QUAY_TOKEN:-}" ]; then
             echo "$QUAY_TOKEN" | docker login quay.io -u "$QUAY_USERNAME" --password-stdin
+            REGISTRY_ACCESS=granted-credentials
             echo "REGISTRY_ACCESS=granted-credentials" >> "$GITHUB_ENV"
             echo "[harn09] registry access: via the provided quay.io repository secrets — the live proof matrix will execute"
           elif python3 -c "import json; r=json.load(open('/tmp/harn09-grants.json')); exit(0 if all('pull' in v for v in r.values()) else 1)"; then
+            REGISTRY_ACCESS=granted-anonymous
             echo "REGISTRY_ACCESS=granted-anonymous" >> "$GITHUB_ENV"
             echo "[harn09] registry access: anonymous pull granted — the live proof matrix will execute"
           else
+            REGISTRY_ACCESS=denied
             echo "REGISTRY_ACCESS=denied" >> "$GITHUB_ENV"
             echo "::notice::HARN-10: anonymous quay.io pull is DENIED for the pinned MinIO images (the grant comes back with an empty action set; outcome recorded in the evidence pack). Registry denied — CI evidence lane completed; HARN-09 runtime remains BLOCKED. This is NOT a CI-job failure, but the HARN-09 release gate remains OPEN. Define QUAY_USERNAME/QUAY_TOKEN repository secrets to enable the full proof automatically."
           fi
