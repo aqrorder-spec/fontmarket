@@ -83,10 +83,10 @@ final class ProductDetailPurchaseTest extends TestCase
             \Tests\Support\Table::clear('carts');
         }
         if (\Tests\Support\Table::exists('checkout_sessions')) {
-            db()->table('checkout_sessions')->delete();
+            \Tests\Support\Table::clear('checkout_sessions');
         }
         if (\Tests\Support\Table::exists('outbox_events')) {
-            db()->table('outbox_events')->delete();
+            \Tests\Support\Table::clear('outbox_events');
         }
 
         parent::tearDown();
