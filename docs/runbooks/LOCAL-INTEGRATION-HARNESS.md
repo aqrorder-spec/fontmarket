@@ -29,6 +29,26 @@ were removed — the compose file pins the FINAL community release
 official remaining registry); migrating the local stand-in is an
 owner decision, out of harness scope.
 
+**2026-12-26 registry-access verification (HARN-09 deep audit / HARNESS-AUDIT.md §11):**
+anonymous pulls of the two pinned MinIO images are now DENIED at quay.io (the
+registry-auth grant for `minio/minio` and `minio/mc` comes back with an EMPTY
+action set, while other public quay.io repos still grant anonymous `pull`;
+Docker Hub's `minio/*` repositories are gone entirely and `dl.min.io` returns
+HTTP 410). `docker compose up` therefore fails at image acquisition until the
+operator first runs `docker login quay.io` with a free Red Hat account (upstream
+context: milvus issue [#53430](https://github.com/milvus-io/milvus/issues/53430))
+— or authorizes the stand-in migration (an owner decision). The MinIO
+healthcheck itself (`mc ready local`) is statically verified against the exact
+pinned sources — the server image ships `mc` (`Dockerfile.release` at the pinned
+tag copies `/go/bin/mc*` to `/usr/bin/`), and mc's fresh config auto-registers
+the built-in `local` alias to `http://localhost:9000` (the server's own
+`--address :9000`); its runtime proof stays in the owner-side evidence pack
+(§5), which now also requires the quay login. The CI lane
+`.github/workflows/harness-harn09.yml` records the registry-access state on
+every run and executes the full live proof matrix automatically once pull
+access exists (optional `QUAY_USERNAME`/`QUAY_TOKEN` repository secrets —
+never credentials in source control, PRD §13.1).
+
 Services (loopback-only ports):
 
 | Service | Address | Notes |
