@@ -248,3 +248,13 @@ Architect review of the plan against the code reality:
 - Release gate: **REMAINS OPEN** — owner-side register §7 is the closure path; a green CI alone never closes a production gap.
 
 *Append-only discipline: this document records the 2026-12-27 audit state at `09ce5c8`; later batches append dated sections, never rewrite history.*
+
+---
+
+## 10. Batch closure — CI feedback (2026-12-27)
+
+- Pushed: `b07e8c9` (docs-only: 7 files, 1302 insertions — 4 new audit/plan files + 3 ledger rows; zero source/schema paths).
+- **CI-GREEN first pass: run [51984418880](https://github.com/aqrorder-spec/fontmarket/actions/runs/51984418880) @ `b07e8c9` — Tests 1897 / 8700 assertions + 37 env-gated skips (IDENTICAL to the pre-batch baseline — a docs-only batch adds zero lanes, which is itself the no-collateral proof); Security OK 260/834; MysqlConcurrency OK 37/2325 (the recorded assertion-count variance observation — same test count as the baseline's 37/2292 with zero code change); `migrations:gate` inventory/pre/post PASSED (evidence artifact 17926252582); composer audit exit 0, 0 vulnerabilities; Vite built.**
+- HARN-09 lane: run [51984418799](https://github.com/aqrorder-spec/fontmarket/actions/runs/51984418799) @ `b07e8c9` success — static compose-contract PASS, runtime matrix still BLOCKED (registry access, owner-side HARN-10) — unchanged, as expected for a docs-only batch.
+- Audit boundary verified post-push: `git diff 09ce5c8..b07e8c9 --stat` touches only `docs/**` (7 files); HARN-01..08 surfaces byte-identical; no PHP/schema paths (PK/FK audit was read-only §4).
+- Disposition: **ASSET-S3 Batch A (audit) CLOSED agent-side; implementation NOT started (the work order's execution boundary stands until the owner authorizes the implementation batches — S3-M01 plan ready).**
