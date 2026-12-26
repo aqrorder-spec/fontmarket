@@ -130,7 +130,19 @@ rows whose tests landed with this session, the follow-up run recorded in
 | `EXTERNAL-INTEGRATION-PLAN.md` | **NEW** — PayPal/S3/ClamAV/currency: mock-contract vs owner-sandbox vs owner-production tiers, exact procedures, expected results, evidence-to-record, boundary register |
 | `OWNER-VERIFICATION-CHECKLIST.md` | **NEW** — Section A closed with agent evidence; Sections B–D owner-only (deliberately unchecked) |
 
-## Engagement (implementation audit status: MISSING) — formal disposition
+## Engagement (implementation audit status: MISSING) — formal disposition [SUPERSEDED 2026-12-23 by ADR-0026]
+
+**SUPERSEDED (2026-12-23, ADR-0026):** the Engagement module is ACTIVATED —
+reviews & wishlist per the owner's explicit post-MVP scope instruction; real
+code, routes, migrations, tables and tests. The live status lives in
+`docs/audit/MODULE-COMPLETION-MATRIX.md` §2.18 — **CI-VERIFIED (ADR-0026
+activation)**, activation evidence run `51122232125` @ `c6959ad` — and in the
+module README (`modules/Engagement/README.md`, ACTIVE). The disposition below
+is retained verbatim as history (correct for 2026-12-18..22): the module README
+it cites no longer declares INERT — it declares ACTIVE with the ADR-0026
+pointer. The books that cited this disposition (MODULE-FLOW-ACCEPTANCE row 80,
+FLOW-TEST-MATRIX rows 45–46, the SDD ledger §4 risk cell, MEMORY's placeholder
+lesson) were reconciled 2026-12-26 in STOREFRONT Batch E (FM-ST-13).
 
 `MISSING` is the **designed** state, not a defect: Engagement is a post-MVP
 inert placeholder (PRD §4.2 scope gate; TRACEABILITY note 2026-12-20; module
@@ -172,6 +184,10 @@ behavior, never by structure; owner-side gates preserved unchanged):
   `OWNER-VERIFIED` → `COMPLETE`. Audit result: 17 × CI-VERIFIED and
   1 × `N/A — POST-MVP` (Engagement); zero COMPLETE — no module yet holds
   staging or owner sign-off evidence, and the policy forbids claiming it.
+  [2026-12-26 reconciliation (STOREFRONT Batch E / FM-ST-13): the Engagement
+  leg of this session-14 result is superseded by the ADR-0026 activation —
+  the module is CI-VERIFIED (matrix §2.18, activation run `51122232125`);
+  the ladder now reads 18 × CI-VERIFIED, still zero COMPLETE.]
 - Every `VERIFIED-CI` citation in the new documents names the exact
   commit SHA + Actions run ID (run `50930673550` on `6b4d3e8`; tip run
   `50932609291` on `497e2ec`).

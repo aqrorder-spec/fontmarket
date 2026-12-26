@@ -1,5 +1,14 @@
 # Module Completion Audit Matrix (session 14; sessions 15–18 updates)
 
+> **ADR-0026 activation reconciliation (2026-12-26, STOREFRONT Batch E /
+> FM-ST-13):** the summary-table Engagement row and the counts line below now
+> match this document's own §2.18 (CI-VERIFIED per the 2026-12-23 owner scope
+> activation; evidence run `51122232125` @ `c6959ad`). The earlier
+> "N/A — POST-MVP" cells and the §3 discrepancy item 4 are superseded
+> (history retained in place); the activation batch wrote no PROGRESS/MEMORY
+> rows — retroactively recorded in PROGRESS with this batch. Zero app code,
+> zero schema paths (PK/FK audit N/A; gate manifest unchanged).
+
 > **Session-18 update** (2026-12-22, code batch `4712c66` + `c1c2242`):
 > the Payment detail's reconciliation NEEDS_REVIEW ("reference recovered
 > from the fake redirect_url 'ref' query parameter — documented,
@@ -116,12 +125,15 @@ ladder (`SCAFFOLDED` / `IMPLEMENTED` / `TESTED` / `CI-VERIFIED` /
 | Promotion | VERIFIED-CI | VERIFIED-CI (coupon core per ADR-0019) | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: first live coupon rules; campaign/referral/affiliate stay post-MVP |
 | Admin | VERIFIED-CI | VERIFIED-CI | VERIFIED-CI | N/A | N/A | MANUAL-REQUIRED | **CI-VERIFIED** | Owner ops; no code-side blocker |
 | Settings | VERIFIED-CI | VERIFIED-CI (vendor DB persistence suite-proven) | VERIFIED-CI | VERIFIED-CI (vendor settings package = real persistence) | N/A — by design non-secret catalog only; secrets MUST stay env/secret-manager | MANUAL-REQUIRED | **CI-VERIFIED** | Owner: production-MySQL persisted-settings verification (MySQL rides gate; phpunit lane is SQLite) |
-| Engagement | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | N/A — POST-MVP | **N/A — POST-MVP** | Designed inert placeholder (module README); activation = new PO scope |
+| Engagement | VERIFIED-CI (ADR-0026 activation — §2.18: 3 controllers, 10 commands, 4 queries, 3 migrations, 5 views, 15 routes) | VERIFIED-CI (verified-purchase reviews, pre-moderation + reports; private-default wishlists with public switch) | VERIFIED-CI (4 feature classes / 25 lanes + unit/integration; §2.18 evidence run `51122232125`) | N/A — no outbound provider surface | N/A — module owns no secret | MANUAL-REQUIRED | **CI-VERIFIED (ADR-0026 activation)** | Owner: first live moderation, `engagement.reviews.moderate` grant, production-MySQL verification (§2.18 F) |
 
-**Counts after the session-15 update (in-MVP = 17):** CI-VERIFIED = 17
+**Counts after the session-15 update + the ADR-0026 activation
+reconciliation (2026-12-26; in-MVP = 17):** CI-VERIFIED = 18 (17 in-MVP
++ Engagement, activated per ADR-0026 — see §2.18; previously mis-counted
+as N/A — POST-MVP)
 (includes Payment/Asset/Delivery now carrying REAL adapter code with
 MOCK-CONTRACT evidence — still CI-VERIFIED, NOT integration-verified);
-N/A — POST-MVP = 1; COMPLETE / STAGING-VERIFIED /
+N/A — POST-MVP = 0; COMPLETE / STAGING-VERIFIED /
 OWNER-VERIFIED / INTEGRATION-VERIFIED = **0** (none has staging or owner
 sign-off evidence yet — claiming so would violate the policy).
 Provider-integration dimension status: Payment/Asset/Delivery =
@@ -559,6 +571,9 @@ never rewritten):
    MISSING predates the formal disposition; the designed placeholder is
    recorded as `N/A — POST-MVP` per the user's status vocabulary
    (nothing new was implemented; no history rewritten).
+   [SUPERSEDED 2026-12-23 by ADR-0026: the module was activated and
+   implemented — see §2.18, CI-VERIFIED with activation evidence run
+   `51122232125`; recorded in the 2026-12-26 Batch E reconciliation.]
 5. **Payment "Midtrans/Xendit adapters are config-selectable" (SDD ledger
    ADR-0006 row wording) vs code**: the adapter registry match registers
    the fake gateway and threw `GatewayUnavailable` for every other
