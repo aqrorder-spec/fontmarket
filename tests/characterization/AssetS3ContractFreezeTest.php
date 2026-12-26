@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Characterization;
 
 use Common\Authorization\Permissions;
+use CodeIgniter\Test\DatabaseTestTrait;
 use Common\Identity\OpaqueId;
 use Common\State\InvalidTransitionException;
 use Modules\Analytics\Database\Migrations\CreateAnalyticsTables;
