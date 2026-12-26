@@ -127,7 +127,7 @@ final class EngagementAuditDocsConsistencyTest extends TestCase
             $this->assertStringNotContainsString('inert placeholder', $blob, sprintf('Engagement matrix row "%s" still carries the superseded placeholder vocabulary', $row['Scenario'] ?? '?'));
 
             if (trim($row['Test file'] ?? '') === '') {
-                $this->assertStringContainsString('ADR-0026', $blob, sprintf('The test-less Engagement matrix row "%s" must carry the explicit outside-ADR-0026-scope reason, not the old placeholder disposition', $row['Scenario'] ?? '?'));
+                $this->assertStringContainsString('adr-0026', $blob, sprintf('The test-less Engagement matrix row "%s" must carry the explicit outside-ADR-0026-scope reason, not the old placeholder disposition', $row['Scenario'] ?? '?'));
             }
         }
     }
