@@ -6,9 +6,13 @@ namespace Modules\Catalog\Presentation;
 
 use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
+use Common\Authorization\ActorContext;
 use Common\Pagination\PageRequest;
 use Modules\Analytics\Config\Services as AnalyticsServices;
 use Modules\Catalog\Application\DTO\ProductDetail;
+use Modules\Engagement\Config\EngagementRules;
+use Modules\Engagement\Config\Services as EngagementServices;
+use Throwable;
 
 /**
  * Public catalog storefront (CAT-003/005/007; PRD §11.2 /public group):
@@ -88,11 +92,58 @@ final class PublicCatalogController extends Controller
         $payload = $detail->toArray();
 
         return view('storefront/catalog/detail', $this->viewModel([
-            'product' => $payload,
+            'product'       => $payload,
+            'wishlistLists' => $this->viewerWishlistLists(),
         ]) + [
             'title'           => (string) ($payload['product']['display_name'] ?? ''),
             'metaDescription' => $payload['product']['short_description'] ?? null,
         ]);
+    }
+
+    /**
+     * STOREFRONT FM-ST-07: the viewer's OWNED wishlists for the
+     * detail-page save-to-wishlist form — a read-only Engagement query
+     * seam (the AnalyticsServices usage precedent). Null for guests or
+     * on ANY seam failure: the section degrades to the plain manager
+     * link and the detail render never breaks on it. First page,
+     * newest first (WISHLIST_PAGE_SIZE); the account manager stays the
+     * full management surface beyond that boundary.
+     *
+     * @return list<array{id: int, name: string}>|null
+     */
+    private function viewerWishlistLists(): ?array
+    {
+        $actor = service('actorContext');
+
+        if (! $actor instanceof ActorContext || $actor->isGuest()) {
+            return null;
+        }
+
+        try {
+            $page = EngagementServices::wishlistQuery()->listForOwner(
+                (int) $actor->userId,
+                PageRequest::of(1, EngagementRules::WISHLIST_PAGE_SIZE, 'newest'),
+            );
+        } catch (Throwable $failure) {
+            log_message(
+                'error',
+                '[catalog] wishlist list for detail failed: {msg}',
+                ['msg' => $failure->getMessage()],
+            );
+
+            return null;
+        }
+
+        $lists = [];
+
+        foreach ($page->items as $view) {
+            $lists[] = [
+                'id'   => $view->id,
+                'name' => $view->name,
+            ];
+        }
+
+        return $lists;
     }
 
     /**

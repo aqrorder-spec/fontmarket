@@ -5,8 +5,11 @@
  * ViewModel-only (PRD §27.3/27.6): $wishlists. ZERO queries here.
  * Owner-only surface (session + command-side ownership floor — hidden
  * buttons are cosmetic, RBAC-REQ-04). esc() on every dynamic output;
- * csrf_input() in every form. Add-by-product-id form (the storefront
- * product page links into it).
+ * csrf_input() in every form. The storefront product detail page
+ * carries the add-to-wishlist form (STOREFRONT FM-ST-07 — a select of
+ * the buyer's owned lists posting into AddItemToWishlist); this
+ * manager remains the full list-management surface (create,
+ * visibility switch, remove) and renders the add-outcome flash.
  *
  * @var string                     $title
  * @var array<string, mixed>|null  $wishlists

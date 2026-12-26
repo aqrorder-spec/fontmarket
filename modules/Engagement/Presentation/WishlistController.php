@@ -22,7 +22,9 @@ use Throwable;
  * Buyer wishlist surface (PRD v2.2 §6.11 ENG; ADR-0026): the owner
  * account manager (create/list), item add/remove (published-product
  * floor through the Catalog seam), the private/public visibility
- * switch, and the public collection view.
+ * switch, the public collection view, and the storefront product
+ * detail form's add entry point (STOREFRONT FM-ST-07 — ids in the POST
+ * body, converging on the SAME add command path).
  *
  * Presentation responsibilities only (PRD §27.1/§27.6): validate input
  * shape, resolve the authenticated actor, call exactly ONE application
@@ -149,6 +151,39 @@ final class WishlistController extends Controller
 
         $productId = (int) ($this->request->getPost('product_id') ?? 0);
 
+        return $this->addViaCommand($actor, $wishlistId, $productId);
+    }
+
+    /**
+     * STOREFRONT FM-ST-07: the product detail form's add entry point —
+     * BOTH ids arrive in the POST body (the select's wishlist_id + the
+     * hidden product_id); the command chain, ownership floor, and
+     * exception mapping are IDENTICAL to addItem (the route is
+     * session-filtered, so a guest POST never reaches this method — the
+     * filter's login redirect is the predictable guest posture).
+     */
+    public function addItemForProduct(): RedirectResponse
+    {
+        $actor = $this->currentActor();
+
+        if ($actor === null) {
+            return redirect()->to('/login');
+        }
+
+        $wishlistId = (int) ($this->request->getPost('wishlist_id') ?? 0);
+        $productId  = (int) ($this->request->getPost('product_id') ?? 0);
+
+        return $this->addViaCommand($actor, $wishlistId, $productId);
+    }
+
+    /**
+     * The ONE shared add path (both presentation entries converge here):
+     * the UNCHANGED AddItemToWishlist command + the identical exception
+     * mapping. Ownership, the published floor, and duplicates are all
+     * enforced INSIDE the command — never in this presentation layer.
+     */
+    private function addViaCommand(ActorContext $actor, int $wishlistId, int $productId): RedirectResponse
+    {
         try {
             EngagementServices::addWishlistItem()->handle($actor, $wishlistId, $productId);
         } catch (AuthorizationDeniedException|WishlistAccessDenied $refused) {

@@ -23,6 +23,17 @@
  * display-only server-rendered text and AddItemToCart re-resolves the
  * live price server-side. Unpriced options render disabled (never
  * submittable). Guests submit into the session filter's login redirect.
+ *
+ * STOREFRONT FM-ST-07: the save-for-later section — an authenticated
+ * buyer with owned lists gets ONE CSRF-protected save-to-wishlist form
+ * (identifiers ONLY: hidden product_id + select wishlist_id;
+ * AddItemToWishlist re-enforces the ownership/published/duplicate floors
+ * server-side); guests and list-less buyers get the manager link (the
+ * session filter's login redirect for guests — predictable).
+ * STOREFRONT FM-ST-09: the specimen preview attribute is emitted exactly
+ * data-fm-specimen-preview (bare, whitespace-delimited) so specimen.js
+ * binds the controls — SpecimenMarkupTest regression-locks the
+ * well-formed rendering.
  */
 $product     = $product ?? [];
 $p           = $product['product'] ?? [];
@@ -31,6 +42,7 @@ $metadata    = $product['metadata'] ?? null;
 $categories  = $product['categories'] ?? [];
 $tags        = $product['tags'] ?? [];
 $options     = $product['license_options'] ?? [];
+$wishlistLists = $wishlistLists ?? null;
 ?>
 
 <?= $this->extend('layouts/public') ?>
@@ -111,7 +123,7 @@ $options     = $product['license_options'] ?? [];
              data-endpoint="<?= esc(site_url('catalog/specimens/interaction')) ?>"
              data-csrf="<?= esc(csrf_hash()) ?>">
         <h2 id="specimen-heading">Try it</h2>
-        <div class="fm-specimen-preview" data-fm-specimen-preview"
+        <div class="fm-specimen-preview" data-fm-specimen-preview
              data-initial="<?= esc($product['family_name'] ?? '') ?>"><?= esc($product['family_name'] ?? '') ?></div>
         <div class="fm-specimen-controls">
             <label>
@@ -238,6 +250,39 @@ $options     = $product['license_options'] ?? [];
             <p>No license options configured for this product yet.</p>
         </div>
     <?php endif; ?>
+
+    <?php
+    // STOREFRONT FM-ST-07: product-level save-to-wishlist entry point.
+    // An authenticated buyer with owned lists gets ONE CSRF-protected
+    // form submitting identifiers ONLY (hidden product_id + select
+    // wishlist_id) — AddItemToWishlist re-enforces ownership + the
+    // published floor server-side (hidden ids are cosmetic,
+    // RBAC-REQ-04). Guests and list-less buyers get the manager link;
+    // guests land in the session filter's login redirect.
+    ?>
+    <section class="fm-catalog-detail__wishlist" aria-labelledby="wishlist-heading">
+        <h2 id="wishlist-heading">Save for later</h2>
+        <?php if (is_array($wishlistLists) && $wishlistLists !== []): ?>
+            <form method="post" action="<?= esc(route_to('engagement-wishlist-add-for-product')) ?>" class="fm-wishlist-form">
+                <?= csrf_input() ?>
+                <input type="hidden" name="product_id" value="<?= esc((string) ($p['id'] ?? 0)) ?>">
+                <label for="fm-wishlist-select">Wishlist</label>
+                <select name="wishlist_id" id="fm-wishlist-select" required>
+                    <?php foreach ($wishlistLists as $list): ?>
+                        <option value="<?= esc((string) ($list['id'] ?? 0)) ?>"><?= esc((string) ($list['name'] ?? '')) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="submit" class="fm-btn">Save to wishlist</button>
+            </form>
+            <p class="fm-muted">Only your own lists appear here — the account
+               manager remains the full management surface.</p>
+        <?php else: ?>
+            <p>
+                <a href="<?= esc(route_to('engagement-account-wishlists')) ?>">Save to a wishlist</a>
+                <span class="fm-muted">— sign in and keep fonts you like handy.</span>
+            </p>
+        <?php endif; ?>
+    </section>
 
     <?php if (isset($p['full_description']) && $p['full_description'] !== null): ?>
         <section class="fm-catalog-detail__description" aria-labelledby="about-heading">

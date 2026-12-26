@@ -25,6 +25,7 @@ declare(strict_types=1);
  *   POST /reviews/{id}/report                    report a review
  *   GET  /account/wishlists                      owner wishlist manager
  *   POST /account/wishlists                      create wishlist
+ *   POST /wishlists/items                        add product from the storefront detail form (STOREFRONT FM-ST-07; ids in POST body)
  *   POST /wishlists/{id}/items                   add product (published floor)
  *   POST /wishlists/{id}/items/{productId}/remove remove product
  *   POST /wishlists/{id}/visibility              private/public switch
@@ -64,6 +65,7 @@ $routes->group('wishlists', ['namespace' => 'Modules\Engagement\Presentation'], 
 });
 
 $routes->group('wishlists', ['filter' => 'session', 'namespace' => 'Modules\Engagement\Presentation'], static function (RouteCollection $routes): void {
+    $routes->post('items', 'WishlistController::addItemForProduct', ['as' => 'engagement-wishlist-add-for-product']);
     $routes->post('(:num)/items', 'WishlistController::addItem/$1', ['as' => 'engagement-wishlist-add-item']);
     $routes->post('(:num)/items/(:num)/remove', 'WishlistController::removeItem/$1/$2', ['as' => 'engagement-wishlist-remove-item']);
     $routes->post('(:num)/visibility', 'WishlistController::setVisibility/$1', ['as' => 'engagement-wishlist-visibility']);
