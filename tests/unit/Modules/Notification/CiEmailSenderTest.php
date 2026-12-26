@@ -113,18 +113,20 @@ final class RecordingEmail extends Email
 
     public function send($autoClear = true): bool
     {
-        // CI4 stores the subject as the 'Subject' HEADER (setSubject()
-        // never writes a $subject property in 4.7.x); everything else is
-        // read straight off the real properties.
-        $headers = self::prop($this, 'headers');
+        // CI4 stashes the RAW subject in tmpArchive['subject'] and stores
+        // the 'Subject' header in MIME Q-encoded form (=?UTF-8?Q?...?=) —
+        // the capture reads the raw value the application handed the
+        // transport; everything else comes off the real properties.
+        $tmpArchive = self::prop($this, 'tmpArchive');
+        $subject    = is_array($tmpArchive) ? (string) ($tmpArchive['subject'] ?? '') : '';
 
         $this->captured[] = [
             'recipients'  => self::prop($this, 'recipients'),
             'cc'          => self::prop($this, 'CCArray'),
             'bcc'         => self::prop($this, 'BCCArray'),
-            'subject'     => $headers['Subject'] ?? '',
+            'subject'     => $subject,
             'body'        => self::prop($this, 'body'),
-            'headers'     => $headers,
+            'headers'     => self::prop($this, 'headers'),
             'attachments' => self::prop($this, 'attachments'),
             'replyToFlag' => self::prop($this, 'replyToFlag'),
         ];
