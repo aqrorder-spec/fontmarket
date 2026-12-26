@@ -20,7 +20,7 @@ use Tests\Support\TestCase;
  *
  * The recording double SUBCLASSES the real framework Email class: only
  * send() is intercepted (the captured snapshot is read through
- * reflection, visibility-proof); every set*/clear* mutation runs the
+ * reflection, visibility-proof); every setter / clear mutation runs the
  * REAL vendor code, so the accumulation semantics under test are the
  * framework's own, never a mock's guess.
  *
