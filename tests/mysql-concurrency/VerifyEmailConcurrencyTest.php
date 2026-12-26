@@ -39,6 +39,18 @@ final class VerifyEmailConcurrencyTest extends MysqlConcurrencyTestCase
         parent::setUp();
 
         $this->assertDriverIsMysql();
+
+        // CI-feedback (run 51966789497): the phpunit PARENT process never
+        // runs a feature request, so the kernel's pre_system registrar
+        // chain (the module Services::register() calls) has NOT fired
+        // here — while the RegisterUser staging seam resolves
+        // service('outbox'), which needs the Notification registrar.
+        // Register the module services EXPLICITLY — the same registrar
+        // call the standalone child scripts make at boot (settle_child.php:
+        // the registries fire at pre_system in the web/spark entries only).
+        // The env-gated skip happens inside parent::setUp() BEFORE this
+        // line, so skipped lanes never reach it.
+        \Config\Services::registerModules();
     }
 
     public function testTwoParallelVerificationsSerializeToExactlyOneWinner(): void
