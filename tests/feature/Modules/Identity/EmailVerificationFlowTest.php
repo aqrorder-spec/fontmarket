@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace Tests\Feature\Modules\Identity;
 
 use CodeIgniter\Test\FeatureTestTrait;
-use CodeIgniter\Test\TestResponse;
 use Modules\Identity\Domain\IdentityTokenPolicy;
 use Tests\Support\Notification\SpyEmail;
 use Tests\Support\TestCase;
 
 /**
  * Email-verification flow over HTTP (AUTH-002 — the PRD §4.1 MVP bullet
- * "verifikasi email"): registration dispatches the verification email
- * carrying the one-time link, the link consumption marks the profile
- * verified, and every policy gate (single use, expiry, garbage, superseded
- * tokens) rejects with the SAME generic message (AUTH-001 style).
+ * "verifikasi email"; storefront re-audit 2026-12-26 FM-ST-04): registration
+ * dispatches the verification email carrying the one-time link, the emailed
+ * link renders the CONFIRMATION page with ZERO state change (an email
+ * gateway's prefetch/scanner can never burn the single-use token), and
+ * only the deliberate CSRF-protected POST consumes the token and marks the
+ * profile verified. Every policy gate (single use, expiry, garbage,
+ * superseded tokens) rejects with the SAME generic message (AUTH-001
+ * style).
  *
  * Token material is only observable through the email spy — at rest the
  * identity_tokens row carries the SHA-256 hash, never the raw value
@@ -62,25 +65,72 @@ final class EmailVerificationFlowTest extends TestCase
         $this->dontSeeInDatabase('identity_tokens', ['token_hash' => $rawToken]);
         $this->assertNull($this->profileVerifiedAt($user['id']));
 
-        // The link consumption verifies the address.
-        $response = $this->get('auth/verify?token=' . $rawToken);
+        // FM-ST-04: the emailed link renders the confirmation page —
+        // ZERO state change (the token stays unconsumed, the profile
+        // stays unverified). The page never reveals validity.
+        $page = $this->get('auth/verify?token=' . $rawToken);
 
-        $response->assertRedirect();
+        $page->assertOK();
+        $page->assertSee('Verify email address');
+
+        $this->assertNull($this->profileVerifiedAt($user['id']));
+        $this->seeInDatabase('identity_tokens', [
+            'token_hash' => IdentityTokenPolicy::hashOf($rawToken),
+            'consumed_at' => null,
+        ]);
+
+        // The deliberate POST consumes the token and verifies the address.
+        $confirm = $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $rawToken,
+        ]);
+
+        $confirm->assertRedirect();
+
         $this->assertNotNull($this->profileVerifiedAt($user['id']));
         $this->seeInDatabase('audit_logs', ['action' => 'identity.email_verified']);
     }
 
-    public function testVerificationLinkIsSingleUse(): void
+    public function testTheLinkPrefetchNeverConsumesTheToken(): void
     {
         $user     = $this->registerUser('verify-2@example.test', 'verify-2-user');
         $rawToken = $this->tokenFromEmail(0);
 
-        $this->get('auth/verify?token=' . $rawToken)->assertRedirect();
+        // Two GETs — the email-scanner/prefetcher pattern. Zero state
+        // change no matter how many times the link is fetched.
+        $this->get('auth/verify?token=' . $rawToken)->assertOK();
+        $this->get('auth/verify?token=' . $rawToken)->assertOK();
+
+        $this->assertNull($this->profileVerifiedAt($user['id']));
+        $this->seeInDatabase('identity_tokens', [
+            'token_hash' => IdentityTokenPolicy::hashOf($rawToken),
+            'consumed_at' => null,
+        ]);
+
+        // The deliberate POST still works afterwards.
+        $confirm = $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $rawToken,
+        ]);
+
+        $confirm->assertRedirect();
+        $this->assertNotNull($this->profileVerifiedAt($user['id']));
+    }
+
+    public function testConfirmationIsSingleUse(): void
+    {
+        $user     = $this->registerUser('verify-3@example.test', 'verify-3-user');
+        $rawToken = $this->tokenFromEmail(0);
+
+        $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $rawToken,
+        ])->assertRedirect();
+
         $verifiedAt = $this->profileVerifiedAt($user['id']);
         $this->assertNotNull($verifiedAt);
 
-        // Second use: SAME generic rejection, state untouched (single use).
-        $again = $this->get('auth/verify?token=' . $rawToken);
+        // Second POST: SAME generic rejection, state untouched (single use).
+        $again = $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $rawToken,
+        ]);
 
         $again->assertRedirect();
         $this->assertSame($verifiedAt, $this->profileVerifiedAt($user['id']));
@@ -88,10 +138,13 @@ final class EmailVerificationFlowTest extends TestCase
 
     public function testGarbageAndExpiredTokensAreRejectedGenerically(): void
     {
-        $user = $this->registerUser('verify-3@example.test', 'verify-3-user');
+        $user = $this->registerUser('verify-4@example.test', 'verify-4-user');
 
         // Garbage token.
-        $this->get('auth/verify?token=' . IdentityTokenPolicy::generateRawToken())->assertRedirect();
+        $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => IdentityTokenPolicy::generateRawToken(),
+        ])->assertRedirect();
+
         $this->assertNull($this->profileVerifiedAt($user['id']));
 
         // Expired token: row staged directly with a past expiry bound.
@@ -104,16 +157,19 @@ final class EmailVerificationFlowTest extends TestCase
             'consumed_at' => null,
         ]);
 
-        $this->get('auth/verify?token=' . $raw)->assertRedirect();
+        $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $raw,
+        ])->assertRedirect();
+
         $this->assertNull($this->profileVerifiedAt($user['id']));
     }
 
     public function testAuthedResendSupersedesThePendingLink(): void
     {
-        $user        = $this->registerUser('verify-4@example.test', 'verify-4-user');
+        $user        = $this->registerUser('verify-5@example.test', 'verify-5-user');
         $staleToken  = $this->tokenFromEmail(0);
 
-        $this->loginShieldUser($this->shieldUser('verify-4@example.test'));
+        $this->loginShieldUser($this->shieldUser('verify-5@example.test'));
 
         $resend = $this->withHeaders($this->csrfHeader())->post('account/verify');
 
@@ -125,10 +181,16 @@ final class EmailVerificationFlowTest extends TestCase
 
         // The re-issued link supersedes: the older link is dead, the new
         // one verifies.
-        $this->get('auth/verify?token=' . $staleToken)->assertRedirect();
+        $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $staleToken,
+        ])->assertRedirect();
+
         $this->assertNull($this->profileVerifiedAt($user['id']));
 
-        $this->get('auth/verify?token=' . $freshToken)->assertRedirect();
+        $this->withHeaders($this->csrfHeader())->post('auth/verify', [
+            'token' => $freshToken,
+        ])->assertRedirect();
+
         $this->assertNotNull($this->profileVerifiedAt($user['id']));
 
         // Already verified: the resend is an informational no-op (no new

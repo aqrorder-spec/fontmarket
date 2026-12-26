@@ -246,6 +246,10 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
     {
         $tables = [
             'audit_logs',
+            // FM-ST-03 lane (STOREFRONT Batch A): Identity token + Shield
+            // identity rows, child-first before users (FK users.id).
+            'identity_tokens',
+            'auth_identities',
             'outbox_events',
             'order_status_histories',
             'ledger_entries',

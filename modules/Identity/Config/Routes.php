@@ -36,12 +36,19 @@ $routes->group('auth', ['filter' => 'noauth'], static function (RouteCollection 
 });
 
 // --------------------------------------------------------------------
-// AUTH-002: one-time hashed-token consumption (link delivered by email).
+// AUTH-002: one-time hashed-token verification (link delivered by email).
 // Deliberately OUTSIDE the noauth group: an emailed verification link must
-// be consumable in ANY session state (guest or signed-in) — the token is
+// be confirmable in ANY session state (guest or signed-in) — the token is
 // the credential here, not the session.
+//
+// FM-ST-04 (storefront re-audit 2026-12-26): the GET renders the
+// confirmation page with ZERO state change (an email gateway's prefetch
+// must never burn the single-use token); only the deliberate,
+// CSRF-protected POST consumes it — rate limited per PRD §14.1 like the
+// other auth action surfaces (10 / 60 s).
 // --------------------------------------------------------------------
-$routes->get('auth/verify', '\Modules\Identity\Presentation\Auth\VerifyEmailController::verify', ['as' => 'auth-verify']);
+$routes->get('auth/verify', '\Modules\Identity\Presentation\Auth\VerifyEmailController::confirm', ['as' => 'auth-verify']);
+$routes->post('auth/verify', '\Modules\Identity\Presentation\Auth\VerifyEmailController::verify', ['as' => 'auth-verify-action', 'filter' => 'ratelimit:10,60']);
 
 // --------------------------------------------------------------------
 // Layout back-compat alias: app/Views/layouts/public.php links `/login`

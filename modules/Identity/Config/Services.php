@@ -177,13 +177,15 @@ final class Services
 
     /**
      * AUTH-002 password change behind a valid token (always fresh — see the
-     * note on requestEmailVerification()).
+     * note on requestEmailVerification()). The DatabaseProvider seam backs
+     * the FM-ST-03 serialized claim+change+sweep transaction.
      */
     public static function resetPassword(): ResetPassword
     {
         return new ResetPassword(
             static::shieldUserRepository(),
             static::identityTokenRepository(),
+            static::databaseProvider(),
             static::auditWriter(),
             static::clock(),
         );

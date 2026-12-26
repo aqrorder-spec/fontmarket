@@ -64,8 +64,10 @@ final class RequestPasswordReset
 
         $this->tokens->add($token);
 
+        $sent = false;
+
         try {
-            $this->email->send($email, 'Reset your password', $this->body($rawToken, $email));
+            $sent = $this->email->send($email, 'Reset your password', $this->body($rawToken, $email));
         } catch (\Throwable $failure) {
             // Token row stays issued (the user may re-request); transport
             // failure is logged, never surfaced — the flash stays generic.
@@ -75,7 +77,14 @@ final class RequestPasswordReset
             ]);
         }
 
-        $this->audit->record('identity.password_reset_requested', 'user', $userId, []);
+        // AUTH-005 + FM-ST-10 (storefront re-audit 2026-12-26): the
+        // sensitive-account event carries the transport OUTCOME — the
+        // accepted-vs-rejected boolean is audited ('delivered'), mirroring
+        // the RequestEmailVerification convention. The client-facing flash
+        // stays generic either way (AUTH-001: no account enumeration).
+        $this->audit->record('identity.password_reset_requested', 'user', $userId, [
+            'delivered' => $sent,
+        ]);
     }
 
     /**

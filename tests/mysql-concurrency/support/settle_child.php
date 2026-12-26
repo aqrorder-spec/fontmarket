@@ -37,6 +37,7 @@ declare(strict_types=1);
 
 use CodeIgniter\Boot;
 use Config\Paths;
+use Modules\Identity\Config\Services as IdentityServices;
 use Modules\Order\Application\Contracts\OrderSnapshotQueryInterface;
 use Modules\Order\Application\Contracts\OrderStatusMutationInterface;
 use Modules\Payment\Application\Commands\ProcessWebhook;
@@ -930,6 +931,30 @@ try {
                 'ok'     => true,
                 'mode'   => 'settle',
                 'status' => strtolower($result->status->name),
+            ], 0);
+        })(),
+        'reset' => (static function () use ($args): void {
+            $email       = (string) ($args['email'] ?? '');
+            $rawToken    = (string) ($args['token'] ?? '');
+            $newPassword = (string) ($args['newPassword'] ?? '');
+
+            if ($email === '' || $rawToken === '' || $newPassword === '') {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'reset',
+                    'error' => 'email, token and newPassword are required',
+                ], 1);
+            }
+
+            // FM-ST-03 (storefront re-audit 2026-12-26): the REAL ResetPassword
+            // command — its serialized claim+change+sweep transaction runs on
+            // THIS process's own MySQL connection; no doubles.
+            $changed = IdentityServices::resetPassword()->handle($email, $rawToken, $newPassword);
+
+            emit([
+                'ok'      => true,
+                'mode'    => 'reset',
+                'changed' => $changed,
             ], 0);
         })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),

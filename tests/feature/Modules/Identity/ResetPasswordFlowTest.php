@@ -21,7 +21,10 @@ use Tests\Support\TestCase;
  *
  * At rest the identity_tokens row carries the SHA-256 hash, never the raw
  * value; the login-with-new-password assertion proves the Shield
- * email-identity hash was really re-written.
+ * email-identity hash was really re-written. FM-ST-10 (storefront
+ * re-audit 2026-12-26): the transport's accepted-vs-rejected OUTCOME is
+ * audited with the request event (delivered true/false) while the client
+ * flash stays generic — no account enumeration either way.
  *
  * Shield-state note: the Session guard memoizes LOGGED-IN state inside
  * the process-shared Authentication cache (see Tests\Support\TestCase),
@@ -83,6 +86,15 @@ final class ResetPasswordFlowTest extends TestCase
             'email=reset-1%40example.test',
             $this->email->sent[1]['body'],
         );
+
+        // FM-ST-10: the transport OUTCOME is audited with the request
+        // event — delivered here (the spy accepted the message).
+        $requested = db()->table('audit_logs')
+            ->where('action', 'identity.password_reset_requested')
+            ->get()->getRowArray();
+
+        $this->assertNotNull($requested);
+        $this->assertSame(['delivered' => true], json_decode((string) $requested['context'], true));
 
         // The new password is accepted by the form rules and the command.
         $reset = $this->resetWith('reset-1@example.test', $rawToken, 'totally-new-passphrase-9');
@@ -150,6 +162,40 @@ final class ResetPasswordFlowTest extends TestCase
             ->where('purpose', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET)
             ->countAllResults();
         $this->assertSame(1, $resetRows);
+    }
+
+    public function testTransportRejectionIsAuditedWithoutEnumeration(): void
+    {
+        $this->registerUser('reset-5@example.test', 'reset-5-user');
+
+        // The transport REJECTS the reset email (false return, no throw —
+        // the exact invisible-to-logs path FM-ST-10 closes).
+        $rejecting = new SpyEmail(false);
+        \Config\Services::injectMock('emailSender', $rejecting);
+
+        $this->resetAuthState();
+        $forgot = $this->withHeaders($this->csrfHeader())->post('auth/forgot', [
+            'email' => 'reset-5@example.test',
+        ]);
+
+        $forgot->assertRedirect();
+        $this->redirectsTo($forgot, 'auth/forgot');
+
+        // The token row is still issued, no message is recorded on the
+        // rejecting transport, and the requested event is audited with the
+        // REJECTED delivery outcome — observable without any
+        // account-enumeration signal to the client (the flash is generic).
+        $this->assertSame(1, db()->table('identity_tokens')
+            ->where('purpose', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET)
+            ->countAllResults());
+        $this->assertSame(0, count($rejecting->sent));
+
+        $requested = db()->table('audit_logs')
+            ->where('action', 'identity.password_reset_requested')
+            ->get()->getRowArray();
+
+        $this->assertNotNull($requested);
+        $this->assertSame(['delivered' => false], json_decode((string) $requested['context'], true));
     }
 
     public function testGarbageAndExpiredTokensAreRejectedGenerically(): void
