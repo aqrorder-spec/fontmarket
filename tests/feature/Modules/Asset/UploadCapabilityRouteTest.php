@@ -78,7 +78,8 @@ final class UploadCapabilityRouteTest extends TestCase
         $payload = json_decode((string) $response->response()->getBody(), true);
 
         self::assertSame('proxied', (string) ($payload['mode'] ?? ''), 'The local adapter cannot presign — the client falls back to the multipart path.');
-        self::assertNull($payload['upload'] ?? 'unset', 'No presigned URL is issued in the proxied posture.');
+        self::assertArrayHasKey('upload', $payload);
+        self::assertNull($payload['upload'], 'No presigned URL is issued in the proxied posture.');
         self::assertSame($sessionId, (int) ($payload['session_id'] ?? 0));
         self::assertGreaterThan(0, (int) ($payload['constraints']['max_bytes'] ?? 0), 'The size ceiling constraint is always carried.');
         self::assertSame('SHA256', (string) ($payload['constraints']['checksum_algorithm'] ?? ''));
