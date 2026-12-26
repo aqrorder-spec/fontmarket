@@ -8,6 +8,7 @@ use Modules\Identity\Application\Commands\VerifyEmail;
 use Modules\Identity\Domain\Entities\IdentityToken;
 use Modules\Identity\Domain\Entities\UserProfile;
 use Modules\Identity\Domain\IdentityTokenPolicy;
+use Modules\Identity\Infrastructure\DatabaseProvider;
 use Tests\Support\Identity\FixedClock;
 use Tests\Support\Identity\InMemoryIdentityTokenRepository;
 use Tests\Support\Identity\InMemoryUserProfileRepository;
@@ -15,12 +16,16 @@ use Tests\Support\License\SpyAuditWriter;
 use Tests\Support\TestCase;
 
 /**
- * AUTH-002 token-policy unit lane (no database): the acceptance criteria
+ * AUTH-002 token-policy unit lane: the acceptance criteria
  * "token memiliki masa berlaku, hanya dapat dipakai sesuai policy, dan
  * tidak disimpan dalam bentuk plaintext yang dapat dibaca" are proven at
  * the domain/command level — the feature lanes (EmailVerificationFlow /
- * ResetPasswordFlow) prove the same gates over the real SQL repository,
- * the real Shield user store and the real HTTP surface.
+ * EmailVerificationAtomicity / ResetPasswordFlow) prove the same gates
+ * over the real SQL repository, the real Shield user store and the real
+ * HTTP surface. FM-ST-15 note: the command's mutation phase is
+ * transactional now, so the constructions below pass the REAL
+ * DatabaseProvider (the testing env resolves the default group onto
+ * the shared SQLite connection); the domain assertions stay InMemory.
  *
  * @covers PRD AUTH-002
  */
@@ -78,7 +83,7 @@ final class IdentityTokenPolicyTest extends TestCase
         $profiles = new InMemoryUserProfileRepository();
         $profiles->add(UserProfile::newForUser($row->userId));
         $audit    = new SpyAuditWriter();
-        $command  = new VerifyEmail($this->tokens, $profiles, $audit, $this->clock);
+        $command  = new VerifyEmail($this->tokens, $profiles, new DatabaseProvider(), $audit, $this->clock);
 
         $this->assertTrue($command->handle($raw));
         $this->assertNotNull($profiles->rows[$row->userId]->emailVerifiedAt);
@@ -138,6 +143,6 @@ final class IdentityTokenPolicyTest extends TestCase
         $profiles = new InMemoryUserProfileRepository();
         $profiles->add(UserProfile::newForUser(7));
 
-        return new VerifyEmail($this->tokens, $profiles, new SpyAuditWriter(), $this->clock);
+        return new VerifyEmail($this->tokens, $profiles, new DatabaseProvider(), new SpyAuditWriter(), $this->clock);
     }
 }

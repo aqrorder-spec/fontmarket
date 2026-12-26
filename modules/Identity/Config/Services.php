@@ -149,12 +149,15 @@ final class Services
 
     /**
      * AUTH-002 token consumption (always fresh — see the note above).
+     * The DatabaseProvider seam backs the FM-ST-15 serialized
+     * claim+sweep+profile+audit transaction.
      */
     public static function verifyEmail(): VerifyEmail
     {
         return new VerifyEmail(
             static::identityTokenRepository(),
             static::userProfileRepository(),
+            static::databaseProvider(),
             static::auditWriter(),
             static::clock(),
         );

@@ -366,6 +366,7 @@ final class EmailVerificationAtomicityTest extends TestCase
         return new VerifyEmail(
             IdentityServices::identityTokenRepository(),
             $profiles,
+            IdentityServices::databaseProvider(),
             service('auditWriter'),
             service('clock'),
         );
