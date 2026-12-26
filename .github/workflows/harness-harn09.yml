@@ -69,7 +69,8 @@ jobs:
 
           cb = svcs['createbuckets']
           assert cb['image'] == 'quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z', cb['image']
-          assert cb['depends_on'] == {'minio': {'condition': 'service_healthy'}}, cb['depends_on']
+          dep = cb['depends_on']['minio']
+          assert dep['condition'] == 'service_healthy', dep
 
           cl = svcs['clamav']
           assert cl['image'] == 'clamav/clamav:1.5.5-debian13-slim', cl['image']
@@ -81,7 +82,12 @@ jobs:
 
           for name, s in svcs.items():
               for p in (s.get('ports') or []):
-                  assert str(p).startswith('127.0.0.1:'), (name, p, 'non-loopback port binding')
+                  # the Compose renderer may keep the compact string form or
+                  # normalize to the long object form — both must stay loopback
+                  if isinstance(p, dict):
+                      assert str(p.get('host_ip', '')) == '127.0.0.1', (name, p)
+                  else:
+                      assert str(p).startswith('127.0.0.1:'), (name, p)
 
           for name, s in svcs.items():
               t = (s.get('healthcheck') or {}).get('test') or []
