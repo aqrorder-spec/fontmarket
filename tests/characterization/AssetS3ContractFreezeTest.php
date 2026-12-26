@@ -594,7 +594,11 @@ final class AssetS3ContractFreezeTest extends TestCase
 
         $auditText = (string) file_get_contents($audit);
 
-        foreach (['AST-S3-01', 'AST-S3-02', 'AST-S3-03', 'AST-S3-04', 'AST-S3-05', 'AST-S3-06', 'AST-S3-07', 'AST-S3-08', 'AST-S3-09'] as $finding) {
+        // The report's §2 documents findings 05/06 under ONE combined
+        // heading ("AST-S3-05/06 — memory-heavy...") — the pair's documented
+        // form. Every finding stays covered: 01..04 individually, the pair,
+        // 07..09 individually.
+        foreach (['AST-S3-01', 'AST-S3-02', 'AST-S3-03', 'AST-S3-04', 'AST-S3-05/06', 'AST-S3-07', 'AST-S3-08', 'AST-S3-09'] as $finding) {
             self::assertStringContainsString($finding, $auditText, sprintf('Finding %s stays documented in the audit report.', $finding));
         }
 
@@ -733,7 +737,9 @@ final class AssetS3ContractFreezeTest extends TestCase
 
             foreach ($iterator as $file) {
                 if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
-                    $files[] = str_replace('\\', '/', $file->getPathname());
+                    // ROOTPATH-relative, forward-slash normalized: the
+                    // guard's allowlist compares repo-relative paths.
+                    $files[] = ltrim(str_replace('\\', '/', str_replace(ROOTPATH, '', $file->getPathname())), '/');
                 }
             }
         }
