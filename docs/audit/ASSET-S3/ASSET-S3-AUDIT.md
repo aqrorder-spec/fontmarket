@@ -1,0 +1,250 @@
+# ASSET-S3 DIRECT-MIGRATION AUDIT — Full Repository, Business-Flow, and Production-Readiness
+
+**Audit ID:** ASSET-S3-AUDIT-2026-12-27
+**Roles:** Principal Software Architect + Security Auditor + Lead QA Engineer
+**Work order (verbatim, owner-supplied):** filed verbatim at `docs/audit/ASSET-S3/ASSET-S3-DIRECT-MIGRATION-AGENT-INSTRUCTIONS.md` (this batch).
+**Audited baseline (work order):** `09ce5c8eed855b1abfc1ae087ae1528582077f2e`
+**Audit HEAD:** `09ce5c8` — **IDENTICAL to the work-order baseline. Zero drift.**
+**Working tree:** clean; branch `main`; origin `aqrorder-spec/fontmarket`.
+**HEAD CI (first-hand, GitHub API this session):** CI run `51978051075` success + HARN-09 run `51978050996` success (both @ `09ce5c8`, 2026-12-26T16:50Z). Last recorded totals: Tests 1897 / 8700 assertions + 37 env-gated skips; Security 260/834; MysqlConcurrency 37/2292 zero skips; `migrations:gate` inventory/pre/post PASSED; composer audit 0; Vite OK.
+**Boundary honored:** audit-only batch — ZERO source-code changes, ZERO schema paths (PK/FK audit recorded in §4), HARN-01..08 surfaces untouched, no production credentials requested or used, no production writes, no deployment.
+
+---
+
+## 0. Executive verdict
+
+1. **All nine work-order findings (AST-S3-01..09) are CONFIRMED first-hand at HEAD.** The work order's audit baseline equals the current HEAD, so every claim revalidates with **no delta to document** (the reference-vs-latest comparison is the strongest possible outcome: `git rev-list --count 09ce5c8..HEAD` = 0).
+2. **The current machine's correctness invariants are strong and must be frozen before implementation** (§3): CAS-fenced state machine, scan-before-ready, immutable ready keys, entitlement-before-signing, presigned-URL redaction, atomic grant redemption, PK/FK floors. The migration plan's S3-M01 (contract freeze) is well-aimed and its characterization scope is correctly identified.
+3. **Business-flow verdict:** the upload → inspection → promotion → delivery → purge pipeline is internally consistent and auditable (§5); the gaps are exactly the nine findings — proxied upload, metadata-blind promotion, no cross-field visibility policy, unwired presign, full-body string I/O, best-effort cleanup, generic download naming, and no preview pipeline (the `public`/`derived` classes currently have **zero serving routes at all**).
+4. **Production-readiness verdict:** agent-side CI is green at scale (1897 tests); every remaining release blocker is **owner-side** and is carried in the production-gap register (§7, all `PENDING_PRODUCTION_VERIFICATION`). Locally implementation-complete will never imply production-verified.
+5. **Recommended next batch:** S3-M01 contract-freeze characterization lanes — plan ready at `docs/plans/2026-12-27-asset-s3-m01-contract-freeze.md`.
+
+---
+
+## 1. Repository state and zero-drift proof
+
+| Check | Result |
+| --- | --- |
+| HEAD vs work-order baseline `09ce5c8` | `git rev-list --count 09ce5c8..HEAD` = **0**; `merge-base --is-ancestor` = true (HEAD **is** the baseline) |
+| Working tree | clean (`git status --short` empty) |
+| Branch / remote | `main` / `aqrorder-spec/fontmarket` |
+| Inherited mandate status | HARN-07 (P1) CLOSED @ `cd42fa1` (CI 51831115427); HARN-08 (P1) CLOSED @ `c75706e` (CI 51836378349); HARN-09 runtime matrix OPEN/owner-blocked (HARN-10 registry gate) — see `docs/audit/HARNESS/HARNESS-AUDIT.md` §9/§10/§13 |
+| Re-audit reports | IN REPO: `docs/audit/HARNESS/FIN-CP02-HARNESS-REAUDIT-2026-12-26.md` + `-v2.md` |
+| Latest commits | `09ce5c8` (HARNESS Batch H closure) ← `e04fb86` ← `8003216` ← `1d769b1` ← `91b2748` (STOREFRONT F + HARNESS G) ← … 43 commits since FIN-CP02 baseline `c88d53a` |
+
+Per the work order's own revalidation rule ("Re-check current HEAD and implementation before acting; if code has changed, document the delta and revalidate findings") — **no code has changed since the audited baseline; findings revalidate verbatim with first-hand evidence below.**
+
+---
+
+## 2. Findings re-verification (REA, first-hand, file:line evidence)
+
+### AST-S3-01 (P1) — Upload is proxied through PHP — **CONFIRMED**
+
+- `modules/Asset/Application/Commands/InitiateUploadSession.php:28-29` — the docblock itself marks the gap: "the COMPLETE step (or, **later, a presigned PUT — STR-003 seam**) writes bytes." No capability is issued; `handle()` mints the session + server staging key only (`:66-85`).
+- `modules/Asset/Presentation/CreatorAssetsController.php:214-215` — complete endpoint validates `uploaded[asset_file]` (multipart), `:224-235` passes `$file->getTempName()` (the PHP temp upload) to the command.
+- `modules/Asset/Application/Commands/CompleteUploadSession.php:122` — `$bytes = @file_get_contents($receivedBytesPath);` — the whole file enters PHP memory; `:129` — `$this->storage->put($session->stagingKey->value, $bytes, 'application/octet-stream')` — a binary STRING is handed to storage.
+- `modules/Asset/Infrastructure/Adapters/Storage/CurlS3HttpTransport.php:67` — `CURLOPT_POSTFIELDS => $body` (string body on the wire).
+- `app/Views/creator/assets/upload.php:87-90` — the browser form is `method="post" enctype="multipart/form-data"` to `/creator/assets/sessions/{id}/complete` — bytes transit the app tier.
+- **presignUpload exists but has ZERO production callers:** `S3SigV4Adapter.php:311-331` implements `presignUpload()` (bound to key + method + content-type + TTL); repo-wide grep finds exactly one reference — `tests/unit/Modules/Asset/S3SigV4AdapterTest.php:339`. The seam is implemented and tested but **not wired** into the upload intent, exactly as the work order states.
+
+### AST-S3-02 (P1) — Final object metadata may remain `application/octet-stream` — **CONFIRMED**
+
+- Staging PUT carries the generic MIME: `CompleteUploadSession.php:129` (`'application/octet-stream'`).
+- Promotion copy is metadata-blind: `S3SigV4Adapter.php:201-220` — `copy()` sends ONLY `host` + `x-amz-copy-source`; **no `x-amz-metadata-directive: REPLACE`, no `Content-Type`, no `Cache-Control`, no `Content-Disposition`**.
+- AWS semantics (verified against the AWS CopyObject API reference): an unspecified metadata directive **defaults to COPY** — the source (staging) metadata, i.e. `application/octet-stream`, is preserved on the final object.
+- The DB records the VALIDATED content type at promotion — `ProcessUploadSession.php:236-242` (`promoteKey(contentType: $content->contentType ?? 'application/octet-stream', …)` — `BasicAssetValidator` returns the format's canonical MIME, e.g. `font/woff2`).
+- **Net effect: DB/S3 metadata divergence** — the authoritative row says `font/otf`/`application/zip`/… while the S3 object serves `application/octet-stream` (and no disposition/cache policy). Also note the frozen interface bakes the behavior in: `StorageAdapterInterface.php:46-51` — "Adapters SHOULD keep the content type of the source object" — S3-M04 must extend this contract, not just the adapter.
+
+### AST-S3-03 (P1) — No proven cross-field visibility policy — **CONFIRMED**
+
+- `CreatorAssetsController.php:153-161` — `asset_class` and `kind` are independently validated `in_list` fields; any combination passes (e.g. `asset_class=public` + `kind=font-file`).
+- `InitiateUploadSession.php:56-62` — the only class-level check is `AssetVisibility::from($finalClass)->isFinalClass()` (excludes `quarantine-staging` only).
+- `AssetRules.php:76-86` (KINDS vocabulary) and `AssetVisibility.php:71-78` (final classes) have **no purpose→visibility mapping anywhere in the repo** (grep over modules/ and app/ finds no cross-field gate).
+- The work order's §1.2 table (original font/master → private; source bundle/ZIP → private; buyer download → private; staging → quarantine; WOFF2 preview → derived under explicit policy; listing image → derived/public-approved) therefore has **no server-side enforcer today**. The store-side `product_assets.role` link (UNIQUE product/asset/role) does not compensate — role is display/link vocabulary, never an authorization input.
+
+### AST-S3-04 (P1) — Presigned upload URL reuse (design gate for the NEW flow) — **CONFIRMED as design gate**
+
+- `presignUpload()` exists with exactly the right binding surface (key + PUT + content-type + TTL) but is unwired (AST-S3-01 evidence).
+- Current retry semantics tolerate re-PUT of the staging key inside the pre-completion window (`CompleteUploadSession.php:52-56` — the staging key "is not a version key, so re-staging it is safe") — acceptable **only** because every PUT transits authenticated PHP. The direct-upload redesign MUST add seal-before-process (the work order's immutable quarantine key / version-ID / conditional-copy requirement) because a presigned PUT URL for the same key remains reusable until expiry.
+- Verdict: correctly framed by the work order as a **design gate for S3-M02**, not a current creator-route exposure.
+
+### AST-S3-05/06 (P2) — Memory-heavy validation/scanning/processing — **CONFIRMED**
+
+- `S3SigV4Adapter.php:222-239` — `localReadablePath()` = full-body `get()` → `tempnam` → `file_put_contents` (two full in-memory copies before the scanner ever runs).
+- `ProcessUploadSession.php:174` — the validated-stage content check re-reads the WHOLE object as a string (`$this->storage->get(...)`).
+- `modules/Delivery/Presentation/DownloadsController.php:123` — the proxied buyer stream does another full-body `get()` (bounded afterwards by `PROXIED_MAX_BYTES`, but the read already happened).
+- `BasicAssetValidator.php:53-54/91-92` — `strlen()` + `hash('sha256', …)` over the complete in-memory byte string.
+- Mitigations already shipped (must be preserved by S3-M03): AST-DC-06 HEAD-first `sizeBytes()` (`S3SigV4Adapter.php:260-282`) + the pre-read byte-cap guard (`DownloadsController.php:115-121`, defense-in-depth `:129-134`); AST-DC-04 temp-file release guard (`releaseLocalPath`, `:241-258`).
+
+### AST-S3-07 (P2) — Orphan cleanup is best-effort — **CONFIRMED**
+
+- Promotion cleanup: `ProcessUploadSession.php:279-284` (staging key) and `:290-295` (fresh final key on rollback) go through `deleteQuietly()` (`:389-400`) — log-only, **no durable retry record**.
+- Session purge: `PurgeExpiredUploadSessions.php:69-88` — the row is conditionally deleted FIRST, then the staging object delete is attempted; a FAILED byte delete has already lost its only DB anchor (the next sweep cannot find it — the docblock's "the next sweep retries the bytes" holds only while a row survives). The `objects_failed` counter and the error log are the entire remediation surface.
+- No outbox/retryable cleanup jobs exist for any delete path; no reconciliation sweep exists for (a) missing objects under ready versions, (b) orphaned sealed/final keys, (c) DB/object crash windows (ADR-0037 batches A–C covered the promotion/DB-consistency core — AST-DC-01..07 — but the durable-retry/reconciliation layer is exactly the S3-M09 scope).
+- The owner-side EXTERNAL-INTEGRATION-PLAN does not close this (it registers owner drills, not in-app reconciliation).
+
+### AST-S3-08 (P2) — Generic buyer download filename/metadata — **CONFIRMED**
+
+- `modules/Delivery/Application/Commands/RedeemGrant.php:157` — `fileName: sprintf('fontmarket-%s.bin', $grantRef)` — the generic name, verbatim.
+- Proxied posture: `DownloadsController.php:147-157` sets `Content-Disposition: attachment` + the version's content type (good) but with the generic filename; no safe product-derived filename exists anywhere.
+- Presigned posture: `RequestDownload.php:184` signs a plain GET — **no `response-content-disposition`/`response-content-type` query overrides** are supported by `presign()`/`presignDownload()` (`S3SigV4Adapter.php:288-353`), so the buyer's browser receives the object's own metadata — which AST-S3-02 leaves at `application/octet-stream` with an opaque-key-derived filename. Findings AST-S3-02 and AST-S3-08 compound on this path.
+- Positive invariants intact (S3-M08 must preserve): entitlement checks before signing (`RequestDownload.php:87-177` — no entitlement / revoked / not-ready / limit each DENIED AND RECORDED before the throw); the URL is a redirect target only and never persisted (AST-DC-07 — grant row carries mode + expiry; the `2026-12-25-083000_RedactPresignedGrantUrls.php` migration scrubbed history); short TTL via live policy (30..3600s, SET-001).
+
+### AST-S3-09 (P2) — No verified font preview pipeline — **CONFIRMED (stronger: no preview delivery path at all)**
+
+- No WOFF2 subset/derivative generation code exists (repo-wide grep for font-subset/woff2 generation: only the `AssetRules::FORMATS` validation table).
+- **No public asset serving route exists anywhere:** `modules/Asset/Config/Routes.php` registers only the creator surface (`/creator/assets*`); Delivery routes are account/session-scoped; the `public` and `derived` visibility classes have **zero delivery endpoints** — a `public`-class object is currently as unreachable as a private master (defense-by-absence, but also feature absence).
+- The storefront specimen is client-side text rendering only: `app/Views/storefront/catalog/detail.php:116-128` + `resources/js/specimen.js` (the CAT-005 control + §6.12 analytics beacon; no `@font-face` URL is ever emitted); `SpecimenController.php` is the beacon endpoint only.
+- The upload view's own comment (`app/Views/creator/assets/upload.php:9-10`) confirms the intended posture: "the direct-to-storage presigned path is the STR-003 seam, owner-deployed."
+
+---
+
+## 3. Contract-freeze inventory (the S3-M01 characterization scope)
+
+Invariants verified live at HEAD that the migration MUST NOT weaken (each becomes a characterization lane in the S3-M01 batch):
+
+1. **Server-minted opaque keys** — `OpaqueId` + `ObjectKey::forStaging/forFinal`; client filename/extension never becomes a key (`InitiateUploadSession.php:63-69, 88-108`; adapter key-shape assert `S3SigV4Adapter.php:424-429`).
+2. **CAS state machine** — `initiated → uploading → uploaded → quarantined → scanning → validated → ready` with fail edges `uploading → failed`, `scanning/validated → rejected`; every step through `updateWhenStatus` + `TransitionGuard`/`UploadTransitions`; atomic pair advance (session + mirrored version, `ProcessUploadSession::advancePair`); concurrent workers lose CAS loudly (AST-DC-02).
+3. **TTL enforcement on the write path** — expired sessions refused up-front, row untouched as purge material (`CompleteUploadSession.php:99-106`, AST-DC-08).
+4. **Nothing ready before scan** — `hasPassedScan()` asserted inside the promotion transaction (`ProcessUploadSession.php:230-234`, STR-006); scanner seam records the outcome row first.
+5. **Version immutability** — `UNIQUE(object_key)`, `UNIQUE(asset_id, version_no)`; promotion mints a FRESH final key (never overwrites — STR-007); failed promotion deletes the fresh key; retry mints another.
+6. **Integrity fail-closed** — transport gate (declared size/checksum vs received) and content gate (magic/fourcc/MIME) both reject to terminal states; storage 403s fail closed (`S3SigV4Adapter` — never "missing"/"success").
+7. **Outbox + audit in-transaction** (invariant 15) on completion, promotion, grant issue.
+8. **Entitlement-before-signing + redaction** — §2 AST-S3-08 posture; URL never persisted; buyer scope from ActorContext (invariant 8: foreign ref ⇒ same `GrantNotFound`, no existence reveal); DEL-001 atomic redemption; lazy TTL expiry + sweep.
+9. **Adapter posture** — HARN-08 canonical-endpoint fail-closed at construction; no AWS SDK dependency (ADR-0022 hard rule); env-driven adapter selection (`AdapterSelection`).
+10. **Visibility roots** — four classes map to key roots; `quarantine-staging` never lands on an asset row; `private-master`/`quarantine-staging`/`derived` roots never publicly served (STR-001).
+
+---
+
+## 4. PK/FK property audit (migrations — user-mandated)
+
+Scope this batch: **read-only audit; zero schema paths touched** (docs-only commit; `migrations:gate` manifest unchanged by construction).
+
+| Table | PK | FKs | Notes |
+| --- | --- | --- | --- |
+| `assets` | `id` BIGINT(20) UNSIGNED AI | `user_id` → `users.id` (INT match) | `current_version_id` deliberately FK-free (circular with `asset_versions`) — app-enforced, documented in the migration |
+| `asset_versions` | `id` BIGINT AI | `asset_id` → `assets.id` (RESTRICT default, documented), `uploaded_by` → `users.id` | `UNIQUE(object_key)` (write-once), `UNIQUE(asset_id, version_no)` |
+| `asset_upload_sessions` | `id` BIGINT AI | `user_id` → `users.id`, `asset_id` → `assets.id` (nullable), `product_id` → `products.id` (nullable), `asset_version_id` → `asset_versions.id` (nullable, RESTRICT — DB-FK-001, added with fail-loud orphan preflight) | `UNIQUE(staging_key)`; `KEY(expires_at)` purge anchor |
+| `asset_scan_results` | `id` BIGINT AI | `asset_version_id` → `asset_versions.id` | immutable evidence rows (created_at + scanned_at only) |
+| `product_assets` | `id` BIGINT AI | `product_id` → `products.id`, `asset_id` → `assets.id`, `asset_version_id` → `asset_versions.id` | `UNIQUE(product_id, asset_id, role)` — exact version pin (STR-007) |
+
+- **Type discipline verified:** module-row PKs are BIGINT and every cross-module FK is type-matched (`user_id` INT(11) UNSIGNED ↔ `users.id` INT; the DB-FK-002 lesson is encoded in `AddMissingForeignKeys` with driver-aware alignment — MySQLi MODIFY vs SQLite skip).
+- **Orphan preflight fail-loud** is the migration house rule (throw BEFORE the FK exists — data incidents are never silently cleaned inside a migration).
+- **CI gate:** `migrations:gate` (inventory 45 files / 19 namespaces, clean-DB pre-check, post schema manifest + FK/unique floors, history=inventory, no pending) — PASSED at HEAD.
+- **Forward schema-impact forecast (for the implementer, not this batch):** S3-M06 (derived preview with parent linkage) and S3-M09 (durable cleanup retry records) are the only checkpoints that may require NEW migrations; both must reuse this discipline (BIGINT unsigned PKs, type-matched FKs, orphan preflight, named reversible drops, `EXPECTED_TABLES`/manifest updates). Preview parent-linkage could potentially reuse the `product_assets.role` vocabulary — a design decision gated on S3-M06's plan and the work order's stop-conditions (no Asset/Delivery contract redesign without an approved ADR).
+
+---
+
+## 5. Business-flow map (audited end-to-end)
+
+```
+CREATOR UPLOAD (current, PHP-proxied)
+  POST /creator/assets/upload-intents  (CreatorAssetsController::initiate)
+    └─ InitiateUploadSession: authorize ASSETS_UPLOAD → session row `initiated`
+       + server staging key (ObjectKey::forStaging(OpaqueId))       [no presign issued]
+  POST /creator/assets/sessions/{id}/complete  (multipart asset_file)
+    └─ CompleteUploadSession: TTL check → CAS→`uploading` → file_get_contents
+       → storage->put(stagingKey, bytes, application/octet-stream)
+       → transport gate (size/checksum vs declared) → fail? `uploading→failed`
+       → resolve draft/declared asset → version row `uploaded` (staging key)
+       → outbox(asset.uploaded) + audit, ONE transaction → CAS→`uploaded`
+  ProcessUploadSession (sync MVP; queue-worker seam for real AV):
+    CAS pair → `quarantined` → `scanning`
+    scanner.scan(localReadablePath(...) — full-body temp materialize, AST-DC-04 release)
+    → scan row; fail? `scanning→rejected`
+    CAS → `validated`; content validation (full-body get(): magic/fourcc/mime/size/sha)
+    fail? `validated→rejected`
+    promote: mint FRESH final key (class root) → storage->copy(staging→final)
+             [no metadata replacement — AST-S3-02]
+    → tx: hasPassedScan assert → version ready (validated MIME into DB)
+    → assets.current_version_id → session ready → outbox+audit → commit
+    → deleteQuietly(staging)  [best-effort — AST-S3-07]
+
+BUYER DELIVERY
+  POST /account/downloads/{entitlementId}  (DownloadsController::request)
+    └─ RequestDownload: buyer-scoped entitlement read → revoked/not-ready/limit
+       denials RECORDED FIRST → policy limits → presign GET (TTL 30..3600 live)
+       → grant row (mode+expiry, NEVER the URL — AST-DC-07) + events + outbox, one tx
+       → presigned? redirect to short-TTL URL (no response overrides — AST-S3-08)
+       → proxied?    redirect to stream route
+  GET /account/downloads/{entitlementId}/latest  (DownloadsController::stream)
+    └─ latestActiveForBuyer → RedeemGrant: lazy expiry → atomic markRedeemed
+       (DEL-001) → event + audit → RedeemedDownload{key, contentType,
+       fileName: fontmarket-<ref>.bin} → sizeBytes HEAD guard (AST-DC-06)
+       → full-body get() → attachment response (generic filename)
+
+LIFECYCLE / CLEANUP
+  hourly asset:purge-sessions (PurgeExpiredUploadSessions): conditional row
+  delete first → best-effort staging delete → audit row (row-first = failed
+  byte deletes lose the anchor — AST-S3-07)
+  delivery:expire-grants sweep + lazy expiry in RedeemGrant
+
+ADJACENT FLOWS (frozen by the work order; audited in prior batches — untouched)
+  order → payment (PayPal MOCK-CONTRACT + owner steps, ADR-0021) → settlement
+  → entitlement issuance (IssueEntitlementsForOrder, caller-owned tx) → license
+  snapshots; catalog publish/moderation (ProductSubmittedForReview…); finance
+  ledger/payout; engagement (ADR-0026). No payment/order/license/payout rule
+  may change in the S3 migration — verified none are touched by S3-M01..M10's
+  read paths.
+```
+
+**Flow verdict:** the machine is internally consistent, CAS-fenced, and auditable at every state change; the nine findings are the exhaustive gap set for the direct-upload migration, and none of them requires touching the adjacent flows.
+
+---
+
+## 6. Production-readiness assessment
+
+| Dimension | State at HEAD | Verdict |
+| --- | --- | --- |
+| CI scale/measurement | Tests 1897/8700 + 37 env-gated skips; Security 260/834; MysqlConcurrency 37/2292 zero skips; migrations:gate PASSED; composer audit 0; Vite | GREEN (runs `51978051075` / `51978050996` @ `09ce5c8`) |
+| Harness | HARN-01..08 agent-side CLOSED; HARN-09 static contract VERIFIED / runtime matrix BLOCKED (registry access, owner-side HARN-10) | OPEN — owner |
+| Storefront | agent-side remediation complete (FM-ST-01..04/07/09..11/13/15 closed); remaining gates owner-side (FM-ST-12 deliverability, FM-ST-05/06/08 decisions, FM-ST-14 k6, browser/VLM pass) | HOLD — owner |
+| Asset/S3 (this audit) | 9 findings confirmed; S3-M01..M10 plan assessed §8; implementation NOT started (correct — audit-first boundary) | **NOT PRODUCTION-READY for direct upload until S3-M02..M10 + owner verification** |
+| Security posture | fail-closed adapters (HARN-08 canonical endpoint, 403 denial), key-shape asserts, entitlement-before-sign, URL redaction, PK/FK floors | Strong baseline; AST-S3-03 policy gap is the top server-side authorization risk |
+
+**Scale/measurement test protocol for future batches** (unchanged house rule): local PHP unavailable — GitHub Actions is the sole executor; RED-phase evidence = a tests-only commit whose CI run captures the predicted assertion failures; GREEN evidence = full suite + Security + MysqlConcurrency + migrations:gate + composer audit + vite, run IDs recorded in the closure ledger row.
+
+---
+
+## 7. Production-gap register (owner-side; all `PENDING_PRODUCTION_VERIFICATION`)
+
+| ID | Description | Risk | Trigger | Owner role | Acceptance evidence |
+| --- | --- | --- | --- | --- | --- |
+| PG-S3-01 | AWS IAM least-privilege + bucket Block Public Access + versioning/lifecycle posture (WAV-01) | High | Before first production object write | Owner/infra | IAM policy + BPA state + bucket settings screenshots/log excerpts in CHECKPOINTS.md |
+| PG-S3-02 | Real-bucket drill: presigned PUT/HEAD/copy-with-REPLACE/GET-with-overrides/delete-retry (EXTERNAL-INTEGRATION-PLAN §2 owner steps) | High | After S3-M04/M08 land | Owner | Drill log + object listings under staging/final roots |
+| PG-S3-03 | CDN topology decision (Option B default: Cloudflare + private master / preview origin split; multi-bucket storage locator if chosen) + real CORS + cache rules for `font/woff2` | High | S3-M07 | Owner | Documented topology decision + CDN config export |
+| PG-S3-04 | Real ClamAV clamd (ADR-0023 owner steps — protocol-level mock only in CI) | High | Before production scan acceptance | Owner/infra | Live scan verdicts on EICAR + clean samples |
+| PG-S3-05 | Email deliverability (FM-ST-12 owner gate: SPF/DKIM/DMARC, bounce handling, real delivery) | Medium | Production email posture | Owner | Deliverability evidence pack |
+| PG-S3-06 | HARN-09 runtime matrix (registry access / runbook §5 evidence pack; HARN-10) | Medium | Release gate | Owner | All-healthy compose ps + drill evidence attached to CHECKPOINTS.md |
+| PG-S3-07 | PayPal owner-sandbox/production steps + IDR route decision (ADR-0021; DEC-IDR-PAYMENT-ROUTE) | High | Payment go-live | Owner/PO | Sandbox + production verification records |
+| PG-S3-08 | Storefront browser/VLM pass + k6 staging run (FM-ST-14) | Medium | Storefront release | Owner/QA | VLM visual report + k6 results |
+| PG-S3-09 | Post-migration production performance/cost (direct-upload concurrency, worker limits, temp disk quotas) | Medium | After S3-M03+ in staging | Owner | Load/cost measurements vs limits |
+| PG-S3-10 | WOFF2 subsetter toolchain selection + license ratification (S3-M06 pin; binary-preview policy per license) | Medium | S3-M06 | Owner/PO | Toolchain decision + license review note |
+
+No local test closes any of these; CI green never implies owner verification.
+
+---
+
+## 8. Work-order checkpoint plan assessment (S3-M01..M10)
+
+Architect review of the plan against the code reality:
+
+- **S3-M02 (presign + sealing)** — `presignUpload()` already satisfies the capability-shape requirements (bound key/method/content-type/TTL); the work is wiring + HEAD verification + seal-to-immutable-quarantine + async staging cleanup. The response-contract sketch in the work order adapts cleanly to the existing session row (no breaking API change needed — additive fields on the initiate response).
+- **S3-M03 (streaming)** — `StorageAdapterInterface` extension is **backward-compatible by design** (add `readToStream`/`downloadToFile`; keep `get()`); the interface docblock's own evolution history (AST-DC-04/06 seams were added the same way) establishes the additive-extension precedent.
+- **S3-M04 (metadata-aware promotion)** — requires extending `copy()` with a `CopyObjectOptions`-style parameter AND updating the interface docblock line that currently mandates source-content-type preservation; SigV4 canonicalization must cover the new headers (the signer's header map already generalizes).
+- **S3-M05 (safe package processor)** — today's validation is single-file magic/fourcc only; ZIP entry safety, bounded extraction, font parsing are all NEW (no existing surface conflicts).
+- **S3-M06..M08** — preview derivative + CDN/CORS + buyer filename: all green-field; the only shared-surface risk is `RedeemGrant`/`DownloadsController` (filename derivation) — additive.
+- **S3-M09 (durable cleanup)** — composes with the existing outbox pattern (Notification module) rather than inventing a new one — the plan's "prefer existing outbox/job pattern" is implementable as-is.
+- **S3-M10 (local S3 proof + gap register)** — this audit §7 seeds the register; the MinIO compose stack (HARN-09) provides the local integration venue.
+- **Stop-conditions** (work order §8 "Stop and report if…") — none currently triggered at HEAD: HARN-01..08 surfaces are frozen and untouched by any planned checkpoint; no Asset/Delivery public contract change is required by M01–M05 (M06's parent linkage may require an ADR — pre-flagged §4); no CDN topology change is assumed (Option B default preserves Cloudflare); no production credentials are needed for any checkpoint.
+
+---
+
+## 9. Disposition
+
+- **ASSET-S3 scope: AUDIT COMPLETE — nine findings VERIFIED at HEAD `09ce5c8` (zero drift vs the work-order baseline); implementation NOT started (audit boundary).**
+- Next agent-side batch: **S3-M01 contract freeze** — plan `docs/plans/2026-12-27-asset-s3-m01-contract-freeze.md`.
+- Ledger rows recorded: PROGRESS (batch row), MEMORY (lessons), SDD_LEDGER (decision-log + risk register + change log).
+- Release gate: **REMAINS OPEN** — owner-side register §7 is the closure path; a green CI alone never closes a production gap.
+
+*Append-only discipline: this document records the 2026-12-27 audit state at `09ce5c8`; later batches append dated sections, never rewrite history.*
