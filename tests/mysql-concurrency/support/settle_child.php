@@ -957,6 +957,29 @@ try {
                 'changed' => $changed,
             ], 0);
         })(),
+        'verify' => (static function () use ($args): void {
+            $rawToken = (string) ($args['token'] ?? '');
+
+            if ($rawToken === '') {
+                emit([
+                    'ok'    => false,
+                    'mode'  => 'verify',
+                    'error' => 'token is required',
+                ], 1);
+            }
+
+            // FM-ST-15 (STOREFRONT Batch F, work order 2026-12-26): the
+            // REAL VerifyEmail command — the claim+sweep+profile+audit
+            // sequence runs on THIS process's own MySQL connection; no
+            // doubles, no HTTP (the command seam is the lane's subject).
+            $verified = IdentityServices::verifyEmail()->handle($rawToken);
+
+            emit([
+                'ok'       => true,
+                'mode'     => 'verify',
+                'verified' => $verified,
+            ], 0);
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {
