@@ -7,6 +7,7 @@ namespace Modules\Asset\Config;
 use Modules\Asset\Application\Commands\AttachProductAsset;
 use Modules\Asset\Application\Commands\CompleteUploadSession;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
+use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
@@ -196,6 +197,12 @@ final class Services
     {
         return self::shared(__FUNCTION__, $getShared, static fn (): InitiateUploadSession
             => DatabaseProvider::initiateUploadSession());
+    }
+
+    public static function issueUploadCapability(bool $getShared = true): IssueUploadCapability
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): IssueUploadCapability
+            => DatabaseProvider::issueUploadCapability());
     }
 
     public static function completeUploadSession(bool $getShared = true): CompleteUploadSession

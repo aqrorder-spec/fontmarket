@@ -36,5 +36,6 @@ $routes->group('creator/assets', ['filter' => 'session', 'namespace' => 'Modules
     $routes->get('upload', 'CreatorAssetsController::upload', ['as' => 'creator-assets-upload']);
     $routes->post('upload-intents', 'CreatorAssetsController::initiate', ['as' => 'creator-assets-initiate']);
 
+    $routes->get('sessions/(:num)/capability', 'CreatorAssetsController::capability/$1', ['as' => 'creator-assets-capability']);
     $routes->post('sessions/(:num)/complete', 'CreatorAssetsController::complete/$1', ['as' => 'creator-assets-complete']);
 });

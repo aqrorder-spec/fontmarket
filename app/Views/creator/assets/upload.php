@@ -6,8 +6,11 @@
  * The client filename is display metadata only — it never becomes part of
  * any storage key (STR-002). esc() everywhere; states rendered:
  * success/error flash, permission-denied, empty-sessions, per-session
- * complete form (file input posts the bytes through the app — the
- * direct-to-storage presigned path is the STR-003 seam, owner-deployed).
+ * complete form. S3-M02: the complete form is progressively enhanced with
+ * the direct presigned-PUT flow (the capability endpoint answers the
+ * proxied fallback when the storage adapter cannot presign — then the
+ * multipart submit stays the only path; the presigned URL is used
+ * in-flight and never persisted).
  *
  * @var string $title
  * @var bool   $permissionDenied
@@ -84,11 +87,15 @@ $maxUploadMb    = $maxUploadMb ?? 256;
 
                     <?php $status = (string) ($session['status'] ?? ''); ?>
                     <?php if (in_array($status, ['initiated', 'uploading'], true)): ?>
-                        <form class="fm-form__body" method="post" action="/creator/assets/sessions/<?= esc((string) ($session['id'] ?? 0)) ?>/complete" enctype="multipart/form-data">
+                        <form class="fm-form__body" method="post" action="/creator/assets/sessions/<?= esc((string) ($session['id'] ?? 0)) ?>/complete" enctype="multipart/form-data" data-complete-session="<?= esc((string) ($session['id'] ?? 0)) ?>">
                             <?= csrf_input() ?>
                             <label for="asset_file_<?= esc((string) ($session['id'] ?? 0)) ?>">File bytes (max <?= esc((string) $maxUploadMb) ?> MB)</label>
                             <input type="file" id="asset_file_<?= esc((string) ($session['id'] ?? 0)) ?>" name="asset_file" required>
-                            <button type="submit" class="fm-btn fm-btn--primary">Complete upload</button>
+                            <div class="fm-form__actions">
+                                <button type="submit" class="fm-btn fm-btn--primary">Complete upload</button>
+                                <button type="button" class="fm-btn" data-direct-upload="<?= esc((string) ($session['id'] ?? 0)) ?>">Send directly to storage</button>
+                            </div>
+                            <p class="fm-muted">"Send directly" uploads straight to object storage with a short-lived signed URL (falls back to the normal path when unavailable).</p>
                         </form>
                     <?php elseif ($status === 'uploaded'): ?>
                         <p class="fm-muted" role="status">Bytes received and quarantined — inspection pending.</p>
@@ -185,4 +192,62 @@ $maxUploadMb    = $maxUploadMb ?? 256;
         </form>
     <?php endif; ?>
 </section>
+
+<script>
+// S3-M02 progressive enhancement: fetch the presigned capability, PUT the
+// file straight to storage, then complete the session WITHOUT proxying the
+// bytes through PHP. Falls back to the multipart submit whenever the
+// endpoint answers the proxied mode or the PUT fails. The signed URL is
+// used in-flight only — never stored, never logged client-side.
+(function () {
+    'use strict';
+
+    document.querySelectorAll('[data-direct-upload]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var sessionId = button.getAttribute('data-direct-upload');
+            var form = button.closest('form');
+            var input = form ? form.querySelector('input[type=file]') : null;
+
+            if (!input || !input.files.length) {
+                alert('Choose a file first.');
+                return;
+            }
+
+            var file = input.files[0];
+            button.disabled = true;
+
+            fetch('/creator/assets/sessions/' + sessionId + '/capability', {
+                headers: { 'Accept': 'application/json' }
+            }).then(function (response) {
+                if (!response.ok) { throw new Error('Capability request failed (' + response.status + ').'); }
+                return response.json();
+            }).then(function (capability) {
+                if (!capability.upload) {
+                    alert('Direct upload unavailable for this session — use the normal Complete upload button.');
+                    return;
+                }
+
+                return fetch(capability.upload.url, {
+                    method: capability.upload.method,
+                    headers: capability.upload.required_headers,
+                    body: file
+                }).then(function (put) {
+                    if (!put.ok) { throw new Error('Direct upload failed (' + put.status + ').'); }
+
+                    // The bytes are at the staging key now — complete WITHOUT
+                    // the file part (the direct mode) by disabling the input
+                    // so the multipart submit posts no file.
+                    input.disabled = true;
+                    input.required = false;
+                    form.submit();
+                });
+            }).catch(function (error) {
+                alert(error.message || 'Direct upload failed.');
+            }).finally(function () {
+                button.disabled = false;
+            });
+        });
+    });
+})();
+</script>
 <?= $this->endSection() ?>

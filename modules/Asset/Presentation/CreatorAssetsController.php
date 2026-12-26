@@ -196,10 +196,59 @@ final class CreatorAssetsController extends Controller
     }
 
     /**
+     * GET /creator/assets/sessions/{id}/capability (S3-M02 — the JSON
+     * surface the browser direct-upload flow consumes).
+     *
+     * The presigned URL is a short-TTL bearer credential: it lives ONLY in
+     * this response (never persisted, never logged — AST-DC-07 redaction
+     * posture). The local/proxied adapter answers the fallback payload
+     * (`mode: proxied`, `upload: null`) and the client keeps using the
+     * multipart path.
+     */
+    public function capability(int $sessionId): ResponseInterface
+    {
+        $actor = service('actorContext');
+
+        if ($actor === null || $actor->isGuest()) {
+            return redirect()->to('/login');
+        }
+
+        try {
+            $capability = service('issueUploadCapability')->handle($actor, $sessionId);
+        } catch (AuthorizationDeniedException) {
+            return $this->jsonError(403, 'denied');
+        } catch (AssetNotFound) {
+            // Foreign/unknown sessions resolve the same 404 (no existence
+            // reveal — the CompleteUploadSession posture).
+            return $this->jsonError(404, 'not_found');
+        } catch (InvalidUploadState $exception) {
+            return $this->jsonError(409, $exception->getMessage());
+        }
+
+        if ($capability === null) {
+            return $this->response->setStatusCode(200)->setJSON([
+                'mode'        => 'proxied',
+                'session_id' => $sessionId,
+                'upload'     => null,
+                'constraints' => [
+                    'max_bytes'          => \Modules\Asset\Config\AssetRules::MAX_UPLOAD_BYTES,
+                    'checksum_algorithm' => 'SHA256',
+                ],
+            ]);
+        }
+
+        return $this->response->setStatusCode(200)->setJSON($capability->toArray());
+    }
+
+    /**
      * POST /creator/assets/sessions/{id}/complete (PRD §11.2 shape
      * POST /creator/assets/{id}/complete; {id} = upload session id).
      *
-     * @return ResponseInterface
+     * TWO modes (S3-M02): with a multipart file the classic proxied path
+     * runs (PHP reads the temp file); WITHOUT a file the DIRECT mode runs —
+     * the browser already PUT the bytes through the presigned capability
+     * and the command verifies the stored object (existence, size, then
+     * checksum) before sealing.
      */
     public function complete(int $sessionId): ResponseInterface
     {
@@ -207,6 +256,37 @@ final class CreatorAssetsController extends Controller
 
         if ($actor === null || $actor->isGuest()) {
             return redirect()->to('/login');
+        }
+
+        $file = $this->request->getFile('asset_file');
+
+        if ($file === null) {
+            // DIRECT mode: NO file part at all — the bytes are already at
+            // the session's staging key through the presigned PUT. (A file
+            // part that exists but failed upload validation stays on the
+            // multipart path below — its own error surface.)
+            try {
+                service('completeUploadSession')->handle($actor, $sessionId);
+
+                service('processUploadSession')->handle($actor, $sessionId);
+            } catch (AuthorizationDeniedException) {
+                return $this->renderDenied();
+            } catch (AssetNotFound $exception) {
+                return redirect()->to('/creator/assets/upload')
+                    ->with('errors', [$exception->getMessage()]);
+            } catch (InvalidUploadState $exception) {
+                return redirect()->to('/creator/assets/upload')
+                    ->with('errors', [$exception->getMessage()]);
+            } catch (AssetRejected $exception) {
+                return redirect()->to('/creator/assets/upload')
+                    ->with('errors', [$exception->getMessage()]);
+            } catch (StorageAdapterException $exception) {
+                return redirect()->to('/creator/assets/upload')
+                    ->with('errors', ['Storage backend rejected the upload. Try again.']);
+            }
+
+            return redirect()->to('/creator/assets')
+                ->with('success', 'Upload completed — the file passed inspection and is ready.');
         }
 
         $maxKb = (string) (int) (AssetRules::MAX_UPLOAD_BYTES / 1024);
@@ -221,9 +301,7 @@ final class CreatorAssetsController extends Controller
                 ->with('errors', $this->validator->getErrors());
         }
 
-        $file = $this->request->getFile('asset_file');
-
-        if ($file === null || ! $file->isValid()) {
+        if (! $file->isValid()) {
             return redirect()->to('/creator/assets/upload')
                 ->with('errors', ['The uploaded file could not be read.']);
         }
@@ -260,6 +338,16 @@ final class CreatorAssetsController extends Controller
 
         return redirect()->to('/creator/assets')
             ->with('success', 'Upload completed — the file passed inspection and is ready.');
+    }
+
+    /**
+     * JSON error envelope for the capability endpoint.
+     */
+    private function jsonError(int $status, string $message): ResponseInterface
+    {
+        return $this->response
+            ->setStatusCode($status)
+            ->setJSON(['error' => $message]);
     }
 
     /**

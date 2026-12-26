@@ -7,6 +7,7 @@ namespace Modules\Asset\Infrastructure;
 use Modules\Asset\Application\Commands\AttachProductAsset;
 use Modules\Asset\Application\Commands\CompleteUploadSession;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
+use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
@@ -127,6 +128,15 @@ final class DatabaseProvider
     {
         return new InitiateUploadSession(
             self::assetUploadSessionRepository(),
+            service('clock'),
+        );
+    }
+
+    public static function issueUploadCapability(): IssueUploadCapability
+    {
+        return new IssueUploadCapability(
+            self::assetUploadSessionRepository(),
+            self::storageAdapter(),
             service('clock'),
         );
     }

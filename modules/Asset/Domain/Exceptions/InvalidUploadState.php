@@ -42,4 +42,17 @@ final class InvalidUploadState extends RuntimeException
             $now,
         ));
     }
+
+    /**
+     * S3-M02: a session that already completed (or failed/rejected) is no
+     * longer active — a direct-upload capability may never be issued for
+     * machine history.
+     */
+    public static function sessionNotActive(string $status): self
+    {
+        return new self(sprintf(
+            'Upload session is no longer active (status "%s") — capabilities are issued only for initiated/uploading sessions.',
+            $status,
+        ));
+    }
 }

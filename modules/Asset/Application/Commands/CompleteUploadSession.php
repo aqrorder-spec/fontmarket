@@ -26,39 +26,68 @@ use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
 use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
+use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;
+use Common\Identity\OpaqueId;
+use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
 /**
  * Complete an upload session (PRD §11.2 route POST
- * /creator/assets/{id}/complete; STR-002/STR-004/STR-007).
+ * /creator/assets/{id}/complete; STR-002/STR-004/STR-007; S3-M02).
  *
  * Machine walk: `initiated -> uploading -> uploaded` (transport gate) with
  * the PRD fail path `uploading -> failed` when the transport checks fail
  * (size/checksum mismatch). The version row does not exist yet on the
  * failed path — the bytes were never accepted.
  *
+ * TWO byte-delivery modes (S3-M02, AST-S3-01):
+ *   - PROXIED  ($receivedBytesPath): the classic multipart path — PHP
+ *     reads the upload temp file and stages it (retained for the
+ *     local/proxied adapter posture that cannot presign);
+ *   - DIRECT   ($receivedBytesPath = null): the browser already PUT the
+ *     bytes to the staging key through the presigned capability — the
+ *     command verifies the STORED object (existence, size through the
+ *     sizeBytes() HEAD seam BEFORE any byte read, then the measured
+ *     checksum) and never proxies the binary through application memory.
+ *
+ * SEALING (S3-M02, AST-S3-04): once the transport gate passes, the
+ * verified bytes are COPIED to a NEW server-minted quarantine key and the
+ * version row anchors THAT sealed key — never the mutable staging key a
+ * still-live presigned URL points at. The staging object is deleted
+ * best-effort AFTER the commit (a failure/leftover is an orphan recorded
+ * for the S3-M09 reconciliation, never a lost anchor: the sealed key is
+ * the version's anchor and the staging delete happens after the row
+ * exists — the row-first-purge lesson from AST-S3-07 runs the OTHER way
+ * here).
+ *
  * On success, the command:
- *   1. stages the received bytes at the session's server-generated
- *      quarantine-staging key (STR-002: client filenames never become keys);
- *   2. resolves the target asset row — the session's declared asset for the
+ *   1. stages (proxied) or verifies (direct) the bytes at the session's
+ *      server-generated quarantine-staging key (STR-002: client
+ *      filenames never become keys);
+ *   2. seals the verified bytes under a fresh quarantine key;
+ *   3. resolves the target asset row — the session's declared asset for the
  *      update flow, or a fresh draft row for a first upload;
- *   3. appends a NEW asset_versions row at `uploaded` carrying the quarantine
+ *   4. appends a NEW asset_versions row at `uploaded` carrying the SEALED
  *      key and the next sequential version_no (STR-007: updates append
  *      versions; the key of any past version is never touched);
- *   4. appends the `asset.uploaded` outbox event + audit record inside the
- *      SAME DB transaction (invariant 15).
+ *   5. appends the `asset.uploaded` outbox event + audit record inside the
+ *      SAME DB transaction (invariant 15);
+ *   6. deletes the staging object best-effort (post-commit; the leftover
+ *      is the S3-M09 reconciliation input).
  *
  * Retry semantics: a session stuck in `uploading` (e.g. a previous attempt
  * died mid-flight) may be completed again — the staging key is not a
- * version key, so re-staging it is safe. An EXPIRED session is refused
+ * version key, so re-staging it is safe, and a transaction that rolled
+ * back left the staging object in place (the seal copy is pre-commit, the
+ * staging delete is post-commit). An EXPIRED session is refused
  * up front (AST-DC-08: the TTL contract is enforced on the write path,
  * not only by the purge seam — the row is left untouched as purge
  * material). The quarantined -> scanning -> validated -> ready tail is
  * driven by ProcessUploadSession (STR-006: nothing here makes the version
  * usable).
  *
- * @covers STR-002 STR-004 STR-006 STR-007
+ * @covers STR-002 STR-004 STR-006 STR-007 S3-M02
  */
 final class CompleteUploadSession
 {
@@ -75,21 +104,24 @@ final class CompleteUploadSession
     }
 
     /**
-     * @param string $receivedBytesPath absolute local path of the received
-     *                                   bytes (PHP upload temp file)
+     * @param string|null $receivedBytesPath absolute local path of the
+     *                                        received bytes (PHP upload temp
+     *                                        file) — NULL for the DIRECT
+     *                                        mode (bytes already staged
+     *                                        through the presigned PUT)
      *
      * @throws AuthorizationDeniedException actor lacks assets.upload / IDOR
      * @throws AssetNotFound                session does not exist for the actor
      * @throws InvalidUploadState           session expired (AST-DC-08) or not in a completable state
      * @throws UploadTransitionConflict     the session moved/vanished concurrently (AST-DC-08 CAS)
-     * @throws AssetRejected                transport gate failed (size/checksum)
+     * @throws AssetRejected                transport gate failed (missing object/size/checksum)
      *
      * @return AssetUploadSession stored session in `uploaded`
      */
     public function handle(
         ActorContext $actor,
         int $sessionId,
-        string $receivedBytesPath,
+        ?string $receivedBytesPath = null,
     ): AssetUploadSession {
         Authorizer::forActor($actor)->requirePermission(Permissions::ASSETS_UPLOAD);
 
@@ -118,17 +150,56 @@ final class CompleteUploadSession
             $session = $uploading;
         }
 
-        // ---- Stage the bytes at the server-generated quarantine key -------
-        $bytes = @file_get_contents($receivedBytesPath);
+        // ---- Byte delivery: PROXIED (PHP temp file) or DIRECT (S3-M02) ----
+        if ($receivedBytesPath !== null) {
+            // PROXIED: read the upload temp file and stage the bytes.
+            $bytes = @file_get_contents($receivedBytesPath);
 
-        if ($bytes === false || $bytes === '') {
-            return $this->failTransport($session, ['received bytes could not be read']);
-        }
+            if ($bytes === false || $bytes === '') {
+                return $this->failTransport($session, ['received bytes could not be read']);
+            }
 
-        try {
-            $this->storage->put($session->stagingKey->value, $bytes, 'application/octet-stream');
-        } catch (\Throwable $exception) {
-            return $this->failTransport($session, ['staging write failed: ' . $exception->getMessage()]);
+            try {
+                $this->storage->put($session->stagingKey->value, $bytes, 'application/octet-stream');
+            } catch (\Throwable $exception) {
+                return $this->failTransport($session, ['staging write failed: ' . $exception->getMessage()]);
+            }
+        } else {
+            // DIRECT: the browser already PUT the bytes at the staging key
+            // through the presigned capability — verify the STORED object
+            // without proxying the binary through application memory.
+            if (! $this->storage->exists($session->stagingKey->value)) {
+                return $this->failTransport($session, ['the staged object is missing — the direct upload did not land']);
+            }
+
+            // Size gate BEFORE the byte read (AST-DC-06, the sizeBytes HEAD
+            // seam): a mismatched/huge object is rejected without loading a
+            // single byte into memory.
+            $stagedSize = $this->storage->sizeBytes($session->stagingKey->value);
+
+            if ($stagedSize !== null) {
+                $violations = [];
+
+                if ($stagedSize > AssetRules::MAX_UPLOAD_BYTES) {
+                    $violations[] = sprintf('staged size %d bytes exceeds the %d bytes ceiling', $stagedSize, AssetRules::MAX_UPLOAD_BYTES);
+                }
+
+                if ($session->declaredSizeBytes !== null && $session->declaredSizeBytes !== $stagedSize) {
+                    $violations[] = sprintf(
+                        'declared size %d bytes does not match the staged %d bytes',
+                        $session->declaredSizeBytes,
+                        $stagedSize,
+                    );
+                }
+
+                if ($violations !== []) {
+                    return $this->failTransport($session, $violations);
+                }
+            }
+
+            // The verification read (S3-M03 replaces the full-body string
+            // with the streaming seam): the measured checksum gate below.
+            $bytes = $this->storage->get($session->stagingKey->value) ?? '';
         }
 
         // ---- Transport gate: size + checksum (STR-004) ---------------------
@@ -145,6 +216,25 @@ final class CompleteUploadSession
             return $this->failTransport($session, $transport->violations);
         }
 
+        // ---- S3-M02 SEAL: the verified bytes become immutable --------------
+        // The version row will anchor THIS key — a NEW server-minted
+        // quarantine key, never the mutable staging key a still-live
+        // presigned URL points at (AST-S3-04). The copy runs BEFORE the
+        // transaction: a version row must never point at bytes that do not
+        // exist; a rolled-back transaction leaves the staging object in
+        // place (retry material) and only an unreferenced sealed orphan
+        // (the S3-M09 reconciliation input).
+        $sealedKey = ObjectKey::forStaging(
+            OpaqueId::generate(),
+            $session->stagingKey->extension(),
+        );
+
+        try {
+            $this->storage->copy($session->stagingKey->value, $sealedKey->value);
+        } catch (\Throwable $exception) {
+            return $this->failTransport($session, ['sealing copy failed: ' . $exception->getMessage()]);
+        }
+
         // ---- uploading -> uploaded (version row created) ------------------
         $this->assertTransition($session, UploadStatus::UPLOADED);
 
@@ -157,7 +247,7 @@ final class CompleteUploadSession
             $version = $this->versions->insert(AssetVersion::uploaded(
                 assetId: (int) $asset->id,
                 versionNo: $this->versions->nextVersionNumberFor((int) $asset->id),
-                stagingKey: $session->stagingKey,
+                stagingKey: $sealedKey,
                 uploadedBy: (int) $actor->userId,
                 storageBucket: $this->storage->bucketName(),
             ));
@@ -196,16 +286,37 @@ final class CompleteUploadSession
             );
 
             $db->transCommit();
-
-            return $session;
         } catch (\Throwable $exception) {
             $db->transRollback();
 
             // The session deliberately STAYS in `uploading`: pre-completion
             // sessions are retry/purge material (STR-005 cleanup seam), and
-            // the machine owns no other fail edge from this state.
+            // the machine owns no other fail edge from this state. The
+            // sealed copy is an unreferenced orphan here (no version row) —
+            // S3-M09 reconciliation material; the STAGING object stays in
+            // place for the retry.
             throw $exception;
         }
+
+        // ---- S3-M02 post-commit staging cleanup (best-effort) --------------
+        // The version row now anchors the SEALED key; the staging object lost
+        // its anchor with the commit (this ordering is deliberate — the
+        // AST-S3-07 row-first-purge lesson: never delete the bytes' only
+        // anchor before the durable record exists). A failed delete leaves
+        // a staging orphan the S3-M09 reconciliation must sweep.
+        try {
+            $this->storage->delete($session->stagingKey->value);
+        } catch (\Throwable $failure) {
+            log_message('error', sprintf(
+                '[assets] session %d sealed to "%s" but the staging object "%s" could not be deleted: %s (orphan — S3-M09 reconciliation input)',
+                (int) $session->id,
+                $sealedKey->value,
+                $session->stagingKey->value,
+                $failure->getMessage(),
+            ));
+        }
+
+        return $session;
     }
 
     /**
