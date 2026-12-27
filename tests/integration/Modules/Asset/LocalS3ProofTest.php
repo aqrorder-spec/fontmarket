@@ -8,6 +8,8 @@ use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\CurlS3HttpTransport;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Signer;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterException;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageSizeCapExceededException;
 use Modules\Asset\Application\Commands\ProcessCleanupJobs;
 use Tests\Support\Asset\FakeCleanupJobRepository;
 use Tests\Support\Asset\S3\LocalS3ServerProcess;
@@ -29,7 +31,15 @@ use Tests\Support\TestCase;
  * real CDN/CORS, the MinIO live matrix) stay the production-gap register
  * (audit §7) — never falsely passed.
  *
- * @covers S3-M10
+ * S3-M11 (the re-audit remediation work order §4): the REAL-WIRE STREAMING
+ * lanes — readToStream()/sendToStream() over the real cURL transport:
+ * exact bytes + checksum, the empty-body GET posture (no POSTFIELDS on
+ * the wire — the posture journal is the evidence), the envelope's
+ * response-header capture, the typed missing-object refusal, the
+ * in-flight byte-cap abort, caller-owned destinations, dead
+ * destinations, and the deterministic partial-transfer refusal.
+ *
+ * @covers S3-M10 S3-M11
  */
 final class LocalS3ProofTest extends TestCase
 {
@@ -229,6 +239,194 @@ final class LocalS3ProofTest extends TestCase
         self::assertArrayHasKey('endpoint', $manifest);
         self::assertArrayHasKey('credentials', $manifest);
         self::assertSame('fake', $manifest['credentials'] ?? null, 'The fake-credential posture is recorded (never production).');
+    }
+
+    // ----------------------------------------------------------------
+    // S3-M11 — the real-wire STREAMING proof (readToStream)
+    // ----------------------------------------------------------------
+
+    public function testReadToStreamTransfersExactObjectBytes(): void
+    {
+        $bytes = str_repeat('fontmarket-s3-m11-streaming-proof-', 3072); // ~105KB — a multi-chunk transfer
+        $key   = 'private-master/0123456789abcdefghijB1.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $destination = fopen('php://temp', 'wb');
+
+        $this->adapter->readToStream($key, $destination, null);
+
+        rewind($destination);
+        $received = (string) stream_get_contents($destination);
+        fclose($destination);
+
+        self::assertSame(strlen($bytes), strlen($received), 'The streamed byte count is exact over the real wire.');
+        self::assertSame($bytes, $received, 'The streamed bytes are byte-identical.');
+        self::assertSame(hash('sha256', $bytes), hash('sha256', $received), 'The SHA-256 checksum lane.');
+    }
+
+    public function testReadToStreamDoesNotSendPostFieldsForEmptyGetBody(): void
+    {
+        $bytes = 'the streaming posture proof bytes';
+        $key   = 'private-master/0123456789abcdefghijB2.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $destination = fopen('php://temp', 'wb');
+
+        $this->adapter->readToStream($key, $destination, null);
+
+        fclose($destination);
+
+        $recorded = self::$server->recordedRequests();
+        $last     = $recorded[count($recorded) - 1] ?? null;
+
+        self::assertNotNull($last, 'The request posture journal carries the streaming GET.');
+        self::assertSame('GET', $last['method'], 'The streaming read is a GET.');
+        self::assertSame(0, $last['body_bytes'], 'The GET body is empty — no POST body on the wire.');
+        self::assertSame(
+            null,
+            $last['content_length'],
+            'The empty-body streaming GET must not ride the POSTFIELDS posture (no content-length header on a bodyless GET). Recorded: '
+                . json_encode($last, JSON_UNESCAPED_SLASHES),
+        );
+    }
+
+    public function testReadToStreamCapturesResponseHeaders(): void
+    {
+        $bytes = 'the streaming header capture proof bytes';
+        $key   = 'private-master/0123456789abcdefghijB3.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $signed      = $this->adapter->presignDownload($key, 300);
+        $transport   = new CurlS3HttpTransport();
+        $destination = fopen('php://temp', 'wb');
+
+        // The transport contract (S3HttpTransport): the streaming envelope
+        // carries the STATUS and the CAPTURED HEADERS with an empty body —
+        // proven here over the real wire through a presigned GET (the
+        // signature covers exactly the wire headers).
+        $envelope = $transport->sendToStream('GET', $signed['url'], [], '', $destination, null);
+
+        rewind($destination);
+        self::assertSame($bytes, (string) stream_get_contents($destination), 'The presigned streaming read lands the exact bytes.');
+        fclose($destination);
+
+        self::assertSame(200, $envelope->status, 'The streaming envelope carries the status.');
+        self::assertSame('font/woff2', $envelope->header('content-type'), 'The envelope preserves the answer content-type.');
+        self::assertSame((string) strlen($bytes), $envelope->header('content-length'), 'The envelope preserves the answer content-length.');
+        self::assertNotNull($envelope->header('etag'), 'The envelope preserves the answer etag.');
+    }
+
+    public function testReadToStreamMissingObjectFailsClosed(): void
+    {
+        $destination = fopen('php://temp', 'wb');
+
+        try {
+            $this->adapter->readToStream('private-master/0123456789abcdefghijZZ.woff2', $destination, null);
+            self::fail('A missing object must fail closed — never a fabricated success.');
+        } catch (StorageAdapterException $failure) {
+            self::assertStringContainsString('does not exist', $failure->getMessage(), 'The typed missing-object refusal lane.');
+        } finally {
+            fclose($destination);
+        }
+    }
+
+    public function testReadToStreamAbortsAtMaxBytes(): void
+    {
+        $bytes = str_repeat('s3-m11-cap-proof.', 2048); // ~34KB — the object exceeds the cap
+        $key   = 'private-master/0123456789abcdefghijB5.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $destination = fopen('php://temp', 'wb');
+
+        try {
+            $this->adapter->readToStream($key, $destination, 4096);
+            self::fail('The in-flight byte cap must abort the over-cap transfer.');
+        } catch (StorageSizeCapExceededException $failure) {
+            // The typed in-flight cap refusal (S3-M03) — proven over the real wire.
+        }
+
+        rewind($destination);
+        $received = (string) stream_get_contents($destination);
+        fclose($destination);
+
+        self::assertLessThan(strlen($bytes), strlen($received), 'The transfer actually stopped before the object ended.');
+    }
+
+    public function testReadToStreamDoesNotCloseCallerOwnedDestination(): void
+    {
+        $bytes = 'the destination ownership proof bytes';
+        $key   = 'private-master/0123456789abcdefghijB6.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $destination = fopen('php://temp', 'wb');
+
+        $this->adapter->readToStream($key, $destination, null);
+
+        self::assertTrue(is_resource($destination), 'The caller-owned destination is still a live resource.');
+        self::assertSame(4, @fwrite($destination, 'tail'), 'The destination is still WRITABLE — the transport never took ownership.');
+
+        fclose($destination); // the caller's single clean close
+    }
+
+    public function testReadToStreamHandlesDestinationWriteFailure(): void
+    {
+        $bytes = 'the dead destination proof bytes';
+        $key   = 'private-master/0123456789abcdefghijB7.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        $destination = fopen('php://temp', 'rb'); // READ-ONLY: every write to it fails
+
+        try {
+            $this->adapter->readToStream($key, $destination, null);
+            self::fail('A dead destination must fail loud — never a false success.');
+        } catch (StorageAdapterException $failure) {
+            self::assertStringContainsString('S3 GET request failed', $failure->getMessage(), 'The explicit typed transport-failure lane.');
+        } finally {
+            fclose($destination);
+        }
+    }
+
+    public function testReadToStreamPartialTransferFails(): void
+    {
+        $bytes = str_repeat('s3-m11-partial-proof.', 256); // ~5KB — the truncated half is ~2.5KB
+        $key   = 'private-master/0123456789abcdefghijB8.woff2';
+
+        $this->adapter->put($key, $bytes, 'font/woff2');
+
+        // The deterministic mid-transfer disconnect: the NEXT GET promises
+        // the FULL Content-Length but delivers only HALF the bytes.
+        self::$server->truncateNextGet();
+
+        $destination = fopen('php://temp', 'wb');
+
+        try {
+            $this->adapter->readToStream($key, $destination, null);
+            self::fail('A partial transfer must never surface as success.');
+        } catch (StorageAdapterException $failure) {
+            self::assertStringContainsString('S3 GET request failed', $failure->getMessage(), 'The curl-18 partial-file lane is a typed transport failure.');
+        }
+
+        rewind($destination);
+        $received = (string) stream_get_contents($destination);
+        fclose($destination);
+
+        self::assertLessThan(strlen($bytes), strlen($received), 'Only the partial bytes arrived — the transfer genuinely stopped mid-body.');
+
+        // The control fired ONCE: the repeat read over the same real wire
+        // completes — no server-side damage, no residue.
+        $repeat = fopen('php://temp', 'wb');
+
+        $this->adapter->readToStream($key, $repeat, null);
+
+        rewind($repeat);
+        self::assertSame($bytes, (string) stream_get_contents($repeat), 'The repeat read streams the exact object bytes.');
+        fclose($repeat);
     }
 
     // ----------------------------------------------------------------

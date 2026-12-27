@@ -13,11 +13,17 @@ namespace Tests\Support\Asset\S3;
  * array is the single source), probes readiness, and tears down cleanly
  * (the process, the store file, the fail flag).
  *
- * @covers S3-M10
+ * S3-M11 extensions: the spawner also owns the request-posture journal
+ * file (recordedRequests() — the wire evidence reader) and the
+ * truncate-next-GET flag (truncateNextGet() — the deterministic partial
+ * transfer control); both are spawn-env passed and torn down with the
+ * server.
+ *
+ * @covers S3-M10 S3-M11
  */
 final class LocalS3ServerProcess
 {
-    public const SERVER_VERSION = '1.0.0-s3-m10';
+    public const SERVER_VERSION = '1.1.0-s3-m11';
 
     private const ROUTER = __DIR__ . '/local-s3-reference-server.php';
 
@@ -33,6 +39,10 @@ final class LocalS3ServerProcess
 
     private string $failFlag = '';
 
+    private string $reqLogPath = '';
+
+    private string $truncateFlag = '';
+
     /**
      * @param array{accessKey: string, secretKey: string, region: string, bucket: string} $config
      */
@@ -41,11 +51,17 @@ final class LocalS3ServerProcess
         $server             = new self();
         $server->storePath  = (string) (tempnam(sys_get_temp_dir(), 'fm-s3-proof-store-') ?: '');
         $server->failFlag   = (string) (tempnam(sys_get_temp_dir(), 'fm-s3-proof-flag-') ?: '');
+        $server->reqLogPath = (string) (tempnam(sys_get_temp_dir(), 'fm-s3-proof-reqlog-') ?: '');
+        $server->truncateFlag = (string) (tempnam(sys_get_temp_dir(), 'fm-s3-proof-trunc-') ?: '');
 
-        // The flag must NOT exist initially — the router treats its mere
-        // existence as "fail the next delete" (tempnam creates it).
+        // The flags must NOT exist initially — the router treats their mere
+        // existence as the control signal (tempnam creates them).
         if (is_file($server->failFlag)) {
             @unlink($server->failFlag);
+        }
+
+        if (is_file($server->truncateFlag)) {
+            @unlink($server->truncateFlag);
         }
 
         $server->endpoint   = '127.0.0.1:' . $server->freePort();
@@ -53,6 +69,8 @@ final class LocalS3ServerProcess
         $environment = array_merge(getenv() ?: [], [
             'S3_PROOF_STORE'     => $server->storePath,
             'S3_PROOF_FAIL_FLAG' => $server->failFlag,
+            'S3_PROOF_REQ_LOG'     => $server->reqLogPath,
+            'S3_PROOF_TRUNCATE_FLAG' => $server->truncateFlag,
             'S3_PROOF_ACCESS_KEY' => (string) $config['accessKey'],
             'S3_PROOF_SECRET_KEY' => (string) $config['secretKey'],
             'S3_PROOF_REGION'     => (string) $config['region'],
@@ -101,6 +119,45 @@ final class LocalS3ServerProcess
         touch($this->failFlag);
     }
 
+    /** S3-M11: force the NEXT GET to deliver only HALF the announced Content-Length (curl 18 — the partial-transfer lane). */
+    public function truncateNextGet(): void
+    {
+        touch($this->truncateFlag);
+    }
+
+    /**
+     * S3-M11: the recorded request-posture journal (method, uri,
+     * content-length, body bytes — one JSON entry per served request, in
+     * arrival order). Posture facts only; the server never journals
+     * credentials or signatures.
+     *
+     * @return list<array{method: string, uri: string, content_length: ?string, body_bytes: int, ts: string}>
+     */
+    public function recordedRequests(): array
+    {
+        if ($this->reqLogPath === '' || ! is_file($this->reqLogPath)) {
+            return [];
+        }
+
+        $entries = [];
+
+        foreach (file($this->reqLogPath) ?: [] as $line) {
+            $line = trim((string) $line);
+
+            if ($line === '') {
+                continue;
+            }
+
+            $decoded = json_decode($line, true);
+
+            if (is_array($decoded)) {
+                $entries[] = $decoded;
+            }
+        }
+
+        return $entries;
+    }
+
     /** Write the runtime evidence manifest (the S3-M10 recording duty). */
     public function writeEvidence(string $path): void
     {
@@ -125,7 +182,7 @@ final class LocalS3ServerProcess
             $this->process = null;
         }
 
-        foreach ([$this->storePath, $this->failFlag] as $file) {
+        foreach ([$this->storePath, $this->failFlag, $this->reqLogPath, $this->truncateFlag] as $file) {
             if ($file !== '' && is_file($file)) {
                 @unlink($file);
             }

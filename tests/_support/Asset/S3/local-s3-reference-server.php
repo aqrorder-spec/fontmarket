@@ -33,7 +33,7 @@
 
 declare(strict_types=1);
 
-const S3_PROOF_SERVER_VERSION = '1.0.0-s3-m10';
+const S3_PROOF_SERVER_VERSION = '1.1.0-s3-m11';
 
 $accessKey = (string) (getenv('S3_PROOF_ACCESS_KEY') ?: 'fontmarket-proof-access');
 $secretKey = (string) (getenv('S3_PROOF_SECRET_KEY') ?: 'fontmarket-proof-secret');
@@ -42,6 +42,16 @@ $bucket    = (string) (getenv('S3_PROOF_BUCKET') ?: 'fontmarket-proof');
 $service   = 's3';
 $failFlag  = (string) (getenv('S3_PROOF_FAIL_FLAG') ?: sys_get_temp_dir() . '/fontmarket-s3-proof-fail.flag');
 $storePath = (string) (getenv('S3_PROOF_STORE') ?: sys_get_temp_dir() . '/fontmarket-s3-proof-store.json');
+
+// S3-M11 venue extensions (the bounded "perluas server test" the work order
+// §4.2 grants): (a) a REQUEST-POSTURE journal — every request's method,
+// uri, content-length header, and body byte count, appended as JSON lines;
+// (b) a truncate-next-GET flag — the NEXT GET answers with the FULL
+// Content-Length header but only HALF the body bytes (the deterministic
+// mid-transfer disconnect: curl 18). NEITHER records authorization
+// headers, signatures, or any credential-shaped value.
+$reqLog      = (string) (getenv('S3_PROOF_REQ_LOG') ?: sys_get_temp_dir() . '/fontmarket-s3-proof-reqlog.jsonl');
+$truncFlag   = (string) (getenv('S3_PROOF_TRUNCATE_FLAG') ?: sys_get_temp_dir() . '/fontmarket-s3-proof-truncate.flag');
 
 // ---------------------------------------------------------------------------
 // The request facts
@@ -56,6 +66,10 @@ $headers  = [];
 foreach (getallheaders() ?: [] as $name => $value) {
     $headers[strtolower((string) $name)] = trim((string) $value);
 }
+
+// S3-M11: the posture journal — recorded BEFORE verification so every
+// request (403/400 lanes included) leaves its posture trace; no secrets.
+recordRequest($reqLog, $method, $uriPath, $headers, $body);
 
 // ---------------------------------------------------------------------------
 // The object store (file-backed, lock-guarded)
@@ -82,6 +96,35 @@ function storeRead(string $storePath): array
 function storeWrite(string $storePath, array $store): void
 {
     file_put_contents($storePath, json_encode($store, JSON_UNESCAPED_SLASHES), LOCK_EX);
+}
+
+/**
+ * S3-M11: append the request POSTURE facts to the journal — the wire
+ * evidence the streaming lanes assert against. Posture facts ONLY:
+ * method, uri, the request's content-length header (null when absent —
+ * THE empty-body-GET signal), and the body byte count. Credentials,
+ * signatures, and header VALUES beyond content-length are never
+ * recorded.
+ *
+ * @param array<string, string> $headers
+ */
+function recordRequest(string $reqLog, string $method, string $uri, array $headers, string $body): void
+{
+    $contentLength = $headers['content-length'] ?? null;
+
+    if ($contentLength === null && isset($_SERVER['CONTENT_LENGTH']) && $_SERVER['CONTENT_LENGTH'] !== '') {
+        $contentLength = (string) $_SERVER['CONTENT_LENGTH'];
+    }
+
+    $entry = [
+        'method'         => $method,
+        'uri'            => $uri,
+        'content_length' => $contentLength,
+        'body_bytes'     => strlen($body),
+        'ts'             => gmdate('c'),
+    ];
+
+    file_put_contents($reqLog, json_encode($entry, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
 // ---------------------------------------------------------------------------
@@ -364,6 +407,20 @@ switch ($method) {
         $contentType  = $query['response-content-type'] ?? $object['meta']['content-type'] ?? 'application/octet-stream';
         $disposition  = $query['response-content-disposition'] ?? $object['meta']['content-disposition'] ?? null;
         $cacheControl = $query['response-cache-control'] ?? $object['meta']['cache-control'] ?? null;
+
+        // S3-M11: the deterministic partial-transfer lane — the flag makes
+        // the NEXT GET promise the FULL Content-Length but deliver only
+        // HALF the bytes (the mid-transfer disconnect: curl 18 — a
+        // partial transfer the transport MUST refuse as a failure).
+        if (is_file($truncFlag)) {
+            @unlink($truncFlag);
+
+            http_response_code(200);
+            header('Content-Type: ' . $contentType);
+            header('Content-Length: ' . strlen($object['bytes']));
+            echo substr($object['bytes'], 0, (int) floor(strlen($object['bytes']) / 2));
+            exit;
+        }
 
         http_response_code(200);
         header('Content-Type: ' . $contentType);
