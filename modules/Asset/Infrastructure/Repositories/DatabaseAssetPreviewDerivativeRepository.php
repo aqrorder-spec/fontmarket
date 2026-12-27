@@ -89,14 +89,20 @@ final class DatabaseAssetPreviewDerivativeRepository implements AssetPreviewDeri
         $db           = $this->model->db();
         $derivatives = $db->escapeIdentifiers($db->DBPrefix . 'asset_preview_derivatives');
         $versions     = $db->escapeIdentifiers($db->DBPrefix . 'asset_versions');
+        $assets       = $db->escapeIdentifiers($db->DBPrefix . 'assets');
 
+        // S3-M13-A: the candidate narrowing joins the parent asset and
+        // restricts to FONT masters — a source-bundle/readme/license
+        // attachment is never preview material at the query layer (the
+        // use case's own guard remains the enforcement).
         $rows = $db->query(
             'SELECT v.id AS version_id FROM ' . $versions . ' v'
-            . ' WHERE v.status = ? AND NOT EXISTS ('
+            . ' INNER JOIN ' . $assets . ' a ON a.id = v.asset_id'
+            . ' WHERE v.status = ? AND a.kind = ? AND NOT EXISTS ('
             . 'SELECT 1 FROM ' . $derivatives . ' d'
             . ' WHERE d.asset_version_id = v.id AND d.kind = ?'
             . ') ORDER BY v.id ASC LIMIT ' . max(1, $limit),
-            ['ready', $kind],
+            ['ready', 'font-file', $kind],
         )->getResultArray();
 
         return array_map(static fn (array $row): int => (int) $row['version_id'], $rows);

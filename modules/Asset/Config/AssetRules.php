@@ -95,6 +95,29 @@ final class AssetRules
     public const MAX_PREVIEW_BYTES = 5242880;
 
     /**
+     * S3-M13-A: the preview-eligible SOURCE formats — the font-family
+     * subset of the FORMATS allowlist (a source-bundle zip, a pdf/png
+     * master, or any non-font extension is NEVER preview material at
+     * the use-case guard, whatever the candidate query did). The
+     * font-family members mirror FORMATS' font-binary block — keep the
+     * two in sync when the format list is ratified (NEEDS_REVIEW).
+     *
+     * @var list<string>
+     */
+    public const PREVIEW_SOURCE_EXTENSIONS = ['otf', 'ttf', 'woff', 'woff2'];
+
+    /**
+     * S3-M13-C: the WOFF2 subprocess controls (NEEDS_REVIEW, the
+     * PRD-silent specifics): the wall-clock deadline that terminates a
+     * hung toolchain, and the captured-output cap (stdout+stderr — a
+     * ranting toolchain never fills the worker's memory; the capture
+     * rides failure messages with an explicit truncated marker).
+     */
+    public const PREVIEW_TOOLCHAIN_TIMEOUT_SECONDS = 60;
+
+    public const PREVIEW_TOOLCHAIN_MAX_CAPTURED_OUTPUT_BYTES = 65536;
+
+    /**
      * S3-M09 durable cleanup policy (AST-S3-07; NEEDS_REVIEW, the
      * PRD-silent specifics): the retry ceiling before the dead-letter
      * state, and the exponential backoff cap (2^n hours, capped daily).

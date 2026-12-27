@@ -17,6 +17,7 @@ use Modules\Asset\Domain\Entities\AssetPreviewDerivative;
 use Modules\Asset\Domain\Entities\AssetVersion;
 use Modules\Asset\Domain\Enums\AssetVisibility;
 use Modules\Asset\Domain\Enums\PreviewDerivativeStatus;
+use Modules\Asset\Domain\Enums\UploadStatus;
 use Modules\Asset\Domain\Exceptions\AssetNotFound;
 use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
@@ -81,6 +82,37 @@ final class GeneratePreviewDerivative
 
         if (! $this->policy->binaryEnabled) {
             return $this->record($existing, $version, PreviewDerivativeStatus::DISABLED, null, null, 'binary preview disabled by policy');
+        }
+
+        // S3-M13-A (the re-audit's eligibility guard): the USE CASE
+        // validates its own eligibility — the candidate query narrowing
+        // is efficiency, never the guard. A non-ready version, a
+        // source-bundle zip, a pdf/png master, or any non-font extension
+        // is refused HERE (recorded unavailable-with-reason — the frozen
+        // M06 semantics: the master and the readiness are never at
+        // stake, and a later healthy run recovers the same row).
+        if ($version->status !== UploadStatus::READY) {
+            return $this->record(
+                $existing,
+                $version,
+                PreviewDerivativeStatus::UNAVAILABLE,
+                null,
+                null,
+                'preview requires a ready (promoted) master — the version status is ' . $version->status->value,
+            );
+        }
+
+        $extension = strtolower($version->objectKey->extension());
+
+        if (! in_array($extension, AssetRules::PREVIEW_SOURCE_EXTENSIONS, true)) {
+            return $this->record(
+                $existing,
+                $version,
+                PreviewDerivativeStatus::UNAVAILABLE,
+                null,
+                null,
+                'source format is not preview-eligible (only font binaries are): .' . $extension,
+            );
         }
 
         return $this->generate($existing, $version);
