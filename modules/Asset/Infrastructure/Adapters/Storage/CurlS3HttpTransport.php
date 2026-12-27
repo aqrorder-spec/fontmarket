@@ -192,12 +192,18 @@ final class CurlS3HttpTransport implements S3HttpTransport
             return $length;
         };
 
-        curl_setopt_array($handle, [
+        // S3-M11 (the real-wire streaming proof's exposure — the M10 HEAD
+        // posture parity): CURLOPT_POSTFIELDS — even an EMPTY string —
+        // flips cURL into POST-shaped request expectations, so the GET a
+        // streaming read sends would ride a body-shaped Content-Length
+        // posture on the wire. Fix: an empty body never rides POSTFIELDS,
+        // and a HEAD sets NOBODY (the exact posture the buffered send()
+        // lane adopted in S3-M10 — now shared by the streaming lane).
+        $options = [
             CURLOPT_URL             => $url,
             CURLOPT_CUSTOMREQUEST   => $method,
             CURLOPT_RETURNTRANSFER  => false,
             CURLOPT_HTTPHEADER      => $headerLines,
-            CURLOPT_POSTFIELDS      => $body,
             CURLOPT_CONNECTTIMEOUT  => $this->connectTimeout,
             CURLOPT_TIMEOUT         => $this->readTimeout,
             CURLOPT_FOLLOWLOCATION  => false,
@@ -207,7 +213,17 @@ final class CurlS3HttpTransport implements S3HttpTransport
             CURLOPT_REDIR_PROTOCOLS => 0,
             CURLOPT_HEADERFUNCTION  => $onHeaderLine,
             CURLOPT_WRITEFUNCTION   => $onBodyChunk,
-        ]);
+        ];
+
+        if ($body !== '') {
+            $options[CURLOPT_POSTFIELDS] = $body;
+        }
+
+        if ($method === 'HEAD') {
+            $options[CURLOPT_NOBODY] = true;
+        }
+
+        curl_setopt_array($handle, $options);
 
         $ok = curl_exec($handle);
 

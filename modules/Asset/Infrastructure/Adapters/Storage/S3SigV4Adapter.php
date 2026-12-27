@@ -178,19 +178,37 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
      * in-flight cap aborts over-large transfers with the typed
      * StorageSizeCapExceededException.
      *
+     * S3-M11 (the real-wire proof's exposure): this lane previously sent
+     * the transport a BARE URI (no scheme://host — curl 3 "no host part")
+     * and UNSIGNED headers — the scripted-transport contract tests never
+     * caught it because the fake transport accepted the shape. Over the
+     * real wire it now rides the SAME fully-qualified, SigV4-signed
+     * request the buffered send() lane builds: scheme://host + the
+     * authorization headers, payload hash of the empty GET body.
+     *
      * @param resource $destination caller-owned writable stream
      */
     public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
     {
         $this->assertWellFormedKey($objectKey);
 
+        $amzDate = gmdate('Ymd\THis\Z');
+        $uri     = $this->uriOf($objectKey);
+        $headers = ['host' => $this->hostHeader()];
+
+        $signed = $this->signer->authorizationHeaders(
+            'GET',
+            $uri,
+            $headers,
+            $this->signer->emptyPayloadHash(),
+            $amzDate,
+        );
+
         try {
             $response = $this->transport->sendToStream(
                 'GET',
-                $this->uriOf($objectKey),
-                [
-                    'host' => $this->hostHeader(),
-                ],
+                $this->scheme() . '://' . $this->hostHeader() . $uri,
+                $headers + $signed,
                 '',
                 $destination,
                 $maxBytes,
