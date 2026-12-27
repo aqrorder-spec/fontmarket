@@ -12,6 +12,7 @@ use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Delivery\Application\Commands\RedeemGrant;
 use Modules\Delivery\Application\Commands\RequestDownload;
+use Modules\Delivery\Application\Contracts\ProductTitleQueryInterface;
 use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Modules\Delivery\Application\Contracts\DownloadGrantQueryInterface;
 use Modules\Delivery\Application\Queries\DeliveryStatsQuery;
@@ -90,6 +91,7 @@ final class DatabaseProvider
             self::auditWriter(),
             self::clock(),
             self::deliveryPolicy(),
+            self::productTitleQuery(),
         );
     }
 
@@ -101,7 +103,18 @@ final class DatabaseProvider
             AssetServicesProvider::assetVersionRepository(),
             self::auditWriter(),
             self::clock(),
+            self::productTitleQuery(),
         );
+    }
+
+    /**
+     * S3-M08 (AST-S3-08): the trusted product-metadata lookup for the
+     * buyer download filename (asset_versions -> product_assets ->
+     * products.display_name).
+     */
+    public static function productTitleQuery(): ProductTitleQueryInterface
+    {
+        return new DatabaseProductTitleQuery();
     }
 
     public static function downloadGrantQuery(): DownloadGrantQueryInterface

@@ -16,6 +16,9 @@ use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\DTO\TemporaryAccess;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Asset\Infrastructure\Adapters\Storage\S3PresignedAdapterInterface;
+use Modules\Delivery\Application\Contracts\ProductTitleQueryInterface;
+use Modules\Delivery\Domain\ValueObjects\DownloadFilenamePolicy;
 use Modules\Delivery\Application\Contracts\DeliveryPolicyInterface;
 use Modules\Delivery\Config\DeliveryRules;
 use Modules\Delivery\Domain\Contracts\DownloadEventRepositoryInterface;
@@ -68,6 +71,7 @@ final class RequestDownload
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
         private readonly DeliveryPolicyInterface $policy,
+        private readonly ?ProductTitleQueryInterface $titleQuery = null,
     ) {
     }
 
@@ -181,7 +185,33 @@ final class RequestDownload
         // policy (30..3600 catalog bounds) replaces the frozen constant.
         $ttl       = $this->policy->downloadUrlTtlSeconds();
         $expiresAt = $this->clock->now()->modify(sprintf('+%d seconds', $ttl));
-        $url       = $this->storage->presign($version->objectKey->value, 'GET', $ttl);
+
+        // S3-M08 (AST-S3-08): the presigned GET carries the RESPONSE
+        // OVERRIDES — the attachment disposition with the SAFE policy
+        // filename, the validated version MIME, the private cache posture
+        // — as SIGNED S3 query parameters. The proxied fallback keeps the
+        // frozen presign() path (the controller sets the same headers).
+        $url = null;
+
+        if ($this->storage instanceof S3PresignedAdapterInterface) {
+            $displayName = $this->titleQuery?->displayNameForVersion($assetVersionId);
+
+            $filename = DownloadFilenamePolicy::for(
+                $displayName,
+                (int) $version->id,
+                $version->objectKey->extension(),
+            );
+
+            $url = $this->storage->presignDownload($version->objectKey->value, $ttl, [
+                'response-content-disposition' => 'attachment; filename="' . $filename . '"',
+                'response-content-type'         => $version->contentType ?? 'application/octet-stream',
+                'response-cache-control'        => 'private, max-age=0, must-revalidate',
+            ])['url'];
+        }
+
+        if ($url === null) {
+            $url = $this->storage->presign($version->objectKey->value, 'GET', $ttl);
+        }
 
         // AST-DC-07 (batch C, audit prompt item DEL-002): the presigned URL
         // is a BEARER credential — it returns to the buyer as the redirect

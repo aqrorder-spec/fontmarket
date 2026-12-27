@@ -82,7 +82,7 @@ final class S3SigV4UnavailableAdapter implements S3PresignedAdapterInterface
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
     }
 
-    public function presignDownload(string $objectKey, int $ttlSeconds): array
+    public function presignDownload(string $objectKey, int $ttlSeconds, ?array $responseOverrides = null): array
     {
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
     }

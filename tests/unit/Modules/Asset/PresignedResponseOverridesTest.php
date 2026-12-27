@@ -12,7 +12,6 @@ use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Signer;
 use Modules\Delivery\Application\Commands\RequestDownload;
-use Modules\Delivery\Application\Contracts\EntitlementQueryInterface;
 use Modules\Delivery\Application\Queries\EntitlementAuthorizationQuery;
 use Tests\Support\Asset\FakeAssetVersionRepository;
 use Tests\Support\Asset\S3FakeTransport;
@@ -111,8 +110,10 @@ final class PresignedResponseOverridesTest extends TestCase
 
         $authorization = new EntitlementAuthorizationQuery($entitlements, $grants, $clock, new FixedDeliveryPolicy(0, 300));
 
-        $entitled = new class implements EntitlementQueryInterface {
-            public function authorizeDownload(int $userId, int $assetVersionId): DownloadDecision
+        // RequestDownload's authorization seam is the ASSET-side contract
+        // (the Delivery-side interface is a different name).
+        $entitled = new class implements \Modules\Asset\Application\Contracts\EntitlementQueryInterface {
+            public function authorizeDownload(int $userId, int $assetVersionId): \Modules\Asset\Application\DTO\DownloadDecision
             {
                 return DownloadDecision::granted(42, 55);
             }

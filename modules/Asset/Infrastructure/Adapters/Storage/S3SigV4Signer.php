@@ -90,6 +90,7 @@ final class S3SigV4Signer
         int $ttlSeconds,
         string $amzDate,
         array $extraHeaders = [],
+        array $extraQuery = [],
     ): string {
         $scope = sprintf('%s/%s/%s/aws4_request', substr($amzDate, 0, 8), $this->region, $this->service);
 
@@ -110,6 +111,13 @@ final class S3SigV4Signer
             'X-Amz-Expires'     => (string) max(1, $ttlSeconds),
             'X-Amz-SignedHeaders' => $signedHeaderNames,
         ];
+
+        // S3-M08 (AST-S3-08): the response-* overrides (or any other
+        // extra query parameters) join the SAME canonical querystring —
+        // the signature covers them (tampering flips it).
+        foreach ($extraQuery as $name => $value) {
+            $query[strtolower((string) $name)] = (string) $value;
+        }
 
         $canonicalQuery = $this->canonicalQueryString($query);
 

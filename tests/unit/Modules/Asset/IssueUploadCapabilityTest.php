@@ -242,7 +242,7 @@ final class PresigningStorageDouble implements S3PresignedAdapterInterface
         ];
     }
 
-    public function presignDownload(string $objectKey, int $ttlSeconds): array
+    public function presignDownload(string $objectKey, int $ttlSeconds, ?array $responseOverrides = null): array
     {
         return ['url' => 'https://storage.example/' . $objectKey, 'expires_at' => '2026-12-18 10:15:00'];
     }

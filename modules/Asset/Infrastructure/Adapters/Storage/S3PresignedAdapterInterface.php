@@ -42,7 +42,15 @@ interface S3PresignedAdapterInterface extends StorageAdapterInterface
      * Presigned GET (download) URL for a final key with a short TTL
      * (STR-008 posture; see EntitlementQueryInterface cautions).
      *
+     * S3-M08 (AST-S3-08): the optional $responseOverrides map carries the
+     * S3 response-* query parameters (e.g. response-content-disposition /
+     * response-content-type / response-cache-control) — every override is
+     * part of the SIGNED canonical query (tampering flips the signature).
+     * The options-less call stays byte-identical to the frozen form.
+     *
+     * @param array<string, string>|null $responseOverrides lowercase param name => value
+     *
      * @return array{url: string, expires_at: string}
      */
-    public function presignDownload(string $objectKey, int $ttlSeconds): array;
+    public function presignDownload(string $objectKey, int $ttlSeconds, ?array $responseOverrides = null): array;
 }

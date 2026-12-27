@@ -442,9 +442,19 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
     /**
      * @return array{url: string, expires_at: string}
      */
-    public function presignDownload(string $objectKey, int $ttlSeconds): array
+    public function presignDownload(string $objectKey, int $ttlSeconds, ?array $responseOverrides = null): array
     {
         $this->assertWellFormedKey($objectKey);
+
+        // S3-M08 (AST-S3-08): the response-* overrides join the SIGNED
+        // canonical query — the buyer's presigned GET answers with the
+        // attachment disposition, the validated MIME, and the private
+        // cache posture without any proxy hop.
+        $extraQuery = [];
+
+        foreach ($responseOverrides ?? [] as $name => $value) {
+            $extraQuery[strtolower((string) $name)] = (string) $value;
+        }
 
         $url = $this->signer->presignedUrl(
             $this->scheme(),
@@ -453,6 +463,8 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
             'GET',
             $ttlSeconds,
             gmdate('Ymd\THis\Z'),
+            [],
+            $extraQuery,
         );
 
         return [

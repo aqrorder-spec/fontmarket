@@ -15,7 +15,10 @@ use Modules\Delivery\Application\DTO\RedeemedDownload;
 use Modules\Delivery\Domain\Contracts\DownloadEventRepositoryInterface;
 use Modules\Delivery\Domain\Contracts\DownloadGrantRepositoryInterface;
 use Modules\Delivery\Domain\Entities\DownloadEvent;
+use Modules\Delivery\Application\Contracts\ProductTitleQueryInterface;
+use Modules\Delivery\Application\Queries\NullProductTitleQuery;
 use Modules\Delivery\Domain\Enums\GrantStatus;
+use Modules\Delivery\Domain\ValueObjects\DownloadFilenamePolicy;
 use Modules\Delivery\Domain\Exceptions\GrantExpired;
 use Modules\Delivery\Domain\Exceptions\GrantNotFound;
 
@@ -44,6 +47,7 @@ final class RedeemGrant
         private readonly AssetVersionRepositoryInterface $versions,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?ProductTitleQueryInterface $titleQuery = null,
     ) {
     }
 
@@ -151,10 +155,24 @@ final class RedeemGrant
         $version     = $this->versions->findById($grant->assetVersionId);
         $contentType = ($version?->contentType) ?? 'application/octet-stream';
 
+        // S3-M08 (AST-S3-08): the buyer's filename derives from TRUSTED
+        // metadata through the normalization policy — the product display
+        // name (joined) + the version's own extension, with the
+        // server-generated fallback. The generic fontmarket-<ref>.bin is
+        // gone; the token is header-safe by construction (T-S3-027).
+        $displayName = ($this->titleQuery ?? new NullProductTitleQuery())
+            ->displayNameForVersion($grant->assetVersionId);
+
+        $fileName = DownloadFilenamePolicy::for(
+            $displayName,
+            (int) $grant->assetVersionId,
+            $version?->objectKey->extension() ?? 'bin',
+        );
+
         return new RedeemedDownload(
             objectKey: $grant->objectKey,
             contentType: $contentType,
-            fileName: sprintf('fontmarket-%s.bin', $grantRef),
+            fileName: $fileName,
             grant: $grant->toArray(),
             deliveryMode: $grant->deliveryMode,
         );

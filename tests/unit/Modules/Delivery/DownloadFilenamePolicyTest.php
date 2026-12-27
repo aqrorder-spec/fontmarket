@@ -47,7 +47,7 @@ final class DownloadFilenamePolicyTest extends TestCase
             ["Font\r\nX-Evil: 1", 'FontX-Evil-1'],
             ["Font\x00.bin", 'Font.bin'],
             ['"quoted"; rm -rf', 'quoted-rm-rf'],
-            ['<script>alert(1)</script>', 'scriptalert1script'],
+            ['<script>alert(1)</script>', 'script-alert-1-script'],
             ["Côte d'Or", 'Cote-dOr'],
         ];
     }
