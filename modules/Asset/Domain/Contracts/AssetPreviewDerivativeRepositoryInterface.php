@@ -27,6 +27,14 @@ interface AssetPreviewDerivativeRepositoryInterface
     public function findForVersion(int $assetVersionId, string $kind): ?AssetPreviewDerivative;
 
     /**
+     * The derivative row carrying this EXACT object key (the preview
+     * route's resolution surface — the allowlist is structural: only a
+     * derived/ object_key minted by the pipeline can ever match, and
+     * only a GENERATED row is servable).
+     */
+    public function findByObjectKey(string $objectKey): ?AssetPreviewDerivative;
+
+    /**
      * READY asset_version ids lacking ANY derivative row for the kind
      * (the generation queue's selection; non-ready versions are never
      * selected — only a promoted master can have a preview).

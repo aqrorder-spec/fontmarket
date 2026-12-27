@@ -72,6 +72,18 @@ final class DatabaseAssetPreviewDerivativeRepository implements AssetPreviewDeri
         return $row === null ? null : AssetPreviewDerivative::fromRow($row);
     }
 
+    public function findByObjectKey(string $objectKey): ?AssetPreviewDerivative
+    {
+        $row = $this->model->builder()
+            ->select(self::PROJECTION)
+            ->where('object_key', $objectKey)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : AssetPreviewDerivative::fromRow($row);
+    }
+
     public function findVersionIdsNeedingPreview(string $kind, int $limit): array
     {
         $db           = $this->model->db();

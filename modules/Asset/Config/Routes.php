@@ -39,3 +39,14 @@ $routes->group('creator/assets', ['filter' => 'session', 'namespace' => 'Modules
     $routes->get('sessions/(:num)/capability', 'CreatorAssetsController::capability/$1', ['as' => 'creator-assets-capability']);
     $routes->post('sessions/(:num)/complete', 'CreatorAssetsController::complete/$1', ['as' => 'creator-assets-complete']);
 });
+
+// S3-M07 (AST-S3-09 delivery half): the PUBLIC preview route — the
+// browser @font-face surface. Anonymous BY DESIGN: the allowlist IS
+// the authorization (only a GENERATED asset_preview_derivatives row
+// under the derived/ root resolves; a master/ZIP/quarantine key is
+// structurally unresolvable — the response is a fail-closed 404). The
+// CORS allowlist + the immutable cache policy live in
+// PreviewDeliveryPolicy (env-configured origins, deny-all default).
+$routes->group('preview', ['namespace' => 'Modules\Asset\Presentation'], static function (RouteCollection $routes): void {
+    $routes->get('(:alphanumeric).woff2', 'PreviewController::serve/$1', ['as' => 'asset-preview-woff2']);
+});

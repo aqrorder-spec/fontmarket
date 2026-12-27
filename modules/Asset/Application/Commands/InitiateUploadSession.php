@@ -61,6 +61,26 @@ final class InitiateUploadSession
             throw new \InvalidArgumentException('quarantine-staging is a system-internal class.');
         }
 
+        // S3-M07 (AST-S3-03): the CROSS-FIELD visibility policy — the
+        // server-side kind->class map is the ONLY source of truth for
+        // what visibility an upload may take. A paid master (font-file,
+        // source-bundle, buyer-download, ...) can no longer be INTENDED
+        // as public/derived; display kinds are the public/derived family;
+        // unknown kinds fail closed. Invalid combinations reject BEFORE
+        // any session row or staging key exists.
+        if (! isset(AssetRules::KIND_FINAL_CLASSES[$kind])) {
+            throw new \InvalidArgumentException(sprintf('An upload kind "%s" is not in the kind vocabulary.', $kind));
+        }
+
+        if (! in_array($class->value, AssetRules::KIND_FINAL_CLASSES[$kind], true)) {
+            throw new \InvalidArgumentException(sprintf(
+                'Final class "%s" is not an allowed final class for kind "%s" (allowed: %s).',
+                $class->value,
+                $kind,
+                implode(', ', AssetRules::KIND_FINAL_CLASSES[$kind]),
+            ));
+        }
+
         // STR-002: staging key minted server-side from a fresh OpaqueId; the
         // extension is normalized (client input reduced to a safe token).
         $stagingKey = ObjectKey::forStaging(

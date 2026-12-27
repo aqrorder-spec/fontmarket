@@ -58,6 +58,17 @@ final class FakePreviewDerivativeRepository implements AssetPreviewDerivativeRep
         return null;
     }
 
+    public function findByObjectKey(string $objectKey): ?AssetPreviewDerivative
+    {
+        foreach ($this->rows as $row) {
+            if ($row->objectKey === $objectKey) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
     public function findVersionIdsNeedingPreview(string $kind, int $limit): array
     {
         // The fake cannot answer the cross-table "ready AND uncovered"

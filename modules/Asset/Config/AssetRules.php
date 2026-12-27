@@ -95,6 +95,48 @@ final class AssetRules
     public const MAX_PREVIEW_BYTES = 5242880;
 
     /**
+     * S3-M07 (AST-S3-03): the CROSS-FIELD visibility policy — one
+     * server-side map from the trusted upload kind to the allowed final
+     * classes. The private kinds (the paid master material) can ONLY be
+     * private-master; the display kinds are the public/derived family.
+     * Invalid combinations fail closed at the intent boundary (the
+     * creator never gets to pick a public class for a paid font).
+     * NEEDS_REVIEW: the exact kind-class matrix is PRD-silent.
+     *
+     * @var array<string, list<string>>
+     */
+    public const KIND_FINAL_CLASSES = [
+        'font-file'          => ['private-master'],
+        'source-bundle'       => ['private-master'],
+        'buyer-download'      => ['private-master'],
+        'readme'              => ['private-master'],
+        'license-attachment'  => ['private-master'],
+        'cover'               => ['public', 'derived'],
+        'preview-image'       => ['public', 'derived'],
+        'gallery-image'       => ['public', 'derived'],
+        'marketing-asset'     => ['public', 'derived'],
+    ];
+
+    /**
+     * S3-M07 preview delivery policy (NEEDS_REVIEW, PRD-silent):
+     * - PREVIEW_DELIVERY_MIME: the served derivative MIME (work order
+     *   §3.2 'Content-Type: font/woff2');
+     * - PREVIEW_CACHE_CONTROL: immutable long cache for the
+     *   content-addressed PUBLIC derivative ONLY (work order §3.4 — the
+     *   master's private posture from S3-M04 is untouched);
+     * - the CORS allowlist is env-configured (ASSET.PREVIEW_CORS_ORIGINS,
+     *   comma-separated; default EMPTY = the deny-all cross-origin
+     *   posture — the owner configures the storefront/CDN origins; no
+     *   wildcard by default).
+     */
+    public const PREVIEW_DELIVERY_MIME = 'font/woff2';
+
+    public const PREVIEW_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
+    /** @var list<string> */
+    public const PREVIEW_CORS_ALLOWED_ORIGINS = [];
+
+    /**
      * Allowed formats: extension => detection facts.
      *
      * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,
