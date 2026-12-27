@@ -56,7 +56,6 @@ class StorageAdapterException extends RuntimeException
     {
         return new self(sprintf('Storage transport failure: %s.', $reason));
     }
-}
 
     /**
      * S3-M03: the typed size-cap refusal (see StorageSizeCapExceededException).
@@ -74,8 +73,8 @@ class StorageAdapterException extends RuntimeException
 
     /**
      * S3-M03: the per-process bounded workspace's concurrency refusal —
-     * a caller that never releases materialized temp files cannot leak
-     * an unbounded number of them; the budget fails closed.
+     * a caller that never releases materialized temp files cannot leak an
+     * unbounded number of them; the budget fails closed.
      */
     public static function materializationLimit(int $maxConcurrentFiles): self
     {
@@ -84,3 +83,4 @@ class StorageAdapterException extends RuntimeException
             $maxConcurrentFiles,
         ));
     }
+}

@@ -28,6 +28,7 @@ use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
 use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
+use Modules\Asset\Domain\ValueObjects\ValidationResult;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;
 use Common\Identity\OpaqueId;
 use Modules\Asset\Config\AssetRules;
