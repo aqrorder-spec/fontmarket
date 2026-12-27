@@ -109,6 +109,16 @@ final class PreviewController extends Controller
             $this->response->setHeader('Access-Control-Allow-Origin', $allowedOrigin);
         }
 
+        // S3-M14 (the re-audit's CDN-correctness finding): the CORS
+        // decision depends on the request Origin — allowed OR not — so a
+        // shared cache must never reuse one origin's answer for another.
+        // The Vary directive carries the dependency, MERGED with any
+        // existing Vary values (an upstream's Accept-Encoding survives;
+        // never clobbered, never duplicated).
+        $existingVary = $this->response->header('Vary');
+
+        $this->response->setHeader('Vary', $policy->varyWithOrigin($existingVary?->getValue()));
+
         return $this->response;
     }
 

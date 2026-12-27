@@ -77,4 +77,32 @@ final class PreviewDeliveryPolicy
 
         return $origin;
     }
+
+    /**
+     * S3-M14: the Vary directive the CORS-dependent answer must carry —
+     * MERGED with any existing Vary values, never clobbered: the
+     * decision depends on the request Origin whether the current origin
+     * is allowed or not, so a shared cache must key on Origin (the
+     * cache-mixing of CORS decisions across origins is the exact shape
+     * the directive prevents). No duplicates: an already
+     * Origin-dependent Vary is returned untouched.
+     */
+    public function varyWithOrigin(?string $existingVary): string
+    {
+        $values = [];
+
+        foreach (explode(',', (string) $existingVary) as $value) {
+            $value = trim($value);
+
+            if ($value !== '') {
+                $values[] = $value;
+            }
+        }
+
+        if (! in_array('Origin', $values, true)) {
+            $values[] = 'Origin';
+        }
+
+        return implode(', ', $values);
+    }
 }
