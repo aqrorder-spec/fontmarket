@@ -135,6 +135,17 @@ abstract class TestCase extends CIUnitTestCase
         // renderer; no long-lived worker renders views).
         \Config\Services::resetSingle('renderer');
 
+        // Response isolation (S3-M14 exposure, the same shared-instance
+        // class as the renderer note above): CI4's FeatureTestTrait runs
+        // each simulated request through the SHARED response service, and
+        // its headers SURVIVE into later lanes in the same phpunit process
+        // — e.g. the preview route's immutable Cache-Control from a
+        // successful serve() leaked onto a later lane's fail-closed 404
+        // answer. Every test starts from a fresh response instance;
+        // production is unaffected (every HTTP request boots its own
+        // response).
+        \Config\Services::resetSingle('response');
+
         // Rate-limit isolation (session-13 security harness): every test
         // starts with CLEAN throttle buckets. The throttler + its (Mock)
         // cache are PROCESS-shared, so buckets would otherwise accumulate
