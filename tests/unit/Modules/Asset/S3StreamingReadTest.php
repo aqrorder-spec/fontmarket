@@ -130,9 +130,10 @@ final class S3StreamingReadTest extends TestCase
         try {
             $this->adapter->readToStream(self::OBJECT_KEY, $handle, 127);
             self::fail('An object exceeding the in-flight cap must abort the transfer.');
-        } catch (StorageSizeCapExceededException) {
+        } catch (StorageSizeCapExceededException $aborted) {
             // the typed in-flight cap — even an indeterminate HEAD size
             // can never overflow the worker.
+            self::assertStringContainsString('127 bytes cap', $aborted->getMessage());
         } finally {
             fclose($handle);
         }
@@ -183,8 +184,9 @@ final class S3StreamingReadTest extends TestCase
         try {
             $storage->readToStream(self::OBJECT_KEY, $handle, 63);
             self::fail('An object over the cap must abort mid-stream.');
-        } catch (StorageSizeCapExceededException) {
-            // the typed in-flight cap
+        } catch (StorageSizeCapExceededException $aborted) {
+            // the typed in-flight cap — the local lane aborts mid-copy too
+            self::assertStringContainsString('63 bytes cap', $aborted->getMessage());
         } finally {
             fclose($handle);
         }
