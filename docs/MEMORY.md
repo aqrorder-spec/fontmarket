@@ -1307,3 +1307,9 @@ Zero schema paths (PK/FK audit N/A; migrations:gate manifest + Schema Contract M
 - **The ZIP spec's CRC-32 covers the UNCOMPRESSED data** — a deflate fixture that crc32()s the compressed bytes fails the extractor's (correct) verification. The M05 builder's stored-entry defaults (crc/uncompSize from the content) are right ONLY for method 0.
 - **A callback-shaped extraction contract makes the finally-cleanup structural** — the workspace lifetime equals the consumer call, so "always removed" is a language guarantee rather than a discipline.
 - **A timeout lane is proven with a REAL fake executable** (bash + sleep + SIGKILL) — observable process facts, not mocked shapes.
+
+## 2026-12-28 — ASSET-S3 S3-M14 (the preview CDN correctness) memory
+
+- **A CORS-decision answer without Vary: Origin is a cache-poisoning bug, not a style issue:** the exact exposure is provable with a Vary-aware cache double — pre-fix, the URI-only key reuses Origin A's entry for Origin B (A's ACAO leaks); post-fix, the Vary participant keys the entry and B misses. The directive belongs on the allowed AND denied lanes alike (the answer varies by Origin either way).
+- **CI4's FeatureTestTrait leaks response headers across lanes in the phpunit process:** the shared response service survives simulated requests — the TestCase's resetSingle isolation pattern (authorizer/actorContext/renderer before it) must cover response too. Any lane asserting a LATER response's headers will otherwise read an EARLIER lane's leak.
+- **CI4 header values can be ARRAYS:** the framework's default Cache-Control (['no-store', 'max-age=0', 'no-cache']) rides as an array — a test asserting rendered header values must render both shapes or die on "Array to string conversion".
