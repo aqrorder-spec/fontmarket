@@ -143,6 +143,26 @@ final class PreviewDerivativeRepositoryTest extends TestCase
         self::assertNotContains($notReady, $ids, 'A non-ready version is never selected.');
     }
 
+    /**
+     * S3-M13-A: the candidate query restricts to FONT assets — a
+     * source-bundle/readme/license-attachment master is never preview
+     * material at the query layer.
+     */
+    public function testTheQuerySkipsNonFontAssetKinds(): void
+    {
+        $font    = $this->versionRow('ready');
+        $bundle  = $this->versionRow('ready', 'source-bundle', 'zip');
+        $readme  = $this->versionRow('ready', 'readme', 'txt');
+        $license = $this->versionRow('ready', 'license-attachment', 'pdf');
+
+        $ids = $this->repository->findVersionIdsNeedingPreview('woff2-subset', 10);
+
+        self::assertContains($font, $ids, 'A font-file master is selected.');
+        self::assertNotContains($bundle, $ids, 'A source-bundle is never preview material (query layer).');
+        self::assertNotContains($readme, $ids, 'A readme is never preview material (query layer).');
+        self::assertNotContains($license, $ids, 'A license attachment is never preview material (query layer).');
+    }
+
     public function testTheUnavailabilityRecoveryUpdatePersists(): void
     {
         $versionId = $this->readyVersion();
@@ -178,14 +198,14 @@ final class PreviewDerivativeRepositoryTest extends TestCase
         return $this->versionRow('validated');
     }
 
-    private function versionRow(string $status): int
+    private function versionRow(string $status, string $kind = 'font-file', string $extension = 'woff2'): int
     {
         $db = db();
 
         $db->table('assets')->insert([
             'user_id'     => 7,
             'asset_class' => 'private-master',
-            'kind'        => 'font-file',
+            'kind'        => $kind,
             'created_at'  => '2026-12-27 10:00:00',
             'updated_at'  => '2026-12-27 10:00:00',
         ]);
@@ -195,7 +215,7 @@ final class PreviewDerivativeRepositoryTest extends TestCase
         $db->table('asset_versions')->insert([
             'asset_id'    => $assetId,
             'version_no'  => 1,
-            'object_key'  => sprintf('private-master/m%021d.woff2', $assetId % 10 ** 21),
+            'object_key'  => sprintf('private-master/m%021d.%s', $assetId % 10 ** 21, $extension),
             'status'      => $status,
             'content_type' => 'font/otf',
             'uploaded_by' => 7,
