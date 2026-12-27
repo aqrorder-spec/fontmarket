@@ -223,9 +223,19 @@ final class PreviewDeliveryTest extends TestCase
         $result->assertStatus(404);
         self::assertNull($result->header('Access-Control-Allow-Origin'), 'A refusal carries no CORS decision.');
 
+        // The framework's default Cache-Control carries an ARRAY value
+        // (['no-store', 'max-age=0', 'no-cache'] etc.) — render both
+        // shapes and assert the immutable preview policy never rides a
+        // fail-closed refusal.
         $cacheControl = $result->response()->header('Cache-Control');
+        $rendered     = '';
 
-        self::assertNotSame('public, max-age=31536000, immutable', (string) ($cacheControl?->getValue() ?? ''), 'A fail-closed refusal is never cached as the immutable public derivative.');
+        if ($cacheControl !== null) {
+            $value   = $cacheControl->getValue();
+            $rendered = is_array($value) ? implode(', ', $value) : (string) $value;
+        }
+
+        self::assertStringNotContainsString('immutable', $rendered, 'A fail-closed refusal is never cached as the immutable public derivative.');
     }
 
     // ----------------------------------------------------------------
