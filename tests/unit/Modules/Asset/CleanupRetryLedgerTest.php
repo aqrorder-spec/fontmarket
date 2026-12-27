@@ -156,25 +156,50 @@ final class CleanupRetryLedgerTest extends TestCase
     public function testThePromotionCapturePointNeverEndangersTheMaster(): void
     {
         // A promotion whose quarantine delete FAILS: the promotion stands
-        // AND the failure becomes durable retry work.
+        // AND the failure becomes durable retry work. The repositories are
+        // SHARED instances across the complete + process commands (the
+        // RED-batch wiring defect: separate instances left the machine
+        // AssetNotFound before any capture point ever fired).
         $throwing = new NoDeleteStorageAdapter($this->baseDir);
         $jobs     = new FakeCleanupJobRepository();
 
+        $sessions = new FakeUploadSessionRepository();
+        $assets   = new FakeAssetRepository();
+        $versions = new FakeAssetVersionRepository();
+        $scans    = new FakeAssetScanResultRepository();
+        $outbox   = new SpyOutbox();
+
+        $initiate = new \Modules\Asset\Application\Commands\InitiateUploadSession($sessions, new FixedClock());
+        $session  = $initiate->handle($this->actor(), 'private-master', 'font-file', 'otf');
+
+        $complete = new \Modules\Asset\Application\Commands\CompleteUploadSession(
+            $sessions,
+            $assets,
+            $versions,
+            $throwing,
+            new BasicAssetValidator(),
+            $outbox,
+            $this->audit,
+            new FixedClock(),
+        );
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'fm-s3m09-');
+        file_put_contents($tempPath, SafePackageRejectionFixture::SFNT_BYTES);
+        $complete->handle($this->actor(), (int) $session->id, $tempPath);
+
         $process = new ProcessUploadSession(
-            new FakeUploadSessionRepository(),
-            new FakeAssetVersionRepository(),
-            new FakeAssetRepository(),
-            new FakeAssetScanResultRepository(),
+            $sessions,
+            $versions,
+            $assets,
+            $scans,
             new \Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner(),
             new BasicAssetValidator(),
             $throwing,
-            new SpyOutbox(),
+            $outbox,
             $this->audit,
             new FixedClock(),
             $jobs,
         );
-
-        $session = $this->stageAndComplete($throwing);
 
         try {
             $process->handle($this->actor(), (int) $session->id);
@@ -198,29 +223,6 @@ final class CleanupRetryLedgerTest extends TestCase
             $this->audit,
             new FixedClock(),
         );
-    }
-
-    private function stageAndComplete($storage): object
-    {
-        $sessions = new FakeUploadSessionRepository();
-        $initiate = new \Modules\Asset\Application\Commands\InitiateUploadSession($sessions, new FixedClock());
-        $session  = $initiate->handle($this->actor(), 'private-master', 'font-file', 'otf');
-
-        $complete = new \Modules\Asset\Application\Commands\CompleteUploadSession(
-            $sessions,
-            new FakeAssetRepository(),
-            new FakeAssetVersionRepository(),
-            $storage,
-            new BasicAssetValidator(),
-            new SpyOutbox(),
-            $this->audit,
-            new FixedClock(),
-        );
-
-        $tempPath = tempnam(sys_get_temp_dir(), 'fm-s3m09-');
-        file_put_contents($tempPath, SafePackageRejectionFixture::SFNT_BYTES);
-
-        return $complete->handle($this->actor(), (int) $session->id, $tempPath);
     }
 
     private function actor(): \Common\Authorization\ActorContext

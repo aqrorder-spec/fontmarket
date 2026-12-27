@@ -69,7 +69,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(39, $moduleFiles, 'The 39 module migrations must all be discovered (38 + the S3-M06 preview-derivative migration).');
+        self::assertSame(40, $moduleFiles, 'The 40 module migrations must all be discovered (39 + the S3-M09 cleanup-ledger migration).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
