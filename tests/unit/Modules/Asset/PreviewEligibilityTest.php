@@ -157,16 +157,17 @@ final class PreviewEligibilityTest extends TestCase
     /** Stage a version row with the given extension + status; optionally materialize the master object. */
     private function stageVersion(string $extension, UploadStatus $status, ?string $bytes = null): int
     {
-        // A distinct 22-char opaque id per extension (fixed prefix + the extension's leading characters).
-        $key = 'private-master/' . substr('0123456789abcdefghij' . $extension, 0, 22) . '.' . $extension;
+        // Distinct 22-char opaque ids per extension (fixed prefix + the extension's leading characters).
+        $finalKey   = 'private-master/' . substr('0123456789abcdefghij' . $extension, 0, 22) . '.' . $extension;
+        $stagingKey = 'quarantine-staging/' . substr('0123456789abcdefghiJ' . $extension, 0, 22) . '.' . $extension;
 
-        $staged = AssetVersion::uploaded(1, 1, ObjectKey::fromString($key), 7, 'local');
-        $ready  = $staged->promoteKey(ObjectKey::fromString($key), 'font/' . $extension, hash('sha256', self::MASTER_BYTES), strlen(self::MASTER_BYTES), null);
+        $staged = AssetVersion::uploaded(1, 1, ObjectKey::fromString($stagingKey), 7, 'local');
+        $ready  = $staged->promoteKey(ObjectKey::fromString($finalKey), 'font/' . $extension, hash('sha256', self::MASTER_BYTES), strlen(self::MASTER_BYTES), null);
 
         $stored = $this->versions->insert($status === UploadStatus::READY ? $ready : $staged->withStatus($status));
 
         if ($bytes !== null) {
-            $this->storage->put($key, $bytes, 'font/' . $extension);
+            $this->storage->put($finalKey, $bytes, 'font/' . $extension);
         }
 
         return (int) $stored->id;

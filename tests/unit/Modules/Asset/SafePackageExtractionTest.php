@@ -205,7 +205,7 @@ final class SafePackageExtractionTest extends TestCase
         $compressed = gzdeflate(self::SFNT_BYTES);
 
         $path = $this->materialize($this->zipBytes([
-            ['name' => 'deflated.ttf', 'content' => $compressed, 'method' => 8],
+            ['name' => 'deflated.ttf', 'content' => $compressed, 'method' => 8, 'uncompSize' => strlen(self::SFNT_BYTES)],
         ]));
 
         $seen = null;

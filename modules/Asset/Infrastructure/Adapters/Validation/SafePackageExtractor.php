@@ -197,7 +197,7 @@ final class SafePackageExtractor implements SafePackageExtractorInterface
                 $canonical = $this->canonicalize($name);
 
                 if (isset($seenCanonical[$canonical])) {
-                    throw UnsafePackageException::unsafe(sprintf('entries "%s" and "%s" normalize to the same path "%s"', $seenCanonical[$canonical], $name, $canonical));
+                    throw UnsafePackageException::unsafe(sprintf('duplicate normalized path: entries "%s" and "%s" collide on "%s"', $seenCanonical[$canonical], $name, $canonical));
                 }
 
                 $seenCanonical[$canonical] = $name;
@@ -310,16 +310,22 @@ final class SafePackageExtractor implements SafePackageExtractorInterface
     }
 
     /**
-     * The created parent path must never ride a symlink: every
-     * intermediate component of the canonical target is checked
-     * (is_link) and created fresh under the workspace.
+     * The created PARENT path must never ride a symlink: every
+     * intermediate DIRECTORY component of the canonical target is
+     * checked (is_link) and created fresh under the workspace — the
+     * file's own basename is NEVER created as a directory.
      */
     private function ensureContainedPath(string $target, string $workspace): void
     {
         $relative = substr($target, strlen($workspace) + 1);
-        $current  = $workspace;
+        $segments = explode('/', $relative);
 
-        foreach (explode('/', $relative) as $segment) {
+        // Drop the file's own basename: only its PARENT chain is directories.
+        array_pop($segments);
+
+        $current = $workspace;
+
+        foreach ($segments as $segment) {
             if ($segment === '') {
                 continue;
             }
