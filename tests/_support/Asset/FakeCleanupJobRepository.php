@@ -87,6 +87,36 @@ final class FakeCleanupJobRepository implements AssetCleanupJobRepositoryInterfa
     }
 
     /**
+     * S3-M15: the single-worker double — the claim always wins (the
+     * concurrency + lease lanes are the INTEGRATION subject against the
+     * real repository's atomic CAS).
+     */
+    public function claim(int $jobId): ?AssetCleanupJob
+    {
+        $row = $this->rows[$jobId] ?? null;
+
+        if ($row === null || $row->status !== \Modules\Asset\Domain\Enums\CleanupJobStatus::PENDING) {
+            return null; // claimed/done/dead rows are never re-claimable
+        }
+
+        $claimed = new AssetCleanupJob(
+            $row->id,
+            $row->jobKind,
+            $row->objectKey,
+            \Modules\Asset\Domain\Enums\CleanupJobStatus::CLAIMED,
+            $row->attempts,
+            $row->lastError,
+            $row->nextAttemptAt,
+            $row->createdAt,
+            '2026-12-18 10:00:00',
+        );
+
+        $this->rows[$jobId] = $claimed;
+
+        return $claimed;
+    }
+
+    /**
      * The reconciliation lane's input (alert-only): the fake ledger owns
      * no version rows — the lanes inject their own READY fixtures through
      * the real repository integration test instead.

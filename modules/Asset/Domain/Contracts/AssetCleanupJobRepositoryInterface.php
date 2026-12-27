@@ -24,6 +24,10 @@ interface AssetCleanupJobRepositoryInterface
     /**
      * The pending rows whose next_attempt_at has elapsed, oldest-first.
      *
+     * S3-M15: a CLAIMED row whose LEASE (next_attempt_at) has elapsed is
+     * also a candidate — the crashed worker's row recovers through the
+     * same selection + the claim CAS.
+     *
      * @return list<AssetCleanupJob>
      */
     public function findDueBatch(int $limit): array;
@@ -44,4 +48,15 @@ interface AssetCleanupJobRepositoryInterface
 
     /** @return array<string, int> status => count (the operator summary) */
     public function countByStatus(): array;
+
+    /**
+     * S3-M15 (the work order §8.2's concurrency fix): the ATOMIC lease
+     * claim — a single-row CAS UPDATE that moves a pending-due (or
+     * lease-expired claimed) row to claimed with the lease window on
+     * next_attempt_at. Null = the race was lost (another worker holds
+     * the row) — the caller MUST skip it, never process it.
+     *
+     * The claim never bumps attempts (the retry accounting is untouched).
+     */
+    public function claim(int $jobId): ?AssetCleanupJob;
 }

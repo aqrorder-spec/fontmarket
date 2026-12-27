@@ -23,6 +23,11 @@ use Throwable;
  * operator). Idempotent: done/dead rows are never selected again, and
  * the (kind, key) unique key makes duplicate enqueues safe.
  *
+ * S3-M15 (§8.2): every candidate is claimed through the ATOMIC lease
+ * CAS before any processing — two workers can never process the same
+ * row destructively (the loser skips with the contended summary), and
+ * a crashed worker's lease recovers through the same CAS.
+ *
  * The processor NEVER deletes a referenced ready object: it only
  * processes keys that a capture point (a failed best-effort delete)
  * already decided were garbage.
@@ -44,13 +49,25 @@ final class ProcessCleanupJobs
     /**
      * @param int $limit bounded batch per run
      *
-     * @return array{processed: int, done: int, failed: int, dead: int, skipped: int}
+     * @return array{processed: int, done: int, failed: int, dead: int, skipped: int, contended: int}
      */
     public function process(int $limit): array
     {
-        $summary = ['processed' => 0, 'done' => 0, 'failed' => 0, 'dead' => 0, 'skipped' => 0];
+        $summary = ['processed' => 0, 'done' => 0, 'failed' => 0, 'dead' => 0, 'skipped' => 0, 'contended' => 0];
 
-        foreach ($this->jobs->findDueBatch($limit) as $job) {
+        foreach ($this->jobs->findDueBatch($limit) as $candidate) {
+            // S3-M15 (the work order §8.2's concurrency fix): the ATOMIC
+            // lease claim — a lost race (null) means another worker holds
+            // the row: skip it, never process it (no double delete, no
+            // double close). A won claim rides the existing machine.
+            $job = $this->jobs->claim((int) $candidate->id);
+
+            if ($job === null) {
+                $summary['contended']++;
+
+                continue;
+            }
+
             $summary['processed']++;
 
             // S3-M12: the pre-delete reference re-check (the work order

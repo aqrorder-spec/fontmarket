@@ -558,4 +558,9 @@ final class ThrowingCleanupRepository implements \Modules\Asset\Domain\Contracts
     {
         return [];
     }
+
+    public function claim(int $jobId): ?AssetCleanupJob
+    {
+        return null; // the unavailable ledger never claims — nothing is processed without durable intent
+    }
 }

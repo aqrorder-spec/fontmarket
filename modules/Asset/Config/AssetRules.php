@@ -137,6 +137,16 @@ final class AssetRules
     public const OBJECT_INTENT_GRACE_SECONDS = 3600;
 
     /**
+     * S3-M15 (the work order §8.2): the cleanup-job LEASE window — how
+     * long a claimed row stays invisible to other workers before the
+     * lease expires and the row recovers through the same claim CAS
+     * (a crashed worker's row is never lost). Comfortably beyond any
+     * single delete's runtime (minutes vs seconds); NEEDS_REVIEW,
+     * PRD-silent.
+     */
+    public const CLEANUP_LEASE_SECONDS = 300;
+
+    /**
      * S3-M07 (AST-S3-03): the CROSS-FIELD visibility policy — one
      * server-side map from the trusted upload kind to the allowed final
      * classes. The private kinds (the paid master material) can ONLY be

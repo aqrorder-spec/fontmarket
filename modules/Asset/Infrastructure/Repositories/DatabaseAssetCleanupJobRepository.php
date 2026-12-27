@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Asset\Infrastructure\Repositories;
 
 use Common\Time\Clock;
+use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetCleanupJob;
 use Modules\Asset\Domain\Enums\CleanupJobStatus;
@@ -58,16 +59,73 @@ final class DatabaseAssetCleanupJobRepository implements AssetCleanupJobReposito
 
     public function findDueBatch(int $limit): array
     {
+        $now = $this->clock->nowString();
+
+        // S3-M15: the due candidates are the pending rows whose backoff
+        // window elapsed PLUS the claimed rows whose LEASE elapsed (a
+        // crashed worker's row recovers through the same selection; the
+        // claim CAS below steals it back only when the lease truly
+        // expired).
         $rows = $this->model->builder()
             ->select(self::PROJECTION)
-            ->where('status', CleanupJobStatus::PENDING->value)
-            ->where('next_attempt_at <=', $this->clock->nowString())
+            ->groupStart()
+                ->where('status', CleanupJobStatus::PENDING->value)
+                ->where('next_attempt_at <=', $now)
+            ->groupEnd()
+            ->orGroupStart()
+                ->where('status', CleanupJobStatus::CLAIMED->value)
+                ->where('next_attempt_at <=', $now)
+            ->groupEnd()
             ->orderBy('id', 'ASC')
             ->limit(max(1, $limit))
             ->get()
             ->getResultArray();
 
         return array_map(static fn (array $row): AssetCleanupJob => AssetCleanupJob::fromRow($row), $rows);
+    }
+
+    /**
+     * S3-M15: the ATOMIC lease claim — ONE single-row CAS UPDATE (the
+     * row-lock is the coordination on MySQL 8.4, MariaDB, and the
+     * SQLite tests lane alike — no vendor features, no SKIP LOCKED):
+     * a pending-due row OR a lease-expired claimed row moves to
+     * claimed with next_attempt_at = the lease expiry; a lost race
+     * (0 affected rows) answers null and the caller skips the row.
+     * The claim never bumps attempts (the retry accounting is untouched).
+     */
+    public function claim(int $jobId): ?AssetCleanupJob
+    {
+        $now  = $this->clock->nowString();
+        $db   = $this->model->db();
+        $table = $db->escapeIdentifiers($db->DBPrefix . 'asset_cleanup_jobs');
+        $lease = date('Y-m-d H:i:s', strtotime($now) + AssetRules::CLEANUP_LEASE_SECONDS);
+
+        $db->query(
+            'UPDATE ' . $table . ' SET status = ?, next_attempt_at = ?, updated_at = ?'
+            . ' WHERE id = ? AND next_attempt_at <= ? AND status IN (?, ?)',
+            [
+                CleanupJobStatus::CLAIMED->value,
+                $lease,
+                $now,
+                $jobId,
+                $now,
+                CleanupJobStatus::PENDING->value,
+                CleanupJobStatus::CLAIMED->value,
+            ],
+        );
+
+        if ($db->affectedRows() !== 1) {
+            return null; // the race was lost — another worker holds the row
+        }
+
+        $row = $this->model->builder()
+            ->select(self::PROJECTION)
+            ->where('id', $jobId)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : AssetCleanupJob::fromRow($row);
     }
 
     public function save(AssetCleanupJob $job): AssetCleanupJob
