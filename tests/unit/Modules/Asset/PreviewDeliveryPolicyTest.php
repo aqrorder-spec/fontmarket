@@ -78,4 +78,33 @@ final class PreviewDeliveryPolicyTest extends TestCase
 
         self::assertSame([], $policy->allowedOrigins, 'No configured origins -> the deny-all cross-origin posture.');
     }
+
+    // ----------------------------------------------------------------
+    // S3-M14 — the Vary: Origin merge
+    // ----------------------------------------------------------------
+
+    public function testTheVaryDirectiveCarriesOriginAloneWhenNoneExists(): void
+    {
+        $policy = new PreviewDeliveryPolicy([]);
+
+        self::assertSame('Origin', $policy->varyWithOrigin(null), 'A fresh answer carries Vary: Origin.');
+        self::assertSame('Origin', $policy->varyWithOrigin(''), 'An empty existing Vary collapses to Origin alone.');
+    }
+
+    public function testTheVaryMergeKeepsExistingValues(): void
+    {
+        $policy = new PreviewDeliveryPolicy([]);
+
+        $merged = $policy->varyWithOrigin('Accept-Encoding');
+
+        self::assertStringContainsString('Origin', $merged, 'The Origin dependency rides the answer.');
+        self::assertStringContainsString('Accept-Encoding', $merged, 'The upstream Vary value survives the merge — never clobbered.');
+    }
+
+    public function testTheVaryMergeNeverDuplicates(): void
+    {
+        $policy = new PreviewDeliveryPolicy([]);
+
+        self::assertSame('Origin, Accept-Encoding', $policy->varyWithOrigin('Origin, Accept-Encoding'), 'An existing Origin-dependent Vary is untouched — no duplicate directive.');
+    }
 }

@@ -168,6 +168,67 @@ final class PreviewDeliveryTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // S3-M14 — the Vary: Origin correctness (the CDN/cache half)
+    // ----------------------------------------------------------------
+
+    public function testACorsDecisionCarriesVaryOrigin(): void
+    {
+        $_ENV['ASSET.PREVIEW_CORS_ORIGINS'] = 'https://storefront.example';
+
+        $result = $this->withHeaders(['Origin' => 'https://storefront.example'])
+            ->get('preview/' . self::APPROVED_ID . '.woff2');
+
+        $vary = $result->response()->header('Vary');
+
+        self::assertNotNull($vary, 'The CORS-dependent answer carries the Vary directive.');
+        self::assertStringContainsString('Origin', (string) $vary->getValue(), 'A shared cache must key on the request Origin — Vary: Origin.');
+    }
+
+    public function testADeniedOriginStillCarriesVaryOrigin(): void
+    {
+        // The CORS decision depends on the request Origin whether the
+        // current origin is allowed OR NOT — the answer varies by Origin
+        // either way, so the directive rides the denied lane too.
+        $_ENV['ASSET.PREVIEW_CORS_ORIGINS'] = 'https://storefront.example';
+
+        $result = $this->withHeaders(['Origin' => 'https://evil.example'])
+            ->get('preview/' . self::APPROVED_ID . '.woff2');
+
+        self::assertNull($result->header('Access-Control-Allow-Origin'));
+        $vary = $result->response()->header('Vary');
+        self::assertNotNull($vary);
+        self::assertStringContainsString('Origin', (string) $vary->getValue(), 'The denied lane varies by Origin as well.');
+    }
+
+    public function testTheCacheDoesNotReuseOriginAsAnswerForOriginB(): void
+    {
+        $_ENV['ASSET.PREVIEW_CORS_ORIGINS'] = 'https://storefront.example,https://partner.example';
+
+        $uri   = 'preview/' . self::APPROVED_ID . '.woff2';
+        $cache = new VaryAwareSharedCacheDouble();
+
+        $originA = $cache->fetch($uri, 'https://storefront.example', fn () => $this->withHeaders(['Origin' => 'https://storefront.example'])->get($uri));
+        $originB = $cache->fetch($uri, 'https://partner.example', fn () => $this->withHeaders(['Origin' => 'https://partner.example'])->get($uri));
+
+        self::assertSame('https://storefront.example', $originA['acao'], 'Origin A (allowed) echoes its own origin.');
+        self::assertSame('https://partner.example', $originB['acao'], 'Origin B receives ITS OWN answer — never A\'s cached response (the cache-mixing the Vary directive prevents).');
+        self::assertStringContainsString('Origin', (string) $originB['vary'], 'The stored entry carries the Vary directive the cache keyed on.');
+    }
+
+    public function testTheFailClosedRefusalsCarryNoCorsOrImmutableCachePolicy(): void
+    {
+        $result = $this->withHeaders(['Origin' => 'https://storefront.example'])
+            ->get('preview/' . self::MASTER_SHAPED_ID . '.woff2');
+
+        $result->assertStatus(404);
+        self::assertNull($result->header('Access-Control-Allow-Origin'), 'A refusal carries no CORS decision.');
+
+        $cacheControl = $result->response()->header('Cache-Control');
+
+        self::assertNotSame('public, max-age=31536000, immutable', (string) ($cacheControl?->getValue() ?? ''), 'A fail-closed refusal is never cached as the immutable public derivative.');
+    }
+
+    // ----------------------------------------------------------------
     // The structural allowlist (fail-closed 404s)
     // ----------------------------------------------------------------
 
@@ -251,5 +312,67 @@ final class PreviewDeliveryTest extends TestCase
         }
 
         @rmdir($dir);
+    }
+}
+
+/**
+ * S3-M14: the Vary-aware shared-cache double — standard cache semantics:
+ * a stored entry is reusable for a new request only when its Vary
+ * participants (Origin) match the incoming request; an entry whose
+ * response carried NO Vary reuses on URI alone (the exact cache-mixing
+ * shape the Vary directive must prevent).
+ */
+final class VaryAwareSharedCacheDouble
+{
+    /** @var list<array{uri: string, origin: ?string, vary: ?string, acao: ?string, status: int, body: string}> */
+    public array $entries = [];
+
+    /**
+     * @param callable(): \CodeIgniter\Test\TestResponse $miss forwards to the origin server (the feature harness)
+     *
+     * @return array{uri: string, origin: ?string, vary: ?string, acao: ?string, status: int, body: string}
+     */
+    public function fetch(string $uri, ?string $origin, callable $miss): array
+    {
+        foreach ($this->entries as $entry) {
+            if ($entry['uri'] !== $uri) {
+                continue;
+            }
+
+            $varyValues = $entry['vary'] === null
+                ? []
+                : array_map('trim', explode(',', (string) $entry['vary']));
+
+            if (in_array('Origin', $varyValues, true)) {
+                if ($entry['origin'] === $origin) {
+                    return $entry; // a Vary-aware hit: same URI AND same Origin
+                }
+
+                continue;
+            }
+
+            return $entry; // URI-only reuse: the cache-mixing shape (no Vary on the stored response)
+        }
+
+        $response = $miss()->response();
+
+        $headers = [];
+
+        foreach ($response->headers() as $name => $header) {
+            $headers[strtolower((string) $name)] = $header->getValue();
+        }
+
+        $entry = [
+            'uri'    => $uri,
+            'origin' => $origin,
+            'vary'   => $headers['vary'] ?? null,
+            'acao'   => $headers['access-control-allow-origin'] ?? null,
+            'status' => $response->getStatusCode(),
+            'body'   => (string) $response->getBody(),
+        ];
+
+        $this->entries[] = $entry;
+
+        return $entry;
     }
 }
