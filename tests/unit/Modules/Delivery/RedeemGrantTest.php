@@ -128,7 +128,10 @@ final class RedeemGrantTest extends TestCase
         self::assertInstanceOf(RedeemedDownload::class, $redeemed);
         self::assertSame(self::OBJECT_KEY, $redeemed->objectKey);
         self::assertSame('font/otf', $redeemed->contentType);
-        self::assertSame('fontmarket-DG-happy.bin', $redeemed->fileName);
+        // S3-M08 (AST-S3-08): the filename contract changed — the policy
+        // fallback (no title query wired here) is server-generated and
+        // carries the version's own extension instead of the grant ref.
+        self::assertSame('fontmarket-asset-55.otf', $redeemed->fileName);
         self::assertSame('proxied', $redeemed->deliveryMode);
         self::assertSame('DG-happy', $redeemed->grant['grant_ref']);
 

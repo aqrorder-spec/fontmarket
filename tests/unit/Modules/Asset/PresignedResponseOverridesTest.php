@@ -36,7 +36,7 @@ use Tests\Support\TestCase;
  */
 final class PresignedResponseOverridesTest extends TestCase
 {
-    private const OBJECT_KEY = 'private-master/0123456789abcdefghijX.zip';
+    private const OBJECT_KEY = 'private-master/0123456789abcdefghijXZ.zip';
 
     public function testThePresignedDownloadUrlCarriesTheSignedResponseOverrides(): void
     {

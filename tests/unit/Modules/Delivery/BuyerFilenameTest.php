@@ -31,7 +31,7 @@ final class BuyerFilenameTest extends TestCase
     private const BUYER = 7;
     private const ENTITLEMENT = 5;
     private const ASSET_VERSION = 55;
-    private const OBJECT_KEY = 'private/mBuyerNameUnit0000000.zip';
+    private const OBJECT_KEY = 'private/mBuyerNameUnit00000000.zip';
 
     private InMemoryDownloadGrantRepository $grants;
 
