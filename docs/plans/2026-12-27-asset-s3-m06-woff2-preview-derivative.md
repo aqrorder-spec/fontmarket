@@ -1,0 +1,36 @@
+# Plan — ASSET-S3 Batch G: S3-M06 WOFF2 preview derivative
+
+**Date:** 2026-12-27 · **Batch:** ASSET-S3-G · **Checkpoint:** S3-M06 of `docs/audit/ASSET-S3/ASSET-S3-DIRECT-MIGRATION-AGENT-INSTRUCTIONS.md` (§5 S3-M06)
+**Baseline:** `3e002e9` (S3-M05 closure; CI `52121931305` + harn09 `52121931367` green, verified first-hand via the GitHub API)
+**Addresses:** AST-S3-09 — the separate WOFF2 preview derivative pipeline.
+
+## 1. Spec (invariants after this batch)
+
+1. **A preview derivative is a DISTINCT derived asset row + object, never the master:** `asset_preview_derivatives` (NEW table — the first S3-wave schema path) persists the parent linkage (`asset_version_id` FK → `asset_versions.id`, type-matched BIGINT UNSIGNED, house RESTRICT posture), the derivative `kind` (`woff2-subset`), the immutable `object_key` under the `derived/` root (ObjectKey::forFinal(DERIVED, OpaqueId, 'woff2') — never `private-master/`), `checksum_sha256`, `size_bytes`, `content_type` (`font/woff2`), a `status` (generated|unavailable|disabled) + a human `reason` + timestamps. Unique `(asset_version_id, kind)` — idempotent regeneration finds the existing row and returns it, never a duplicate row or a second object.
+2. **The pipeline NEVER endangers the master (the work order's failure matrix: "Preview generation failure → Preview unavailable; master remains safe"):** `GeneratePreviewDerivative` materializes the master read-only through the S3-M03 bounded seam (`localReadablePath` + `releaseLocalPath` in `finally`), runs the toolchain, deep-validates the OUTPUT through the S3-M05 gate (`validateContentFile(..., 'woff2')` — a toolchain producing garbage fails closed to `unavailable`), stores the validated bytes under the fresh derived key, and records the row. Any failure at any step → the row records `unavailable` with the reason; the master row/object/key are untouched; the upload's readiness is never at stake.
+3. **The toolchain is a pinned seam, not a hard dependency (the CI runner has NO font toolchain — "select/pin maintained font toolchain and license" is an owner decision):** `FontToolchainInterface` with the default `Woff2SubsetToolchain` that probes the configured binary (`AssetRules::PREVIEW_TOOLCHAIN_BINARY`, default null → toolchain unavailable — zero composer/apt changes). A present binary is shelled out with `escapeshellarg` paths and bounded expectations; the output file is deep-validated before acceptance. Unit lanes drive the pipeline with a FAKE toolchain that writes a REAL minimal WOFF2 (the S3-M05 fixture).
+4. **The policy can DISABLE binary previews:** `PreviewPolicy` VO (default from `AssetRules::PREVIEW_BINARY_ENABLED = false` — the conservative posture: the pipeline is INERT until the owner pins a toolchain AND approves the M07 delivery surface; static specimens are the alternative per the work order). Disabled → the row records `disabled` with the policy reason, NO object is written.
+5. **The generation is a system lane (no actor — the purge precedent):** `asset:generate-previews` spark command + hourly `Config\Tasks` wiring; the command selects READY versions lacking a derivative row via the preview repository's dedicated query (`findVersionIdsNeedingPreview` — one new interface, zero existing-interface churn) and runs the use case per version. Audit row per generation attempt (the observability seam: `asset.preview_derivative` events; no secrets/URLs in context).
+6. **The migration is the gate-manifested kind:** `EXPECTED_TABLES` + `schema-contract.json` (expected_tables 73, required_columns exact list, PK, FK, unique `(asset_version_id, kind)`) resynced ATOMICALLY in the GREEN commit — the S3-M02 matrix-learning. PK/FK audit (rule #6): the FK is type-matched non-null with the house RESTRICT; the migration is reversible; SQLite + MySQL/MariaDB both covered by the matrix.
+7. HARN-01..08 surfaces untouched; no composer changes; no production credentials; the delivery route/CORS/CDN stays S3-M07's lane; buyer metadata stays S3-M08's.
+
+## 2. Surface
+
+New (13): the migration; `PreviewDerivativeStatus` enum; `AssetPreviewDerivative` entity; `AssetPreviewDerivativeRepositoryInterface`; `GeneratePreviewDerivative` use case; `FontToolchainInterface`; `Woff2SubsetToolchain` (+ `ToolchainUnavailable` typed failure); `PreviewPolicy` VO; `AssetPreviewDerivativesModel`; `DatabaseAssetPreviewDerivativeRepository`; `AssetGeneratePreviewsCommand`; the Services factory/binding.
+Changed: `AssetRules` (PREVIEW_TOOLCHAIN_BINARY null, PREVIEW_BINARY_ENABLED false, PREVIEW_DERIVATIVE_KIND 'woff2-subset' — NEEDS_REVIEW posture), `app/Config/Tasks.php` (hourly), `app/Commands/MigrationsGateCommand.php` (EXPECTED_TABLES + the comment trail), `scripts/database/schema-contract.json` (the contract entries), `modules/Asset/Config/Services.php` (the wiring).
+
+## 3. Tests (TDD, RED via CI first — PHP unavailable in the sandbox)
+
+- `tests/unit/Modules/Asset/PreviewDerivativeTest.php` — the pipeline lanes (fake repo + counting local storage + the REAL validator + a fake toolchain writing the S3-M05 real minimal WOFF2): generated row persists linkage/checksum/size/MIME/status + the object lands under `derived/` ≠ the master key (privacy); idempotent second call returns the SAME row, no second object; toolchain failure → row `unavailable` + reason, no object, master untouched; the default toolchain without a binary → `unavailable` with the toolchain reason; the disabled policy → row `disabled`, no object; the generated output is deep-validated (a toolchain writing garbage → `unavailable`, never a stored bad object); the releaseLocalPath hygiene (the fake storage's release calls).
+- `tests/unit/Modules/Asset/PreviewDerivativeRepositoryTest.php` — the REAL repository over the test DB (SQLite): the migration ran (insert/find round-trip), the unique `(asset_version_id, kind)` rejects a duplicate insert, `findVersionIdsNeedingPreview` skips versions already covered; the command lane (thin pass-through — the purge precedent's CLI smoke via direct use-case invocation).
+- RED predictions: class-absent fatals (`AssetPreviewDerivative`, `GeneratePreviewDerivative`, the enum/interface/toolchain/policy) + the missing-table SQL failures on the repository lanes (the migration does not exist yet — the SQLite lane fails on the absent table, exactly the absence shape).
+
+## 4. Execution venue
+
+CI sole executor. RED = tests-only commit; GREEN = migration + domain + repo + use case + toolchain + policy + wiring + BOTH manifest resyncs in ONE atomic commit; CI-feedback rounds as diagnosed; then the closure ledger (audit §16 + PROGRESS/MEMORY/SDD_LEDGER).
+
+## 5. Boundaries
+
+- Schema paths: exactly ONE new table (the migration) — the gate manifest + schema-contract resync ride the same commit (the PK/FK audit is §1.6 above); no existing table/column is touched.
+- The M07 delivery surface (route/CORS/CDN/MIME-on-response) and M08 (buyer filename) are explicitly out of this batch's scope — the derivative EXISTS and is stored; serving it is the next checkpoint.
+- Frontend/VLM/reference-image comparison: N/A (backend pipeline surface — the browser-renders-WOFF2 acceptance is owner-side toolchain + M07 delivery). Scale/measurement: N/A (hourly bounded batch command).
