@@ -115,9 +115,14 @@ final class PreviewDeliveryTest extends TestCase
         Table::clear('asset_versions');
         Table::clear('assets');
 
-        // The shared-storage object file is cleaned directly (the storage
-        // root itself is the CI writable area, never removed here).
-        @unlink(rtrim(\WRITABLEPATH, '/') . '/uploads/assets/derived/' . self::APPROVED_ID . '.woff2');
+        // The staged object is removed through the adapter's own delete
+        // seam (WRITABLEPATH is NOT defined on the test bootstrap — the
+        // adapter's base-dir fallback owns the real path).
+        try {
+            $this->storage->delete('derived/' . self::APPROVED_ID . '.woff2');
+        } catch (\Throwable) {
+            // best-effort cleanup only
+        }
 
         parent::tearDown();
     }

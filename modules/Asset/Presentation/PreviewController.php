@@ -94,6 +94,11 @@ final class PreviewController extends Controller
         $this->response->setBody($bytes);
         $this->response->setHeader('Content-Type', $policy->mimeType);
         $this->response->setHeader('Content-Length', (string) strlen($bytes));
+
+        // The framework pre-sets a conservative Cache-Control on every
+        // response; setHeader APPENDS to it — the preview policy must be
+        // the ONLY value on the wire, so the default is removed first.
+        $this->response->removeHeader('Cache-Control');
         $this->response->setHeader('Cache-Control', $policy->cacheControl);
 
         $origin = $this->request->getHeaderLine('Origin');
