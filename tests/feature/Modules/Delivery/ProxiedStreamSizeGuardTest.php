@@ -9,6 +9,8 @@ use CodeIgniter\Test\FeatureTestTrait;
 use Modules\Analytics\Database\Migrations\CreateAnalyticsTables;
 use Modules\Asset\Config\Services as AssetServices;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageSizeCapExceededException;
+use Modules\Delivery\Config\DeliveryRules;
 use Tests\Support\Delivery\DeliveryTestDatabase;
 use Tests\Support\TestCase;
 
@@ -104,7 +106,34 @@ final class ProxiedStreamSizeGuardTest extends TestCase
         $result->assertHeader('Content-Type', 'font/otf');
 
         self::assertSame(1, StreamGuardSpyStorage::$sizeProbes);
-        self::assertSame(1, StreamGuardSpyStorage::$reads, 'An in-bounds object is read and delivered normally.');
+        self::assertSame(1, StreamGuardSpyStorage::$streamReads, 'An in-bounds object streams through the capped streaming seam (S3-M03).');
+        self::assertSame(0, StreamGuardSpyStorage::$reads, 'The buffered whole-body get() lane is never used anymore (AST-S3-05).');
+    }
+
+    public function testAnIndeterminateSizeStillCannotOverflowTheWorker(): void
+    {
+        // sizeBytes() answers NULL (indeterminate) while the object is
+        // OVER the cap: the pre-read guard cannot refuse, so the in-flight
+        // cap must abort the transfer — the worker NEVER holds more than
+        // PROXIED_MAX_BYTES (the old post-read strlen defense fired only
+        // AFTER an unbounded read). The scripted size stays decoupled from
+        // the materialized bytes so the lane never allocates a 50MB string.
+        StreamGuardSpyStorage::$probeSize = null;
+        StreamGuardSpyStorage::$objectSize = DeliveryRules::PROXIED_MAX_BYTES + 1;
+        $this->bindSpyStorage();
+
+        $buyer = model(\CodeIgniter\Shield\Models\UserModel::class)->findById(self::BUYER_A);
+        $buyer?->addGroup('buyer');
+        $this->loginShieldUser($buyer);
+
+        $result = $this->get('account/downloads/' . self::ENTITLEMENT . '/latest');
+
+        $result->assertStatus(403);
+        $result->assertSee('exceeds the proxied delivery size guard', 'body');
+
+        self::assertSame(1, StreamGuardSpyStorage::$sizeProbes);
+        self::assertSame(1, StreamGuardSpyStorage::$streamReads, 'The streaming seam was attempted and aborted at the cap.');
+        self::assertSame(0, StreamGuardSpyStorage::$reads, 'The oversized object was NEVER buffered as a whole-body string (AST-S3-05).');
     }
 
     // ------------------------------------------------------------------
@@ -128,25 +157,39 @@ final class ProxiedStreamSizeGuardTest extends TestCase
 
 /**
  * Spy storage adapter for the guard lanes: sizeBytes() answers the
- * scripted probe size; get() counts reads (and serves fixture bytes for
- * the in-bounds lane).
+ * scripted probe size (null = indeterminate); readToStream counts the
+ * streaming reads and enforces the in-flight cap on the scripted
+ * object bytes; get() counts any WHOLE-BODY read attempt (must stay 0
+ * everywhere on the delivery path).
  */
 final class StreamGuardSpyStorage implements StorageAdapterInterface
 {
-    /** @var int scripted sizeBytes() answer (bytes) */
-    public static int $probeSize = 52428801;
+    /** @var int|null scripted sizeBytes() answer (null = indeterminate) */
+    public static ?int $probeSize = 52428801;
 
     /** @var int sizeBytes() invocation count */
     public static int $sizeProbes = 0;
 
-    /** @var int get() invocation count — must stay 0 on the guard lane */
+    /** @var int get() invocation count — must stay 0 on every lane */
     public static int $reads = 0;
+
+    /** @var int readToStream() invocation count */
+    public static int $streamReads = 0;
+
+    /** @var int the scripted object size (decoupled from the bytes) */
+    public static int $objectSize = 9;
+
+    /** @var string the scripted object bytes */
+    public static string $objectBytes = 'SPY-BYTES';
 
     public static function reset(): void
     {
         self::$probeSize = 52428801;
         self::$sizeProbes = 0;
         self::$reads = 0;
+        self::$streamReads = 0;
+        self::$objectSize = 9;
+        self::$objectBytes = 'SPY-BYTES';
     }
 
     public function bucketName(): string
@@ -192,6 +235,17 @@ final class StreamGuardSpyStorage implements StorageAdapterInterface
         self::$sizeProbes++;
 
         return self::$probeSize;
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        self::$streamReads++;
+
+        if ($maxBytes !== null && self::$objectSize > $maxBytes) {
+            throw StorageSizeCapExceededException::sizeCapExceeded($objectKey, $maxBytes);
+        }
+
+        fwrite($destination, self::$objectBytes);
     }
 
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
