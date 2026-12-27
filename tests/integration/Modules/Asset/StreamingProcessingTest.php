@@ -69,7 +69,7 @@ final class StreamingProcessingTest extends TestCase
         $this->assets   = new FakeAssetRepository();
         $this->versions = new FakeAssetVersionRepository();
         $this->scans    = new FakeAssetScanResultRepository();
-        $this->storage  = new SpyLocalStorage($this->baseDir);
+        $this->storage  = new SpyLocalStorage(new LocalFilesystemAdapter($this->baseDir));
         $this->outbox   = new SpyOutbox();
         $this->audit    = new SpyAuditWriter();
 
@@ -226,17 +226,22 @@ final class StreamingProcessingTest extends TestCase
 }
 
 /**
- * Spy over the REAL local adapter: counts the whole-body get() lane
- * (must stay ZERO on the processing path), the bounded materialization
- * seam, and the release seam.
+ * Spy over the REAL local adapter (composition — LocalFilesystemAdapter
+ * is final): counts the whole-body get() lane (must stay ZERO on the
+ * processing path), the bounded materialization seam, and the release
+ * seam. Every operation delegates to the real adapter.
  */
-final class SpyLocalStorage extends LocalFilesystemAdapter
+final class SpyLocalStorage implements StorageAdapterInterface
 {
     public static int $getCalls = 0;
 
     public static int $localReadablePathCalls = 0;
 
     public static int $releaseCalls = 0;
+
+    public function __construct(private readonly LocalFilesystemAdapter $inner)
+    {
+    }
 
     public static function reset(): void
     {
@@ -249,20 +254,60 @@ final class SpyLocalStorage extends LocalFilesystemAdapter
     {
         self::$getCalls++;
 
-        return parent::get($objectKey);
+        return $this->inner->get($objectKey);
     }
 
     public function localReadablePath(string $objectKey): string
     {
         self::$localReadablePathCalls++;
 
-        return parent::localReadablePath($objectKey);
+        return $this->inner->localReadablePath($objectKey);
     }
 
     public function releaseLocalPath(string $path): void
     {
         self::$releaseCalls++;
 
-        parent::releaseLocalPath($path);
+        $this->inner->releaseLocalPath($path);
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        $this->inner->readToStream($objectKey, $destination, $maxBytes);
+    }
+
+    public function bucketName(): string
+    {
+        return $this->inner->bucketName();
+    }
+
+    public function put(string $objectKey, string $bytes, string $contentType): void
+    {
+        $this->inner->put($objectKey, $bytes, $contentType);
+    }
+
+    public function exists(string $objectKey): bool
+    {
+        return $this->inner->exists($objectKey);
+    }
+
+    public function delete(string $objectKey): void
+    {
+        $this->inner->delete($objectKey);
+    }
+
+    public function copy(string $sourceKey, string $targetKey): void
+    {
+        $this->inner->copy($sourceKey, $targetKey);
+    }
+
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return $this->inner->sizeBytes($objectKey);
+    }
+
+    public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
+    {
+        return $this->inner->presign($objectKey, $method, $ttlSeconds);
     }
 }

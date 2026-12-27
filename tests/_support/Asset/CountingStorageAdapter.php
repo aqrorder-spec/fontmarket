@@ -90,6 +90,12 @@ final class CountingStorageAdapter implements StorageAdapterInterface
         // No-op spy (the local-adapter live-object contract).
     }
 
+    /** S3-M03 streaming seam: records the invocation (benign no-op stand-in). */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        self::tap(__FUNCTION__);
+    }
+
     public function sizeBytes(string $objectKey): ?int
     {
         self::tap(__FUNCTION__);

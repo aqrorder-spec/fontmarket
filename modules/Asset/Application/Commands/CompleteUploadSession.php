@@ -26,6 +26,7 @@ use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
 use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
+use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;
 use Common\Identity\OpaqueId;
@@ -197,19 +198,22 @@ final class CompleteUploadSession
                 }
             }
 
-            // The verification read (S3-M03 replaces the full-body string
-            // with the streaming seam): the measured checksum gate below.
-            $bytes = $this->storage->get($session->stagingKey->value) ?? '';
         }
 
         // ---- Transport gate: size + checksum (STR-004) ---------------------
-        $transport = $this->validator->checkTransport(new ValidationInput(
-            bytes: $bytes,
-            declaredSizeBytes: $session->declaredSizeBytes,
-            declaredChecksum: $session->declaredChecksum,
-            declaredContentType: null,
-            extension: $session->stagingKey->extension(),
-        ));
+        // S3-M03 (AST-S3-05): the DIRECT lane measures from the bounded
+        // LOCAL FILE (the streaming materialization — filesize/hash_file,
+        // never a whole-body get()); the PROXIED lane keeps the in-memory
+        // bytes it already legitimately holds (the multipart upload).
+        $transport = $receivedBytesPath !== null
+            ? $this->validator->checkTransport(new ValidationInput(
+                bytes: $bytes,
+                declaredSizeBytes: $session->declaredSizeBytes,
+                declaredChecksum: $session->declaredChecksum,
+                declaredContentType: null,
+                extension: $session->stagingKey->extension(),
+            ))
+            : $this->transportGateFromFile($session);
 
         if (! $transport->passed) {
             // PRD fail path: uploading -> failed (recorded, never publishable).
@@ -328,6 +332,31 @@ final class CompleteUploadSession
         }
 
         return $session;
+    }
+
+    /**
+     * The DIRECT lane's transport gate (S3-M03, AST-S3-05): measured from
+     * the bounded LOCAL materialization — the sizeBytes HEAD gate above
+     * has already refused oversized/mismatched objects, so this lane
+     * supplies the measured checksum (hash_file streams internally —
+     * never a whole-body string read of the staged object; the baseline
+     * did storage->get() here). Released in the finally (AST-DC-04).
+     */
+    private function transportGateFromFile(AssetUploadSession $session): ValidationResult
+    {
+        $stagingPath = $this->storage->localReadablePath($session->stagingKey->value);
+
+        try {
+            return $this->validator->checkTransportFile(new FileValidationInput(
+                localPath: $stagingPath,
+                declaredSizeBytes: $session->declaredSizeBytes,
+                declaredChecksum: $session->declaredChecksum,
+                declaredContentType: null,
+                extension: $session->stagingKey->extension(),
+            ));
+        } finally {
+            $this->storage->releaseLocalPath($stagingPath);
+        }
     }
 
     /**

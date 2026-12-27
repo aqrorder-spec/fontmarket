@@ -399,6 +399,11 @@ final class CommandStorageDouble implements StorageAdapterInterface
         return '/dev/null';
     }
 
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (the drill reads through get()).
+    }
+
     public function releaseLocalPath(string $path): void
     {
         // No-op double (nothing materialized).

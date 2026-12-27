@@ -59,6 +59,12 @@ final class FakeStorageAdapter implements StorageAdapterInterface
         // No-op (Delivery never materializes temp copies).
     }
 
+    /** S3-M03 streaming seam: serves the canned bytes to the stream. */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        fwrite($destination, $this->bytes);
+    }
+
     public function sizeBytes(string $objectKey): ?int
     {
         return strlen($this->bytes);

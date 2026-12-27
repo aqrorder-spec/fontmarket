@@ -97,7 +97,7 @@ final class S3FakeTransport implements S3HttpTransport
         $payload = $next->body;
 
         if ($maxBytes !== null && strlen($payload) > $maxBytes) {
-            throw S3TransportFailure::forSend($method, 'in-flight byte cap exceeded: ' . strlen($payload) . ' bytes > ' . $maxBytes . ' bytes cap');
+            throw S3TransportFailure::forSizeCap(strlen($payload), $maxBytes);
         }
 
         $offset = 0;

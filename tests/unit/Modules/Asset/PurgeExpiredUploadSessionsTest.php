@@ -200,6 +200,11 @@ final class RecordingStorageAdapter implements StorageAdapterInterface
         return '/dev/null';
     }
 
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (purge lanes never stream).
+    }
+
     public function releaseLocalPath(string $path): void
     {
     }
@@ -249,6 +254,11 @@ final class FailingDeleteStorageAdapter implements StorageAdapterInterface
     public function localReadablePath(string $objectKey): string
     {
         return '/dev/null';
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (purge lanes never stream).
     }
 
     public function releaseLocalPath(string $path): void

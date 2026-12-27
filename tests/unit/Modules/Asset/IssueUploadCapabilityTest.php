@@ -211,6 +211,11 @@ final class PresigningStorageDouble implements S3PresignedAdapterInterface
         return '';
     }
 
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (capability lanes never stream).
+    }
+
     public function releaseLocalPath(string $path): void
     {
     }

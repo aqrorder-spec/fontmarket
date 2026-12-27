@@ -68,6 +68,26 @@ interface StorageAdapterInterface
     public function releaseLocalPath(string $path): void;
 
     /**
+     * STREAM the object's bytes into a caller-owned writable stream
+     * (S3-M03, AST-S3-05): the object NEVER becomes a whole-body PHP
+     * string in this worker — remote adapters stream the transfer into
+     * the destination; local adapters copy the file in bounded chunks.
+     *
+     * A MISSING object fails closed (the localReadablePath contract:
+     * StorageAdapterException::missingObject — never get()'s nullable).
+     *
+     * The optional in-flight byte cap aborts the transfer when the object
+     * proves larger than the cap — an INDETERMINATE size (a HEAD that
+     * answered null) can never overflow the caller (the typed
+     * StorageSizeCapExceededException surfaces).
+     *
+     * @param resource $destination caller-owned writable stream
+     *
+     * @throws StorageAdapterException missing object, remote failure, or the typed in-flight cap abort
+     */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void;
+
+    /**
      * Object size in bytes WITHOUT reading the bytes (AST-DC-06): local
      * adapters stat the file; remote adapters HEAD the object. Null when
      * the object is missing (or the size is indeterminate) — the caller

@@ -145,8 +145,10 @@ final class S3StreamingReadTest extends TestCase
 
     public function testLocalReadToStreamCopiesTheObjectWithoutGet(): void
     {
+        SpyLocalReadStream::reset();
+
         $baseDir = sys_get_temp_dir() . '/fm-s3m03-local-' . bin2hex(random_bytes(4));
-        $storage = new SpyLocalReadStream($baseDir);
+        $storage = new SpyLocalReadStream(new LocalFilesystemAdapter($baseDir));
 
         $storage->put(self::OBJECT_KEY, "LOCAL-STREAM-\x00\x01\x00\x00-tail", 'font/otf');
 
@@ -234,17 +236,78 @@ final class S3StreamingReadTest extends TestCase
 }
 
 /**
- * Local-adapter spy for the get()-never proof: every read goes through
- * the streaming seam; a whole-body get() on this path is a regression.
+ * Local-adapter spy for the get()-never proof (composition, not
+ * inheritance — LocalFilesystemAdapter is final): every read goes
+ * through the streaming seam; a whole-body get() on this path is a
+ * regression.
  */
-final class SpyLocalReadStream extends LocalFilesystemAdapter
+final class SpyLocalReadStream implements StorageAdapterInterface
 {
     public static int $getCalls = 0;
+
+    public function __construct(private readonly LocalFilesystemAdapter $inner)
+    {
+    }
+
+    public static function reset(): void
+    {
+        self::$getCalls = 0;
+    }
 
     public function get(string $objectKey): ?string
     {
         self::$getCalls++;
 
-        return parent::get($objectKey);
+        return $this->inner->get($objectKey);
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        $this->inner->readToStream($objectKey, $destination, $maxBytes);
+    }
+
+    public function bucketName(): string
+    {
+        return $this->inner->bucketName();
+    }
+
+    public function put(string $objectKey, string $bytes, string $contentType): void
+    {
+        $this->inner->put($objectKey, $bytes, $contentType);
+    }
+
+    public function exists(string $objectKey): bool
+    {
+        return $this->inner->exists($objectKey);
+    }
+
+    public function delete(string $objectKey): void
+    {
+        $this->inner->delete($objectKey);
+    }
+
+    public function copy(string $sourceKey, string $targetKey): void
+    {
+        $this->inner->copy($sourceKey, $targetKey);
+    }
+
+    public function localReadablePath(string $objectKey): string
+    {
+        return $this->inner->localReadablePath($objectKey);
+    }
+
+    public function releaseLocalPath(string $path): void
+    {
+        $this->inner->releaseLocalPath($path);
+    }
+
+    public function sizeBytes(string $objectKey): ?int
+    {
+        return $this->inner->sizeBytes($objectKey);
+    }
+
+    public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
+    {
+        return $this->inner->presign($objectKey, $method, $ttlSeconds);
     }
 }

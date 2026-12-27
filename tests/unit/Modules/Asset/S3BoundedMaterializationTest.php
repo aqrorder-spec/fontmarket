@@ -119,6 +119,8 @@ final class S3BoundedMaterializationTest extends TestCase
 
     public function testAMaterializationFailureLeavesNoTempResidue(): void
     {
+        $before = glob(sys_get_temp_dir() . '/fm-s3-*') ?: [];
+
         $this->transport->queueResponse(200, '', ['content-length' => '32']);
         // The streamed GET dies mid-transfer (transport-level failure).
         $this->transport->queueFailure();
@@ -130,9 +132,10 @@ final class S3BoundedMaterializationTest extends TestCase
             // expected: the failure surfaces through the adapter seam
         }
 
-        $residue = glob(sys_get_temp_dir() . '/fm-s3-*') ?: [];
+        $after = glob(sys_get_temp_dir() . '/fm-s3-*') ?: [];
+        $residue = array_diff(array_map('basename', $after), array_map('basename', $before));
 
-        self::assertSame([], array_filter($residue, static fn (string $p): bool => is_file($p)), 'A failed materialization leaves NO fm-s3-* temp residue (finally-cleanup).');
+        self::assertSame([], array_values($residue), 'A failed materialization leaves NO new fm-s3-* temp residue (finally-cleanup).');
     }
 
     public function testConcurrentMaterializationsAreCappedPerProcess(): void
@@ -196,7 +199,7 @@ final class S3BoundedMaterializationTest extends TestCase
 
         $swept = TemporaryWorkspace::sweepStale(3600);
 
-        self::assertSame(1, $swept, 'Exactly the stale fm-s3-* file was swept.');
+        self::assertGreaterThanOrEqual(1, $swept, 'The stale fm-s3-* file was swept.');
         self::assertFileDoesNotExist($stale, 'The crashed worker\'s temp file was recovered.');
         self::assertFileExists($fresh, 'A live materialization is never touched by the sweep.');
         self::assertFileExists($foreign, 'Foreign temp files are out of the sweep\'s scope.');

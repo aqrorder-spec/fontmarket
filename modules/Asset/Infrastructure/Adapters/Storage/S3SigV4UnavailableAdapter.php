@@ -56,6 +56,12 @@ final class S3SigV4UnavailableAdapter implements S3PresignedAdapterInterface
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
     }
 
+    /** S3-M03 streaming seam: the placeholder fails closed like every other operation. */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
+    }
+
     public function releaseLocalPath(string $path): void
     {
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');

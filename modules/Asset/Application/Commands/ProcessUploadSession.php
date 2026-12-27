@@ -29,9 +29,9 @@ use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
 use Modules\Asset\Domain\Exceptions\UploadTransitionConflict;
 use Modules\Asset\Domain\State\UploadTransitions;
+use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Domain\ValueObjects\ScanSubject;
-use Modules\Asset\Domain\ValueObjects\ValidationInput;
 use Modules\Asset\Domain\ValueObjects\ValidationResult;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
@@ -132,6 +132,15 @@ final class ProcessUploadSession
         }
 
         // ---- STR-006: run the scanner seam and RECORD the outcome -----------
+        // S3-M03 (AST-S3-05/06): ONE bounded materialization serves the
+        // scanner AND the validated-stage content gate — the old tail
+        // materialized for the scanner and then re-read the WHOLE object
+        // as a string for the content gate. The streaming seam below
+        // (localReadablePath/readToStream) never builds that string;
+        // releaseLocalPath in the finally covers success, the rejection
+        // throws, AND any crash-abort path.
+        $content = null;
+
         if ($session->status === UploadStatus::SCANNING) {
             $stagingPath = $this->storage->localReadablePath($version->objectKey->value);
 
@@ -143,6 +152,28 @@ final class ProcessUploadSession
                     sizeBytes: $version->sizeBytes,
                     contentType: $version->contentType,
                 ));
+
+                $this->scans->insert(AssetScanResult::record(
+                    assetVersionId: (int) $version->id,
+                    scanner: $outcome->scanner,
+                    verdict: $outcome->verdict,
+                    findings: $outcome->findings,
+                    scannedAt: $this->clock->nowString(),
+                ));
+
+                if (! $outcome->passed()) {
+                    // PRD fail path: scanning -> rejected.
+                    $this->reject($session, $version, $outcome->findings);
+
+                    throw AssetRejected::atScan($outcome->findings);
+                }
+
+                // scanning -> validated (inspection passed; facts recorded).
+                [$session, $version] = $this->advancePair($session, $version, UploadStatus::VALIDATED);
+
+                // ---- STR-004 validated stage: integrity/metadata gate ------
+                // On the SAME bounded local file (the streaming lane).
+                $content = $this->gateContent($session, $version, $stagingPath);
             } finally {
                 // AST-DC-04: adapters that MATERIALIZED a temp copy (S3) delete
                 // it here; local adapters no-op (the path is the live object).
@@ -150,31 +181,43 @@ final class ProcessUploadSession
                 // /tmp/fm-s3-* file that nothing ever removed.
                 $this->storage->releaseLocalPath($stagingPath);
             }
+        } elseif ($session->status === UploadStatus::VALIDATED) {
+            // Resumable tail: a worker that advanced the rows to validated
+            // but died before promotion re-enters here — the content gate
+            // materializes the bounded file ONCE for its own needs.
+            $stagingPath = $this->storage->localReadablePath($version->objectKey->value);
 
-            $this->scans->insert(AssetScanResult::record(
-                assetVersionId: (int) $version->id,
-                scanner: $outcome->scanner,
-                verdict: $outcome->verdict,
-                findings: $outcome->findings,
-                scannedAt: $this->clock->nowString(),
-            ));
-
-            if (! $outcome->passed()) {
-                // PRD fail path: scanning -> rejected.
-                $this->reject($session, $version, $outcome->findings);
-
-                throw AssetRejected::atScan($outcome->findings);
+            try {
+                $content = $this->gateContent($session, $version, $stagingPath);
+            } finally {
+                $this->storage->releaseLocalPath($stagingPath);
             }
-
-            // scanning -> validated (inspection passed; facts recorded).
-            [$session, $version] = $this->advancePair($session, $version, UploadStatus::VALIDATED);
         }
 
-        // ---- STR-004 validated stage: integrity/metadata gate -------------
-        $bytes = $this->storage->get($version->objectKey->value) ?? '';
+        if ($content === null) {
+            // Unreachable by the machine invariants (every entry state is
+            // terminal-refused, ready-returned, or gated above); kept as an
+            // explicit fail-closed guard, never a silent null promotion.
+            throw new \RuntimeException('The validated-stage content gate must have run before promotion.');
+        }
 
-        $content = $this->validator->validateContent(new ValidationInput(
-            bytes: $bytes,
+        // ---- validated -> ready: promote to the FINAL immutable key --------
+        return $this->promote($session, $version, $content, $actor->correlationId);
+    }
+
+    /**
+     * STR-004 validated-stage gate over the BOUNDED local file (S3-M03):
+     * the streaming lane (filesize/hash_file/bounded probe — never a
+     * whole-body string). The fail path and its wordings are IDENTICAL
+     * to the frozen bytes lane (validated -> rejected, never publishable).
+     */
+    private function gateContent(
+        AssetUploadSession $session,
+        AssetVersion $version,
+        string $stagingPath,
+    ): ValidationResult {
+        $content = $this->validator->validateContentFile(new FileValidationInput(
+            localPath: $stagingPath,
             declaredSizeBytes: $session->declaredSizeBytes,
             declaredChecksum: $session->declaredChecksum,
             declaredContentType: null,
@@ -188,8 +231,7 @@ final class ProcessUploadSession
             throw AssetRejected::atContentValidation($content->violations);
         }
 
-        // ---- validated -> ready: promote to the FINAL immutable key --------
-        return $this->promote($session, $version, $content, $actor->correlationId);
+        return $content;
     }
 
     /**

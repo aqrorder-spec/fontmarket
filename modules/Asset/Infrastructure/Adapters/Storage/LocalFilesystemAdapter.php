@@ -130,6 +130,68 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
         return $path;
     }
 
+    /**
+     * S3-M03 STREAMING read (AST-S3-05): copy the object's bytes into the
+     * caller-owned writable destination in bounded 64KB chunks — the
+     * object never becomes a whole-body PHP string on this lane either.
+     * A missing object fails closed (the localReadablePath contract);
+     * the optional in-flight cap aborts mid-copy with the typed
+     * StorageSizeCapExceededException.
+     *
+     * @param resource $destination caller-owned writable stream
+     */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        $path = $this->absolutePathOf($objectKey);
+
+        if (! is_file($path)) {
+            throw StorageAdapterException::missingObject($objectKey);
+        }
+
+        $source = @fopen($path, 'rb');
+
+        if ($source === false) {
+            throw StorageAdapterException::readFailed($objectKey, 'unreadable file');
+        }
+
+        $copied = 0;
+
+        try {
+            while (true) {
+                $chunk = fread($source, 65536);
+
+                if ($chunk === false) {
+                    throw StorageAdapterException::readFailed($objectKey, 'stream read failed');
+                }
+
+                if ($chunk === '') {
+                    break; // normal EOF
+                }
+
+                $copied += strlen($chunk);
+
+                if ($maxBytes !== null && $copied > $maxBytes) {
+                    throw StorageSizeCapExceededException::sizeCapExceeded($objectKey, $maxBytes);
+                }
+
+                $sent = 0;
+                $len  = strlen($chunk);
+
+                while ($sent < $len) {
+                    $written = @fwrite($destination, substr($chunk, $sent));
+
+                    if ($written === false || $written === 0) {
+                        throw StorageAdapterException::readFailed($objectKey, 'destination stream refused the bytes');
+                    }
+
+                    $sent += $written;
+                }
+            }
+        } finally {
+            fclose($source);
+        }
+    }
+
     public function releaseLocalPath(string $path): void
     {
         // AST-DC-04: the local adapter's readable path IS the live object —

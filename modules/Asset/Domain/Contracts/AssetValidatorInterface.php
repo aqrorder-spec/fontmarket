@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Modules\Asset\Domain\Contracts;
 
+use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ValidationInput;
 use Modules\Asset\Domain\ValueObjects\ValidationResult;
 
@@ -38,4 +39,17 @@ interface AssetValidatorInterface
      * the FINAL object key minted at promotion (STR-002).
      */
     public function validateContent(ValidationInput $input): ValidationResult;
+
+    /**
+     * S3-M03 PATH lanes (AST-S3-05/06): the SAME staged gates measured
+     * from the object's LOCAL FILE instead of an in-memory string —
+     * filesize() stats, hash_file() streams the checksum, a bounded
+     * prefix probe reads the magic bytes. The verdict semantics,
+     * violation strings, and pass facts are IDENTICAL to the bytes
+     * lanes by construction (one shared comparison core).
+     */
+    public function checkTransportFile(FileValidationInput $input): ValidationResult;
+
+    /** S3-M03 PATH lane of validateContent() — see checkTransportFile()'s contract. */
+    public function validateContentFile(FileValidationInput $input): ValidationResult;
 }

@@ -55,8 +55,11 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
 {
     private const KEY_PATTERN = '#^[a-z0-9-]+/[0-9A-Za-z]{22}\.[a-z0-9]{1,8}$#';
 
-    /** Temp-file prefix for localReadablePath() materializations (AST-DC-04 release guard). */
-    private const TEMP_PREFIX = 'fm-s3-';
+    /** Temp-file prefix for localReadablePath() materializations (AST-DC-04 release guard; TemporaryWorkspace::TEMP_FILE_PREFIX is the single source). */
+    private const TEMP_PREFIX = TemporaryWorkspace::TEMP_FILE_PREFIX;
+
+    /** S3-M03: the bounded per-process materialization workspace (concurrency budget + byte bound + crash sweep). */
+    private readonly TemporaryWorkspace $workspace;
 
     private const DEFAULT_ENDPOINT_REGION_PREFIX = 's3.';
 
@@ -70,7 +73,10 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
         private readonly string $endpointHost = '',
         private readonly bool $pathStyle = false,
         private readonly bool $useHttps = true,
+        ?TemporaryWorkspace $workspace = null,
     ) {
+        $this->workspace = $workspace ?? new TemporaryWorkspace();
+
         if ($this->bucket === '' || $this->region === '') {
             throw StorageAdapterException::configurationMissing(
                 'asset.s3.bucket / asset.s3.region are mandatory for the S3 adapter',
@@ -164,6 +170,48 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
         return $response->body;
     }
 
+    /**
+     * S3-M03 STREAMING read (AST-S3-05): the object's bytes flow into
+     * the caller-owned writable destination through the transport's
+     * streaming seam — no whole-body PHP string ever exists. Missing
+     * objects fail closed (the localReadablePath contract); the optional
+     * in-flight cap aborts over-large transfers with the typed
+     * StorageSizeCapExceededException.
+     *
+     * @param resource $destination caller-owned writable stream
+     */
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        $this->assertWellFormedKey($objectKey);
+
+        try {
+            $response = $this->transport->sendToStream(
+                'GET',
+                $this->uriOf($objectKey),
+                [
+                    'host' => $this->hostHeader(),
+                ],
+                '',
+                $destination,
+                $maxBytes,
+            );
+        } catch (S3TransportFailure $failure) {
+            if ($failure->isSizeCap()) {
+                throw StorageSizeCapExceededException::sizeCapExceeded($objectKey, (int) $maxBytes);
+            }
+
+            throw StorageAdapterException::transportFailure($failure->getMessage());
+        }
+
+        if ($response->status === 404) {
+            throw StorageAdapterException::missingObject($objectKey);
+        }
+
+        if (! $response->ok()) {
+            throw StorageAdapterException::readFailed($objectKey, 'S3 answered HTTP ' . $response->status);
+        }
+    }
+
     public function exists(string $objectKey): bool
     {
         $this->assertWellFormedKey($objectKey);
@@ -221,21 +269,67 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
 
     public function localReadablePath(string $objectKey): string
     {
-        // Remote adapter contract: materialize the bytes as a local temp
-        // file; cleanup is the caller's (interface docblock).
-        $bytes = $this->get($objectKey);
-
-        if ($bytes === null) {
-            throw StorageAdapterException::missingObject($objectKey);
-        }
+        // S3-M03 (AST-S3-05): the bounded, HEAD-first, STREAMED
+        // materialization — the baseline's whole-body get() ->
+        // tempnam -> file_put_contents carried TWO full in-memory copies
+        // before any consumer ever ran. Now: the size gate resolves via
+        // the AST-DC-06 HEAD seam BEFORE a single byte transfers; the
+        // bytes stream into the temp file through the transport's
+        // streaming seam (the response body never becomes a PHP string);
+        // a failed transfer leaves no residue; the concurrency budget
+        // fails closed before ANY network I/O when the workspace is
+        // exhausted.
+        $this->assertWellFormedKey($objectKey);
 
         $path = tempnam(sys_get_temp_dir(), self::TEMP_PREFIX);
 
-        if ($path === false || file_put_contents($path, $bytes) === false) {
+        if ($path === false) {
             throw StorageAdapterException::readFailed($objectKey, 'could not materialize a local temp file');
         }
 
-        return (string) $path;
+        try {
+            $this->workspace->register($path);
+        } catch (StorageAdapterException $budget) {
+            @unlink($path);
+
+            throw $budget;
+        }
+
+        try {
+            $size = $this->sizeBytes($objectKey);
+
+            if ($size === null) {
+                throw StorageAdapterException::missingObject($objectKey);
+            }
+
+            $bound = $this->workspace->maxFileBytes();
+
+            if ($size > $bound) {
+                // The pre-download refusal: ZERO bytes transferred.
+                throw StorageSizeCapExceededException::sizeCapExceeded($objectKey, $bound);
+            }
+
+            $handle = @fopen($path, 'wb');
+
+            if ($handle === false) {
+                throw StorageAdapterException::readFailed($objectKey, 'could not open the local temp file');
+            }
+
+            try {
+                $this->readToStream($objectKey, $handle, $bound);
+            } finally {
+                fclose($handle);
+            }
+
+            return $path;
+        } catch (\Throwable $failure) {
+            // finally-cleanup: an aborted/failed materialization leaves
+            // NO fm-s3-* residue, and the budget slot goes back.
+            $this->workspace->unregister($path);
+            @unlink($path);
+
+            throw $failure;
+        }
     }
 
     public function releaseLocalPath(string $path): void
@@ -255,6 +349,9 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
         }
 
         @unlink($path);
+
+        // S3-M03: the budget slot goes back with the file.
+        $this->workspace->unregister($path);
     }
 
     public function sizeBytes(string $objectKey): ?int

@@ -16,6 +16,8 @@ use Modules\Delivery\Domain\Exceptions\DownloadNotAuthorized;
 use Modules\Delivery\Domain\Exceptions\GrantExpired;
 use Modules\Delivery\Domain\Exceptions\GrantNotFound;
 use Modules\Delivery\Infrastructure\AssetServicesProvider;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterException;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageSizeCapExceededException;
 use Throwable;
 
 /**
@@ -120,16 +122,43 @@ final class DownloadsController extends Controller
             return $this->renderError('This file exceeds the proxied delivery size guard.');
         }
 
-        $bytes = $storage->get($redeemed->objectKey);
+        // S3-M03 (AST-S3-05): the read STREAMS through the capped seam into
+        // a bounded php://temp buffer — the object never becomes an
+        // unbounded whole-body string. When sizeBytes() was INDETERMINATE
+        // (null) and the object proves oversized, the in-flight cap aborts
+        // the transfer (the typed StorageSizeCapExceededException below)
+        // with the SAME guard refusal as the pre-read guard — the worker
+        // never holds more than PROXIED_MAX_BYTES (the old post-read
+        // strlen defense fired only AFTER an unbounded read).
+        $handle = @fopen('php://temp/maxmemory:' . DeliveryRules::PROXIED_MAX_BYTES, 'wb+');
 
-        if ($bytes === null || $bytes === '') {
+        if ($handle === false) {
+            return $this->renderError('The purchased file could not be read from storage.', 404);
+        }
+
+        try {
+            $storage->readToStream($redeemed->objectKey, $handle, DeliveryRules::PROXIED_MAX_BYTES);
+
+            rewind($handle);
+            $bytes = (string) stream_get_contents($handle);
+        } catch (StorageSizeCapExceededException) {
+            return $this->renderError('This file exceeds the proxied delivery size guard.');
+        } catch (StorageAdapterException) {
+            return $this->renderError('The purchased file could not be read from storage.', 404);
+        } finally {
+            if (is_resource($handle)) {
+                @fclose($handle);
+            }
+        }
+
+        if ($bytes === '') {
             return $this->renderError('The purchased file could not be read from storage.', 404);
         }
 
         if (strlen($bytes) > DeliveryRules::PROXIED_MAX_BYTES) {
-            // Defense-in-depth: the pre-read guard above is the primary
-            // check; this keeps refusing even if sizeBytes() was
-            // indeterminate (null) and the read did happen.
+            // Defense-in-depth (retained): the in-flight cap makes this
+            // unreachable by construction; it stays as the belt-and-braces
+            // refusal, never removed silently.
             return $this->renderError('This file exceeds the proxied delivery size guard.');
         }
 

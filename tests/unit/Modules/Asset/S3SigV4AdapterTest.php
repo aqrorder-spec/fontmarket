@@ -372,6 +372,10 @@ final class S3SigV4AdapterTest extends TestCase
 
     public function testLocalReadablePathMaterializesBytesToATempFile(): void
     {
+        // S3-M03 contract: the materialization is HEAD-first (the bounded
+        // size gate resolves BEFORE any byte transfers) then STREAMED —
+        // the temp file holds the streamed bytes, never a PHP body string.
+        $this->transport->queueResponse(200, '', ['content-length' => '18']);
         $this->transport->queueResponse(200, 'materialized-bytes');
 
         $path = $this->adapter->localReadablePath('assets/2Nn7wZscZ4kxJ2CcBMV3JK.zip');
@@ -388,6 +392,7 @@ final class S3SigV4AdapterTest extends TestCase
 
     public function testReleaseLocalPathDeletesExactlyTheTempFileTheAdapterMaterialized(): void
     {
+        $this->transport->queueResponse(200, '', ['content-length' => '13']);
         $this->transport->queueResponse(200, 'bytes-to-scan');
 
         $path = $this->adapter->localReadablePath('quarantine/2Nn7wZscZ4kxJ2CcBMV3JK.zip');

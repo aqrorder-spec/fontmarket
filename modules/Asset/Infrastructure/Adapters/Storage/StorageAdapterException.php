@@ -57,3 +57,30 @@ class StorageAdapterException extends RuntimeException
         return new self(sprintf('Storage transport failure: %s.', $reason));
     }
 }
+
+    /**
+     * S3-M03: the typed size-cap refusal (see StorageSizeCapExceededException).
+     * Used BOTH pre-download (the bounded materialization's HEAD-first
+     * guard) and in-flight (readToStream()'s aborting byte cap).
+     */
+    public static function sizeCapExceeded(string $objectKey, int $capBytes): StorageSizeCapExceededException
+    {
+        return new StorageSizeCapExceededException(sprintf(
+            'Object "%s" exceeds the %d bytes cap — the transfer is refused (S3-M03 bounded streaming).',
+            $objectKey,
+            $capBytes,
+        ));
+    }
+
+    /**
+     * S3-M03: the per-process bounded workspace's concurrency refusal —
+     * a caller that never releases materialized temp files cannot leak
+     * an unbounded number of them; the budget fails closed.
+     */
+    public static function materializationLimit(int $maxConcurrentFiles): self
+    {
+        return new self(sprintf(
+            'The materialization concurrency budget is exhausted: %d file(s) are outstanding — release one before materializing again (S3-M03).',
+            $maxConcurrentFiles,
+        ));
+    }

@@ -30,6 +30,10 @@ class Tasks extends BaseTasks
         // upload sessions are purged WITH their staged bytes.
         $scheduler->command('asset:purge-sessions')->hourly();
 
+        // S3-M03 (AST-S3-05) crash recovery: stale fm-s3-* materializations
+        // left by workers killed mid-download are swept hourly.
+        $scheduler->command('asset:sweep-temp-files')->hourly();
+
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 

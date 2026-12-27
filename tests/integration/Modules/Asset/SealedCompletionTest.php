@@ -362,6 +362,11 @@ final class CountingStorage implements StorageAdapterInterface
         return $this->inner->localReadablePath($objectKey);
     }
 
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        $this->inner->readToStream($objectKey, $destination, $maxBytes);
+    }
+
     public function releaseLocalPath(string $path): void
     {
         $this->inner->releaseLocalPath($path);
