@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Modules\Asset;
 
 use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\FeatureTestTrait;
 use Modules\Asset\Domain\Entities\AssetPreviewDerivative;
 use Modules\Asset\Domain\Enums\PreviewDerivativeStatus;
 use Modules\Asset\Infrastructure\Models\AssetPreviewDerivativesModel;
@@ -27,6 +28,7 @@ use Tests\Support\TestCase;
  */
 final class PreviewDeliveryTest extends TestCase
 {
+    use FeatureTestTrait;
     use DatabaseTestTrait;
 
     protected $migrate     = false;
