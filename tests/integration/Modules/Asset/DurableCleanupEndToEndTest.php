@@ -169,23 +169,43 @@ final class DurableCleanupEndToEndTest extends TestCase
     {
         CountingStorageAdapter::reset();
 
-        $this->jobs->enqueueIfAbsent('object-delete', 'private-master/0123456789abcdefghijC1.woff2', 'boom');
-        $this->jobs->enqueueIfAbsent('object-delete', 'private-master/0123456789abcdefghijC2.woff2', 'boom');
+        $job1 = $this->jobs->enqueueIfAbsent('object-delete', 'private-master/0123456789abcdefghijC1.woff2', 'boom');
+        $job2 = $this->jobs->enqueueIfAbsent('object-delete', 'private-master/0123456789abcdefghijC2.woff2', 'boom');
 
         $storage = new CountingStorageAdapter();
 
+        // PHASE 1 — the claim race on the SAME row (the pre-claim overlap
+        // two workers see): the CAS admits exactly ONE owner; the loser
+        // gets null and MUST skip the row (never a double delete).
+        $repoA = $this->jobsRepository();
+        $repoB = $this->jobsRepository();
+
+        $wonByA = $repoA->claim((int) $job1->id);
+        self::assertNotNull($wonByA, 'Worker A wins the row-1 claim.');
+        self::assertSame(CleanupJobStatus::CLAIMED, $wonByA->status, 'The row moves to the leased state.');
+        self::assertNull($repoB->claim((int) $job1->id), 'Worker B loses the row-1 claim — it can never process the row A holds.');
+
+        // The claimed row stays invisible to other workers while the
+        // lease lives (the recovery seam below releases it).
+        self::assertNotContains($job1->id, array_map(static fn ($row) => $row->id, $repoB->findDueBatch(10)), 'A leased row is invisible to the other worker.');
+
+        // Release phase-1's claim through the lease-expiry path.
+        db()->table('asset_cleanup_jobs')->where('id', $job1->id)->update(['next_attempt_at' => '2000-01-01 00:00:00']);
+
+        // PHASE 2 — two sequential workers over the same ledger: every
+        // row is closed exactly once, exactly one delete per row.
         $workerA = new ProcessCleanupJobs($this->jobsRepository(), $storage, new SpyAuditWriter(), new FixedClock());
         $workerB = new ProcessCleanupJobs($this->jobsRepository(), $storage, new SpyAuditWriter(), new FixedClock());
 
         $summaryA = $workerA->process(10);
         $summaryB = $workerB->process(10);
 
-        self::assertSame(2, $summaryA['done'] + $summaryB['done'], 'Each row is closed EXACTLY once across the workers.');
-        self::assertSame(2, $summaryA['contended'] + $summaryB['contended'], 'Each row is contended exactly once (the loser skips).');
+        self::assertSame(2, $summaryA['done'], 'Worker A closes both rows.');
+        self::assertSame(0, $summaryB['processed'], 'Worker B processes nothing — the closed rows are never re-selected.');
         self::assertSame(2, CountingStorageAdapter::callsOf('delete'), 'Exactly ONE delete per row — never a double delete.');
 
         $stats = $this->jobs->countByStatus();
-        self::assertSame(2, $stats[CleanupJobStatus::DONE->value] ?? 0, 'The operator sees both rows done.');
+        self::assertSame(2, $stats[CleanupJobStatus::DONE->value] ?? 0, 'The operator sees both rows done (never a double close).');
     }
 
     public function testAClaimedRowIsInvisibleToOtherWorkersUntilTheLeaseExpires(): void
@@ -342,7 +362,7 @@ final class DurableCleanupEndToEndTest extends TestCase
     {
         // A READY version row whose object is missing: the reconciliation
         // alerts — never deletes the ready row, never mutates it.
-        $versionId = $this->readyVersionRow('private-master/0123456789abcdefghiQA.woff2');
+        $versionId = $this->readyVersionRow('private-master/0123456789abcdefghijQA.woff2');
 
         $audit  = new SpyAuditWriter();
         $reconciler = new ReconcileReadyReferences(
@@ -410,6 +430,10 @@ final class DurableCleanupEndToEndTest extends TestCase
         file_put_contents($tempPath, self::SFNT_BYTES);
         $complete->handle($this->actor(), (int) $session->id, $tempPath);
         @unlink($tempPath);
+
+        // Re-read the session: the initiate-time snapshot predates the
+        // completion (its version id is still null).
+        $session = $sessions->findById((int) $session->id) ?? $session;
 
         $version = $versions->findById((int) $session->versionId);
         $stagingKey = $version->objectKey->value;
