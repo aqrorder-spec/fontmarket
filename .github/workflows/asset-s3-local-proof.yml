@@ -1,0 +1,138 @@
+name: Asset S3 local proof (S3-M10)
+
+# S3-M10 (work order §5, the final S3 milestone): the LOCAL S3-compatible
+# integration proof with FAKE credentials. The venue is the pure-PHP
+# reference server (tests/_support/Asset/S3/local-s3-reference-server.php)
+# that INDEPENDENTLY verifies the AWS SigV4 signatures — the real
+# S3SigV4Adapter over the real cURL transport on the loopback wire.
+#
+# The REAL-MinIO live matrix is NOT claimed here: it is registry-blocked
+# exactly as HARN-09 (REGISTRY_ACCESS: denied for the pinned quay.io
+# images) and remains the owner-side register item (audit §7 PG-S3-06).
+# Production-only surfaces (IAM/BPA, real CDN/CORS, Cloudflare origin
+# rules) stay production-gap register items — never falsely passed.
+#
+# Evidence (work order: "record service version, environment, command,
+# result, artifacts"): build/s3-local-proof/ — the runtime manifest
+# (PHP version, server identity + version, endpoint, OS), the proof log,
+# the regression log, the manifest — uploaded always, fail-closed.
+#
+# Triggers: the storage seam or the proof files change, or manual
+# dispatch (re-run the proof on demand; the register never goes stale).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/Asset/Infrastructure/Adapters/Storage/**'
+      - 'tests/_support/Asset/S3/**'
+      - 'tests/integration/Modules/Asset/LocalS3ProofTest.php'
+      - '.github/workflows/asset-s3-local-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-proof:
+    name: Local S3-compatible proof + regression suite
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: fontmarket_ci
+        ports:
+          - '3306:3306'
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, sqlite3, pdo_sqlite, curl
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: "Write app .env (the CI test posture; development so boots render verbose)"
+        run: |
+          printf 'CI_ENVIRONMENT=development\n' > .env
+          printf 'database.default.hostname=127.0.0.1\n' >> .env
+          printf 'database.default.database=fontmarket_ci\n' >> .env
+          printf 'database.default.username=root\n' >> .env
+          printf 'database.default.password=root\n' >> .env
+
+      - name: "Record environment + service versions"
+        run: |
+          mkdir -p build/s3-local-proof
+          {
+            echo "php: $(php -r 'echo PHP_VERSION;')"
+            echo "php_sapi: $(php -r 'echo PHP_SAPI;')"
+            echo "php_extensions: $(php -m | tr '\n' ',')"
+            echo "os: $(uname -srmo)"
+            echo "curl: $(curl --version | head -1)"
+          } | tee build/s3-local-proof/environment.txt
+
+      - name: "The local S3-compatible proof suite (S3-M10)"
+        run: |
+          set +e
+          php vendor/bin/phpunit --filter LocalS3ProofTest 2>&1 | tee build/s3-local-proof/proof.log
+          PROOF_STATUS=${PIPESTATUS[0]}
+          echo "PROOF_STATUS=$PROOF_STATUS" >> "$GITHUB_ENV"
+          set -e
+
+      - name: "Asset/Delivery + HARN-01..08 regression suite (the full Tests suite)"
+        run: |
+          set +e
+          php vendor/bin/phpunit --testsuite Tests 2>&1 | tee build/s3-local-proof/regression-tests.log
+          REGRESSION_STATUS=${PIPESTATUS[0]}
+          echo "REGRESSION_STATUS=$REGRESSION_STATUS" >> "$GITHUB_ENV"
+          set -e
+
+      - name: "Build the machine-readable evidence manifest (fail-closed after evidence)"
+        run: |
+          php -r '
+          $proof = (int) getenv("PROOF_STATUS");
+          $regression = (int) getenv("REGRESSION_STATUS");
+          $manifest = [
+              "batch" => "ASSET-S3-K (S3-M10 local S3 integration proof)",
+              "generated_at" => gmdate("c"),
+              "venue" => "LocalS3ReferenceServer (pure-PHP, SigV4-verifying; the real-MinIO matrix stays the HARN-09/PG-S3-06 owner lane)",
+              "credentials" => "fake (fontmarket-proof-*; no production credential requested or used)",
+              "commands" => [
+                  "php vendor/bin/phpunit --filter LocalS3ProofTest" => $proof,
+                  "php vendor/bin/phpunit --testsuite Tests" => $regression,
+              ],
+              "artifacts" => [
+                  "environment.txt", "proof.log", "regression-tests.log", "runtime.json",
+              ],
+              "production_gap_register" => "docs/audit/ASSET-S3/ASSET-S3-AUDIT.md §7 (PG-S3-01..10, all PENDING_PRODUCTION_VERIFICATION)",
+          ];
+          file_put_contents("build/s3-local-proof/manifest.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+          if ($proof !== 0 || $regression !== 0) {
+              fwrite(STDERR, "S3-M10 PROOF FAILED: proof={$proof} regression={$regression}\n");
+              exit(1);
+          }
+          '
+
+      - name: "Summary"
+        run: |
+          echo "### S3-M10 local proof" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Proof suite: ${PROOF_STATUS}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Regression suite: ${REGRESSION_STATUS}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Venue: LocalS3ReferenceServer (fake credentials; the real-MinIO matrix stays the HARN-09 owner lane, PG-S3-06)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Upload the evidence pack (always-on, fail-closed)"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-local-proof-evidence
+          path: build/s3-local-proof/
+          if-no-files-found: error
