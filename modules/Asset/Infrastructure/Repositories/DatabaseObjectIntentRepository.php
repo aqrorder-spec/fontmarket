@@ -49,9 +49,17 @@ final class DatabaseObjectIntentRepository implements ObjectIntentRepositoryInte
                 'created_at'         => $this->clock->nowString(),
                 'updated_at'         => $this->clock->nowString(),
             ], true);
-        } catch (\Throwable) {
+        } catch (\Throwable $insertFailure) {
             // The unique raced us: another worker recorded the same
             // (kind, key) — idempotent by contract, return the winner.
+            // The re-read failure (when it happens) carries the SWALLOWED
+            // insert failure's message — never a silent ledger hole.
+            return $this->findFor($intentKind, $objectKey)
+                ?? throw new \RuntimeException(
+                    'Recorded object intent could not be re-read after the insert failure: ' . $insertFailure->getMessage(),
+                    0,
+                    $insertFailure,
+                );
         }
 
         return $this->findFor($intentKind, $objectKey)

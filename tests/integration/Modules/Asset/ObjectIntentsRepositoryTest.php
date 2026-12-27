@@ -151,13 +151,21 @@ final class ObjectIntentsRepositoryTest extends TestCase
         self::assertSame([], $this->repository->findPendingBeyond('2026-12-18 09:00:00', 10), 'A moved row is never re-selected as a candidate.');
         self::assertCount(1, $this->repository->findCleanupPending(10), 'The sweep selection sees the moved row.');
 
-        // The quiet markers: markReferenced/markDone drive the same row.
+        // The quiet marker semantics: markReferenced moves a PENDING row.
+        $this->repository->record('preview-derivative', 'derived/0123456789abcdefghijR7.woff2', 2);
+        $this->repository->markReferenced('preview-derivative', 'derived/0123456789abcdefghijR7.woff2');
+        self::assertSame(ObjectIntentState::REFERENCED, $this->repository->findFor('preview-derivative', 'derived/0123456789abcdefghijR7.woff2')->state);
+
+        // A cleanup_pending row does NOT move on markReferenced (the
+        // delete race between the reconciler and the processor is the
+        // PROCESSOR's pre-delete re-check lane, never a ledger rewrite) —
+        // but markDone closes it.
         $this->repository->markReferenced('sealed-final', 'private-master/0123456789abcdefghijR5.woff2');
-        self::assertSame(ObjectIntentState::REFERENCED, $this->repository->findFor('sealed-final', 'private-master/0123456789abcdefghijR5.woff2')->state);
-        self::assertCount(0, $this->repository->findCleanupPending(10));
+        self::assertSame(ObjectIntentState::CLEANUP_PENDING, $this->repository->findFor('sealed-final', 'private-master/0123456789abcdefghijR5.woff2')->state);
 
         $this->repository->markDone('sealed-final', 'private-master/0123456789abcdefghijR5.woff2');
         self::assertSame(ObjectIntentState::DONE, $this->repository->findFor('sealed-final', 'private-master/0123456789abcdefghijR5.woff2')->state);
+        self::assertSame([], $this->repository->findCleanupPending(10), 'A closed row is never re-selected by the sweep.');
     }
 
     public function testTheBoundedSelection(): void

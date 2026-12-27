@@ -38,9 +38,15 @@ final class AssetObjectIntentsModel extends Model
         'updated_at',
     ];
 
-    /** @var array<string, string> */
+    /**
+     * @var array<string, string>
+     */
     protected array $casts = [
         'attempts'            => 'integer',
-        'expected_version_id' => 'integer',
+        // '?integer': the parent reference is NULLABLE — the CI4 strict
+        // DataCaster otherwise refuses a null value on insert (the
+        // S3-M12 CI-feedback round 1 exposure: the nullable-intent
+        // inserts died as swallowed InvalidArgumentExceptions).
+        'expected_version_id' => '?integer',
     ];
 }

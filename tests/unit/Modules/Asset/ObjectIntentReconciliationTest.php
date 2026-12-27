@@ -148,11 +148,11 @@ final class ObjectIntentReconciliationTest extends TestCase
 
     public function testPreviewObjectIsRecordedWhenDerivativeInsertFails(): void
     {
-        $versionId = $this->stageReadyVersion();
+        $versionId = $this->stageReadyVersion($storage = new LocalFilesystemAdapter($this->baseDir));
         $pipeline  = new GeneratePreviewDerivative(
             new FailingInsertDerivativeRepository(new FakePreviewDerivativeRepository()),
             $this->versions,
-            new LocalFilesystemAdapter($this->baseDir),
+            $storage,
             new FakeWoff2Toolchain('valid'),
             new PreviewPolicy(true),
             new BasicAssetValidator(),
@@ -373,6 +373,15 @@ final class ObjectIntentReconciliationTest extends TestCase
         $this->versions->insert($ready);
     }
 
+    /** Stage the fixed READY master (bytes in the storage) for the preview pipeline lanes. */
+    private function stageReadyVersion(LocalFilesystemAdapter $storage): int
+    {
+        $this->stageReadyVersionAt(self::MASTER_KEY);
+        $storage->put(self::MASTER_KEY, self::MASTER_BYTES, 'font/otf');
+
+        return 1; // the staged version's id (the fake assigns 1)
+    }
+
     /** Stage a GENERATED derivative row at the given key (the reference oracle's derivative side). */
     private function stageGeneratedDerivativeAt(string $key): void
     {
@@ -429,8 +438,8 @@ final class PromotionConflictingVersions implements \Modules\Asset\Domain\Contra
 
     public function updateWhenStatus(int $id, \Modules\Asset\Domain\Enums\UploadStatus $expected, AssetVersion $next): bool
     {
-        if ($expected === \Modules\Asset\Domain\Enums\UploadStatus::READY) {
-            return false; // the CAS conflict: the ready transaction rolls back
+        if ($next->status === \Modules\Asset\Domain\Enums\UploadStatus::READY) {
+            return false; // the CAS conflict at the promotion: the ready transaction rolls back
         }
 
         return $this->inner->updateWhenStatus($id, $expected, $next);
