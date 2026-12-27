@@ -129,11 +129,14 @@ final class LocalS3ProofTest extends TestCase
         self::assertSame(200, $put['status'], 'The presigned PUT lands over real HTTP.');
         self::assertSame($bytes, $this->adapter->get($key), 'The presigned-PUT object is readable through header auth (the cross-auth-style round trip).');
 
-        // The tamper lane: a corrupted signature is REJECTED by the server
-        // (403) — the tamper evidence on the real wire.
-        $tampered = preg_replace('/X-Amz-Signature=([0-9a-f])/', 'X-Amz-Signature=0', $capability['url'], 1);
-
-        self::assertNotSame($capability['url'], $tampered);
+        // The tamper lane: a deterministically-flipped signature is
+        // REJECTED by the server (403) — the tamper evidence on the wire.
+        $tampered = (string) preg_replace_callback(
+            '/X-Amz-Signature=([0-9a-f])/',
+            static fn (array $match): string => 'X-Amz-Signature=' . ($match[1] === '0' ? '1' : '0'),
+            $capability['url'],
+            1,
+        );
         $refused = self::rawFetch($tampered, 'PUT', $bytes, ['Content-Type: font/otf']);
         self::assertSame(403, $refused['status'], 'The corrupted presigned signature is refused.');
     }
@@ -212,9 +215,9 @@ final class LocalS3ProofTest extends TestCase
 
     public function testTheEvidenceManifestIsWritten(): void
     {
-        self::$server->writeEvidence(dirname(__DIR__, 3) . '/build/s3-local-proof/runtime.json');
+        $path = dirname(__DIR__, 4) . '/build/s3-local-proof/runtime.json';
 
-        $path = dirname(__DIR__, 3) . '/build/s3-local-proof/runtime.json';
+        self::$server->writeEvidence($path);
 
         self::assertFileExists($path, 'The runtime evidence manifest is written.');
 
