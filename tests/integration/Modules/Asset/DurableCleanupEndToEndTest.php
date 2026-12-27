@@ -306,7 +306,7 @@ final class DurableCleanupEndToEndTest extends TestCase
         // The capture lane with an UNAVAILABLE ledger: the promotion
         // stands, nothing is deleted beyond the failed attempt itself,
         // and the quiet capture never endangers the master path.
-        $machine = $this->machineAtValidated();
+        [$machine] = $this->machineAtValidated();
         $session = $machine['session'];
 
         $unavailable = new ThrowingCleanupRepository();
