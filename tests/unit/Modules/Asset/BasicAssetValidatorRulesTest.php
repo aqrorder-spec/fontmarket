@@ -21,9 +21,9 @@ final class BasicAssetValidatorRulesTest extends TestCase
     private BasicAssetValidator $validator;
 
     /** Real sfnt (OTF/TTF) magic bytes + a real zip/PNG/png header set below. */
-    private const SFNT_BYTES = "\x00\x01\x00\x00\x00\x0f\xfc\x90fork";
+    private const SFNT_BYTES = "\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00head\x00\x00\x00\x00\x00\x00\x00\x1C\x00\x00\x004HeadTableDataForTheMinimalSfntFontFixturePayloadXXXX"; // S3-M05: a real minimal structure (header + directory + table) - the deep content gate parses it.
 
-    private const ZIP_BYTES = "PK\x03\x04\x14\x00\x00\x00\x08\x00";
+    private const ZIP_BYTES = "PK\x03\x04\x0A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x86\xA6\x106\x05\x00\x00\x00\x05\x00\x00\x00\x0A\x00\x00\x00readme.txthelloPK\x01\x02\x1E\x03\x0A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x86\xA6\x106\x05\x00\x00\x00\x05\x00\x00\x00\x0A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xA4\x81\x00\x00\x00\x00readme.txtPK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x008\x00\x00\x00-\x00\x00\x00\x00\x00"; // S3-M05: a real minimal structure (header + directory + table) - the deep content gate parses it.
 
     private const PNG_BYTES = "\x89PNG\r\n\x1a\n\x00\x00\x00\x00IHDR";
 
@@ -145,7 +145,7 @@ final class BasicAssetValidatorRulesTest extends TestCase
      */
     public function testContentGateAcceptsCffOutlinesOtf(): void
     {
-        $cffOtf = "OTTO\x00\x0f\xfc\x90\x00\x00\x00\x00typ1";
+        $cffOtf = "OTTO\x00\x01\x00\x10\x00\x00\x00\x00head\x00\x00\x00\x00\x00\x00\x00\x1C\x00\x00\x004HeadTableDataForTheMinimalSfntFontFixturePayloadXXXX"; // S3-M05: a real minimal structure (header + directory + table) - the deep content gate parses it.
 
         foreach ([self::SFNT_BYTES, $cffOtf] as $bytes) {
             $result = $this->validator->validateContent(new ValidationInput(

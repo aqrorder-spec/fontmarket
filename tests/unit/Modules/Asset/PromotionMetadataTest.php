@@ -48,7 +48,7 @@ use Tests\Support\TestCase;
 final class PromotionMetadataTest extends TestCase
 {
     /** WOFF2 signature (AssetRules::FORMATS 'woff2' => magic 774F3232) + payload. */
-    private const WOFF2_BYTES = "\x77\x4F\x32\x32woff2-master-payload-for-the-promotion-metadata-lane";
+    private const WOFF2_BYTES = "wOF2\x00\x00\x00\x01\x00\x00\x00@\x00\x00\x00\x10\x00\x01\x00\x00\x00\x00\x00P\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00head\x00\x00\x00\x00\x00\x00\x004\x00\x00\x004"; // S3-M05: a real minimal structure (header + directory + table) - the deep content gate parses it.
 
     private S3FakeTransport $transport;
 

@@ -40,7 +40,7 @@ use Tests\Support\TestCase;
  */
 final class UploadLifecycleWithFakesTest extends TestCase
 {
-    private const SFNT_BYTES = "\x00\x01\x00\x00\x00\x0f\xfc\x90fork";
+    private const SFNT_BYTES = "\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00head\x00\x00\x00\x00\x00\x00\x00\x1C\x00\x00\x004HeadTableDataForTheMinimalSfntFontFixturePayloadXXXX"; // S3-M05: a real minimal structure (header + directory + table) - the deep content gate parses it.
 
     private FakeUploadSessionRepository $sessions;
 
