@@ -10,6 +10,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Permissions;
 use Common\Identity\OpaqueId;
 use Common\Time\Clock;
+use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetUploadSession;
 use Modules\Asset\Domain\Enums\AssetVisibility;

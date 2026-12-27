@@ -44,10 +44,10 @@ final class PreviewDeliveryTest extends TestCase
         . "\x00\x00\x00\x50\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
         . "head\x00\x00\x00\x00\x00\x00\x00\x34\x00\x00\x00\x34";
 
-    private const APPROVED_ID = 'aabbccddeeffgghhiijjkkl';
-    private const UNAVAILABLE_ID = 'mmnnooppqqrrssttuuvvwwx';
-    private const DISABLED_ID = 'yzzxaabbccddeeffgghhiijj';
-    private const MASTER_SHAPED_ID = '0123456789abcdefghijkM';
+    private const APPROVED_ID = 'aabbccddeeffgghhiijjkk';
+    private const UNAVAILABLE_ID = 'mmnnooppqqrrssttuuvvwx';
+    private const DISABLED_ID = 'yzzxaabbccddeeffgghhiij';
+    private const MASTER_SHAPED_ID = '0123456789abcdefghijkk';
 
     protected function setUp(): void
     {
@@ -160,7 +160,7 @@ final class PreviewDeliveryTest extends TestCase
 
     public function testAnUnknownIdIsANotFound(): void
     {
-        $result = $this->get('preview/qqwwzzxyyxxxxxxxxxxxxxx.woff2');
+        $result = $this->get('preview/qqwwzzxyyxxxxxxxxxxxxx.woff2');
 
         $result->assertStatus(404);
     }
