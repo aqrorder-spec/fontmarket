@@ -1299,3 +1299,11 @@ Zero schema paths (PK/FK audit N/A; migrations:gate manifest + Schema Contract M
 - **A CAS guard must test the NEXT state, not the EXPECTED one:** `updateWhenStatus(id, $expected, $next)` — the expected is the row's CURRENT status; failing "when $expected === READY" never fires at the promotion (the expected there is VALIDATED). The promotion CAS is identified by `$next->status === READY`.
 - **A state marker must move only the state it owns:** markReferenced moving ONLY pending rows is a design decision (the reconciler->processor delete race belongs to the processor's pre-delete re-check, never to a ledger rewrite) — test the marker's own semantics, not the whole race in one lane.
 - **The final fakes are final:** repo test-support doubles are declared `final` by convention — compose DELEGATORS that implement the interface and forward, never subclasses.
+
+## 2026-12-28 — ASSET-S3 S3-M13 (the package hardening) memory
+
+- **AssetVersion::promoteKey accepts ONLY a quarantine-staging source key** — a fixture that stages a private-master key and then promotes dies as "Only a quarantined key can be promoted to a final root." Stage the quarantine key first, promote to the final key; non-ready variants keep the staging key.
+- **A containment helper must never mkdir the file's own basename** — iterate the PARENT chain only, or file_put_contents dies as "Is a directory".
+- **The ZIP spec's CRC-32 covers the UNCOMPRESSED data** — a deflate fixture that crc32()s the compressed bytes fails the extractor's (correct) verification. The M05 builder's stored-entry defaults (crc/uncompSize from the content) are right ONLY for method 0.
+- **A callback-shaped extraction contract makes the finally-cleanup structural** — the workspace lifetime equals the consumer call, so "always removed" is a language guarantee rather than a discipline.
+- **A timeout lane is proven with a REAL fake executable** (bash + sleep + SIGKILL) — observable process facts, not mocked shapes.
