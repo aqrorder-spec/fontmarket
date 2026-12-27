@@ -108,13 +108,16 @@ final class PreviewDeliveryTest extends TestCase
     {
         unset($_ENV['ASSET.PREVIEW_CORS_ORIGINS'], $_SERVER['ASSET.PREVIEW_CORS_ORIGINS']);
 
-        // The shared-storage object file is cleaned directly (the storage
-        // root itself is the CI writable area, never removed here).
-        @unlink(rtrim(WRITABLEPATH, '/') . '/uploads/assets/derived/' . self::APPROVED_ID . '.woff2');
-
+        // Rows FIRST (an unlink failure must never abort the table
+        // cleanup — a leaked ready version row poisons later lanes'
+        // first-row assertions on the shared SQLite lane).
         Table::clear('asset_preview_derivatives');
         Table::clear('asset_versions');
         Table::clear('assets');
+
+        // The shared-storage object file is cleaned directly (the storage
+        // root itself is the CI writable area, never removed here).
+        @unlink(rtrim(\WRITABLEPATH, '/') . '/uploads/assets/derived/' . self::APPROVED_ID . '.woff2');
 
         parent::tearDown();
     }

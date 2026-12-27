@@ -48,5 +48,5 @@ $routes->group('creator/assets', ['filter' => 'session', 'namespace' => 'Modules
 // CORS allowlist + the immutable cache policy live in
 // PreviewDeliveryPolicy (env-configured origins, deny-all default).
 $routes->group('preview', ['namespace' => 'Modules\Asset\Presentation'], static function (RouteCollection $routes): void {
-    $routes->get('(:alphanumeric).woff2', 'PreviewController::serve/$1', ['as' => 'asset-preview-woff2']);
+    $routes->get('(:alphanum).woff2', 'PreviewController::serve/$1', ['as' => 'asset-preview-woff2']);
 });
