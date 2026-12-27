@@ -82,10 +82,13 @@ final class UploadObjectHygieneTest extends TestCase
         $actor  = $this->actorContext(7, ['creator'], ['assets.upload']);
         $staged = $this->stageUploadedSession($actor);
 
-        // The remote script: scan materialization GET, validator GET, the
-        // promotion COPY (PUT), and the post-commit staging DELETE.
-        $this->transport->queueResponse(200, self::SFNT_BYTES); // scan temp
-        $this->transport->queueResponse(200, self::SFNT_BYTES); // validator read
+        // The remote script (the S3-M03 conversation): the HEAD-first
+        // bounded size gate, the ONE streamed materialization (the scanner
+        // AND the validator read the SAME local file — the second
+        // whole-body GET is gone), the promotion COPY (PUT), and the
+        // post-commit staging DELETE.
+        $this->transport->queueResponse(200, '', ['content-length' => (string) strlen(self::SFNT_BYTES)]); // HEAD: the size gate
+        $this->transport->queueResponse(200, self::SFNT_BYTES); // the ONE streamed materialization
         $this->transport->queueResponse(200, '');               // copy -> final
         $this->transport->queueResponse(204, '');               // staging delete
 
@@ -99,9 +102,16 @@ final class UploadObjectHygieneTest extends TestCase
             $this->transport->requests(),
         );
 
-        // PUT = completion staging; GET×2 = scan temp + validator read;
+        // PUT = completion staging; HEAD = the bounded size gate; GET = the
+        // ONE streamed materialization (scan + validator share it);
         // PUT = promotion copy; DELETE = post-commit staging cleanup.
-        self::assertSame(['PUT', 'GET', 'GET', 'PUT', 'DELETE'], $methods, 'The full remote conversation.');
+        self::assertSame(['PUT', 'HEAD', 'GET', 'PUT', 'DELETE'], $methods, 'The full remote conversation.');
+
+        // S3-M03: the single GET ran on the STREAMING transport lane — the
+        // old conversation's second whole-body GET (the validator read)
+        // no longer exists.
+        self::assertSame(1, $this->transport->streamCalls, 'Exactly ONE streamed materialization served the whole processing tail.');
+        self::assertTrue($this->transport->requests()[2]['streamed'], 'The materialization GET went through the streaming seam (AST-S3-05).');
 
         $deleteUrl = $this->transport->url($this->transport->callCount() - 1);
 
@@ -124,8 +134,8 @@ final class UploadObjectHygieneTest extends TestCase
         // final key — the failure path must delete that orphaned key.
         $scans = new NoPassedScanRepository();
 
-        $this->transport->queueResponse(200, self::SFNT_BYTES); // scan temp
-        $this->transport->queueResponse(200, self::SFNT_BYTES); // validator read
+        $this->transport->queueResponse(200, '', ['content-length' => (string) strlen(self::SFNT_BYTES)]); // HEAD: the size gate
+        $this->transport->queueResponse(200, self::SFNT_BYTES); // the ONE streamed materialization
         $this->transport->queueResponse(200, '');               // copy -> fresh final key
         $this->transport->queueResponse(204, '');               // orphaned final-key delete
 
@@ -143,9 +153,10 @@ final class UploadObjectHygieneTest extends TestCase
             $this->transport->requests(),
         );
 
-        // PUT = completion staging; GET×2 = scan temp + validator read;
-        // PUT = promotion copy; DELETE = the orphaned FRESH FINAL key.
-        self::assertSame(['PUT', 'GET', 'GET', 'PUT', 'DELETE'], $methods, 'Copy first, then the fresh final key is cleaned on the refusal.');
+        // PUT = completion staging; HEAD = the bounded size gate; GET = the
+        // ONE streamed materialization; PUT = promotion copy; DELETE = the
+        // orphaned FRESH FINAL key.
+        self::assertSame(['PUT', 'HEAD', 'GET', 'PUT', 'DELETE'], $methods, 'Copy first, then the fresh final key is cleaned on the refusal.');
 
         $deleteUrl = $this->transport->url($this->transport->callCount() - 1);
 

@@ -29,7 +29,7 @@ use Tests\Support\TestCase;
  */
 final class S3StreamingReadTest extends TestCase
 {
-    private const OBJECT_KEY = 'private-master/0123456789abcdefghijk.otf';
+    private const OBJECT_KEY = 'private-master/0123456789abcdefghijkL.otf';
 
     private S3FakeTransport $transport;
 
