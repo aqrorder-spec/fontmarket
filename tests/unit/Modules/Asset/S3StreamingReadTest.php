@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Modules\Asset;
 
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Signer;
@@ -289,9 +290,9 @@ final class SpyLocalReadStream implements StorageAdapterInterface
         $this->inner->delete($objectKey);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
-        $this->inner->copy($sourceKey, $targetKey);
+        $this->inner->copy($sourceKey, $targetKey, $options);
     }
 
     public function localReadablePath(string $objectKey): string

@@ -11,6 +11,7 @@ use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Domain\Enums\UploadStatus;
 use Modules\Asset\Domain\Exceptions\AssetRejected;
 use Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Asset\Infrastructure\Adapters\Validation\BasicAssetValidator;
@@ -352,9 +353,9 @@ final class CountingStorage implements StorageAdapterInterface
         $this->inner->delete($objectKey);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
-        $this->inner->copy($sourceKey, $targetKey);
+        $this->inner->copy($sourceKey, $targetKey, $options);
     }
 
     public function localReadablePath(string $objectKey): string

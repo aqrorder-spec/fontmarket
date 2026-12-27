@@ -12,6 +12,7 @@ use Modules\Asset\Domain\Entities\AssetUploadSession;
 use Modules\Asset\Domain\Enums\UploadStatus;
 use Modules\Asset\Domain\Exceptions\AssetNotFound;
 use Modules\Asset\Domain\Exceptions\InvalidUploadState;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3PresignedAdapterInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
@@ -202,7 +203,7 @@ final class PresigningStorageDouble implements S3PresignedAdapterInterface
     {
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
     }
 

@@ -46,7 +46,7 @@ final class S3SigV4UnavailableAdapter implements S3PresignedAdapterInterface
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         throw PresignUnavailable::forAdapter('s3-sigv4-unavailable');
     }

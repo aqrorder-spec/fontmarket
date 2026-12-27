@@ -8,6 +8,7 @@ use CodeIgniter\Test\DatabaseTestTrait;
 use CodeIgniter\Test\FeatureTestTrait;
 use Modules\Analytics\Database\Migrations\CreateAnalyticsTables;
 use Modules\Asset\Config\Services as AssetServices;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageSizeCapExceededException;
 use Modules\Delivery\Config\DeliveryRules;
@@ -217,7 +218,7 @@ final class StreamGuardSpyStorage implements StorageAdapterInterface
     {
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
     }
 

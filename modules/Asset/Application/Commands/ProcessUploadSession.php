@@ -13,6 +13,7 @@ use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
+use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScannerInterface;
@@ -33,6 +34,7 @@ use Modules\Asset\Domain\ValueObjects\FileValidationInput;
 use Modules\Asset\Domain\ValueObjects\ObjectKey;
 use Modules\Asset\Domain\ValueObjects\ScanSubject;
 use Modules\Asset\Domain\ValueObjects\ValidationResult;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
 /**
@@ -260,8 +262,28 @@ final class ProcessUploadSession
             $content->extension ?? $version->objectKey->extension(),
         );
 
-        // Storage first (see ordering note in the class docblock).
-        $this->storage->copy($version->objectKey->value, $finalKey->value);
+        // S3-M04 (AST-S3-02): ONE variable feeds BOTH the object metadata
+        // and the ready row — the final object's stamped content type and
+        // the authoritative DB row's content type are the SAME fact by
+        // construction (the DB/S3 metadata divergence closed at the seam;
+        // the staging octet-stream never survives promotion).
+        $contentType = $content->contentType ?? 'application/octet-stream';
+
+        // Storage first (see ordering note in the class docblock): the
+        // promotion copy REPLACES the staging metadata with the validated
+        // facts plus the fail-closed delivery posture (attachment until an
+        // approved preview surface exists; conservative private caching —
+        // AssetRules::FINAL_OBJECT_* constants, the S3-M06/M07 refinement
+        // points).
+        $this->storage->copy(
+            $version->objectKey->value,
+            $finalKey->value,
+            CopyObjectOptions::replace(
+                contentType: $contentType,
+                contentDisposition: AssetRules::FINAL_OBJECT_DISPOSITION,
+                cacheControl: AssetRules::FINAL_OBJECT_CACHE_CONTROL,
+            ),
+        );
 
         $db = db_connect();
         $db->transBegin();
@@ -277,7 +299,7 @@ final class ProcessUploadSession
 
             $promoted = $version->promoteKey(
                 finalKey: $finalKey,
-                contentType: $content->contentType ?? 'application/octet-stream',
+                contentType: $contentType,
                 checksum: $content->checksumSha256 ?? (string) $version->checksumSha256,
                 sizeBytes: $content->sizeBytes ?? (int) $version->sizeBytes,
                 encryption: null,

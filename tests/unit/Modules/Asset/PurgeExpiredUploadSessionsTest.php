@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Modules\Asset;
 
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Tests\Support\Asset\FakeUploadSessionRepository;
 use Tests\Support\Creator\FixedClock;
@@ -191,7 +192,7 @@ final class RecordingStorageAdapter implements StorageAdapterInterface
         $this->deletedKeys[] = $objectKey;
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
     }
 
@@ -247,7 +248,7 @@ final class FailingDeleteStorageAdapter implements StorageAdapterInterface
         throw new \RuntimeException('storage unavailable (scripted failure)');
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
     }
 

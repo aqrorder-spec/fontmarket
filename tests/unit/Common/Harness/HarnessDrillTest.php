@@ -13,6 +13,7 @@ use Modules\Asset\Domain\ValueObjects\ScanSubject;
 use Modules\Asset\Infrastructure\Adapters\Scanning\ScannerUnavailable;
 use RuntimeException;
 use Tests\Support\Delivery\FakeStorageAdapter;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Tests\Support\TestCase;
 
@@ -328,7 +329,7 @@ final class InMemoryStorageDouble implements \Modules\Asset\Infrastructure\Adapt
         unset($this->objects[$objectKey]);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         $this->objects[$targetKey] = $this->objects[$sourceKey] ?? '';
     }
@@ -393,7 +394,7 @@ final class CorruptingStorageAdapter implements \Modules\Asset\Infrastructure\Ad
         unset($this->objects[$objectKey]);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         // Unused by the drill.
     }
@@ -488,7 +489,7 @@ final class ScriptedStorageAdapter implements \Modules\Asset\Infrastructure\Adap
         }
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         // Unused by the drill.
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Asset;
 
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
 /**
@@ -72,7 +73,7 @@ final class CountingStorageAdapter implements StorageAdapterInterface
         self::tap(__FUNCTION__);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         self::tap(__FUNCTION__);
     }

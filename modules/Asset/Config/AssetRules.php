@@ -39,6 +39,22 @@ final class AssetRules
     public const SESSION_TTL_SECONDS = 86400;
 
     /**
+     * S3-M04 (AST-S3-02): metadata policy stamped on promoted FINAL
+     * objects (the CopyObjectOptions::replace facts).
+     *
+     * - disposition 'attachment': nothing renders inline until an
+     *   APPROVED preview surface exists (inline is preview-only per the
+     *   work order §3.4; S3-M06/M07 refine the public/derived policy);
+     *   buyer downloads are attachments by definition.
+     * - cache 'private, max-age=0, must-revalidate': the conservative
+     *   private-master posture (immutable public-derivative caching is
+     *   the S3-M07 CDN decision, never the master default).
+     */
+    public const FINAL_OBJECT_DISPOSITION = 'attachment';
+
+    public const FINAL_OBJECT_CACHE_CONTROL = 'private, max-age=0, must-revalidate';
+
+    /**
      * Allowed formats: extension => detection facts.
      *
      * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,

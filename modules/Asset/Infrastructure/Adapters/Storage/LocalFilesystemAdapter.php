@@ -101,7 +101,7 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
         }
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         $source = $this->absolutePathOf($sourceKey);
 
@@ -114,6 +114,11 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
 
         // Copy (not move): the quarantine source stays intact (STR-007
         // posture — nothing that ever existed is destroyed by promotion).
+        //
+        // S3-M04 (AST-S3-02): a filesystem has no object-metadata store —
+        // the options are ACCEPTED (the interface contract) and the copy
+        // stays byte-identical; the DB version row remains the metadata
+        // authority in the local posture.
         if (! @copy($source, $target)) {
             throw StorageAdapterException::writeFailed($targetKey, 'copy failed');
         }

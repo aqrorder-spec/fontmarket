@@ -13,6 +13,7 @@ use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Domain\Enums\ScanVerdict;
 use Modules\Asset\Domain\ValueObjects\ScanOutcome;
 use Modules\Asset\Domain\ValueObjects\ScanSubject;
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\TestCase;
@@ -389,7 +390,7 @@ final class CommandStorageDouble implements StorageAdapterInterface
         unset($this->objects[$objectKey]);
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         // Unused by the drill.
     }

@@ -246,18 +246,30 @@ final class S3SigV4Adapter implements S3PresignedAdapterInterface
         }
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         $this->assertWellFormedKey($sourceKey);
         $this->assertWellFormedKey($targetKey);
 
+        $headers = [
+            'host'              => $this->hostHeader(),
+            'x-amz-copy-source' => $this->copySource($sourceKey),
+        ];
+
+        if ($options !== null && $options->metadataDirective === MetadataDirective::REPLACE) {
+            // S3-M04 (AST-S3-02): the promotion's metadata replacement.
+            // The directive + the caller's validated facts ride the SAME
+            // header map the signer canonicalizes over — the SigV4
+            // canonical request covers EXACTLY the headers on the wire
+            // (T-S3-014), never a second parser.
+            $headers['x-amz-metadata-directive'] = $options->metadataDirective->value;
+            $headers                             = array_merge($headers, $options->metadataHeaders());
+        }
+
         $response = $this->send(
             'PUT',
             $this->uriOf($targetKey),
-            [
-                'host'               => $this->hostHeader(),
-                'x-amz-copy-source'  => $this->copySource($sourceKey),
-            ],
+            $headers,
             $this->signer->emptyPayloadHash(),
             '',
         );

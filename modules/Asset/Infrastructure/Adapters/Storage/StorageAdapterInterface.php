@@ -45,10 +45,22 @@ interface StorageAdapterInterface
 
     /**
      * Copy an object to a NEW key (quarantine -> final promotion, STR-007:
-     * the source stays intact). Adapters SHOULD keep the content type of
-     * the source object.
+     * the source stays intact).
+     *
+     * Without options the target KEEPS the source object's metadata (the
+     * AWS CopyObject COPY default — the frozen legacy contract; the
+     * S3-M02 seal posture). With CopyObjectOptions::replace() (S3-M04,
+     * AST-S3-02) the target object is STAMPED with the caller's
+     * validated metadata: remote adapters send
+     * `x-amz-metadata-directive: REPLACE` plus the Content-Type /
+     * Content-Disposition / Cache-Control headers on the copy request,
+     * every one of them inside the SigV4 canonical request (the
+     * canonical request covers EXACTLY the headers on the wire). Local
+     * adapters have no object-metadata store — they accept the options
+     * and the copy stays byte-identical (the DB version row remains the
+     * metadata authority in the local posture).
      */
-    public function copy(string $sourceKey, string $targetKey): void;
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void;
 
     /**
      * Materialize the object as a locally readable file and return its

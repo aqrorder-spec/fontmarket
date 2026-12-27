@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Delivery;
 
+use Modules\Asset\Infrastructure\Adapters\Storage\CopyObjectOptions;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
 /**
@@ -44,7 +45,7 @@ final class FakeStorageAdapter implements StorageAdapterInterface
         // No-op.
     }
 
-    public function copy(string $sourceKey, string $targetKey): void
+    public function copy(string $sourceKey, string $targetKey, ?CopyObjectOptions $options = null): void
     {
         // No-op.
     }
