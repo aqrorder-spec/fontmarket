@@ -182,13 +182,15 @@ final class PreviewDerivativeRepositoryTest extends TestCase
     {
         $db = db();
 
-        $assetId = (int) $db->table('assets')->insert([
+        $db->table('assets')->insert([
             'user_id'     => 7,
             'asset_class' => 'private-master',
             'kind'        => 'font-file',
             'created_at'  => '2026-12-27 10:00:00',
             'updated_at'  => '2026-12-27 10:00:00',
-        ], true);
+        ]);
+
+        $assetId = (int) $db->insertID();
 
         $db->table('asset_versions')->insert([
             'asset_id'    => $assetId,

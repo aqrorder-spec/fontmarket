@@ -45,6 +45,5 @@ final class AssetPreviewDerivativesModel extends Model
     /** @var array<string, string> */
     protected array $casts = [
         'asset_version_id' => 'integer',
-        'size_bytes'      => 'integer',
     ];
 }
