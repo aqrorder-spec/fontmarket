@@ -57,6 +57,7 @@
     "payout_requests",
     "payout_transactions",
     "product_assets",
+    "asset_preview_derivatives",
     "product_category_map",
     "product_license_options",
     "product_tag_map",
@@ -148,6 +149,19 @@
       "findings",
       "scanned_at",
       "created_at"
+    ],
+    "asset_preview_derivatives": [
+      "id",
+      "asset_version_id",
+      "kind",
+      "status",
+      "object_key",
+      "checksum_sha256",
+      "size_bytes",
+      "content_type",
+      "reason",
+      "created_at",
+      "updated_at"
     ],
     "product_assets": [
       "id",
@@ -1167,6 +1181,13 @@
       "columns": [
         "refund_id"
       ]
+    },
+    {
+      "table": "asset_preview_derivatives",
+      "columns": [
+        "asset_version_id",
+        "kind"
+      ]
     }
   ],
   "required_foreign_keys": [
@@ -1750,6 +1771,12 @@
       "table": "refund_recovery_cases",
       "column": "resolved_by",
       "referenced_table": "users",
+      "referenced_column": "id"
+    },
+    {
+      "table": "asset_preview_derivatives",
+      "column": "asset_version_id",
+      "referenced_table": "asset_versions",
       "referenced_column": "id"
     }
   ],
@@ -2440,6 +2467,12 @@
       "columns": [
         "id"
       ]
+    },
+    {
+      "table": "asset_preview_derivatives",
+      "columns": [
+        "id"
+      ]
     }
   ],
   "required_column_rules": {
@@ -2586,14 +2619,15 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "b1d223235ff0fd394b3501d7e306a20e0f3b0f3a",
-  "module_migration_file_count": 38,
-  "module_owned_table_count": 61,
-  "module_column_count": 596,
+  "module_migration_file_count": 39,
+  "module_owned_table_count": 62,
+  "module_column_count": 607,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
     "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php",
     "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php",
+    "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php",
     "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php",
@@ -2667,6 +2701,7 @@
     "modules/Finance/Database/Migrations/2026-12-24-160000_WidenLedgerEntryDirection.php": "3cebaf8556c885f6efe2294f08a87b2bdcf6d692",
     "modules/Finance/Database/Migrations/2026-12-24-170000_AddFinanceRefundAllocations.php": "a281cdd6c2707c26b5d32a4a19bd5608ee7fe2b2",
     "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php": "7fe6e247a8daadf16c8b99ab445e5484b840a9ad",
-    "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php": "41efa7fdb1647c86a352a8e136ff940168c91713"
+    "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php": "41efa7fdb1647c86a352a8e136ff940168c91713",
+    "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php": "adeb3a1af285917d01904ce9f113fd228578f077"
   }
 }

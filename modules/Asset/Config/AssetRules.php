@@ -73,6 +73,28 @@ final class AssetRules
     public const MAX_ARCHIVE_COMPRESSION_RATIO = 100;
 
     /**
+     * S3-M06 preview-derivative policy (NEEDS_REVIEW, PRD-silent — the
+     * owner gates):
+     *   - PREVIEW_DERIVATIVE_KIND: the derivative vocabulary (one row
+     *     per version per kind, the unique key);
+     *   - PREVIEW_BINARY_ENABLED: binary previews stay INERT until the
+     *     owner pins a toolchain AND approves the delivery surface
+     *     (S3-M07); disabled -> static specimens are the alternative;
+     *   - PREVIEW_TOOLCHAIN_BINARY: the pinned WOFF2 toolchain seam
+     *     ("select/pin maintained font toolchain and license" — an
+     *     owner decision; null in every default posture incl. CI);
+     *   - MAX_PREVIEW_BYTES: the output size ceiling (the pipeline never
+     *     ferries an unbounded toolchain output).
+     */
+    public const PREVIEW_DERIVATIVE_KIND = 'woff2-subset';
+
+    public const PREVIEW_BINARY_ENABLED = false;
+
+    public const PREVIEW_TOOLCHAIN_BINARY = null;
+
+    public const MAX_PREVIEW_BYTES = 5242880;
+
+    /**
      * Allowed formats: extension => detection facts.
      *
      * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,

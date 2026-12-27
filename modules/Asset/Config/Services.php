@@ -6,6 +6,7 @@ namespace Modules\Asset\Config;
 
 use Modules\Asset\Application\Commands\AttachProductAsset;
 use Modules\Asset\Application\Commands\CompleteUploadSession;
+use Modules\Asset\Application\Commands\GeneratePreviewDerivative;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
 use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
@@ -13,6 +14,7 @@ use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScannerInterface;
@@ -221,6 +223,18 @@ final class Services
     {
         return self::shared(__FUNCTION__, $getShared, static fn (): PurgeExpiredUploadSessions
             => DatabaseProvider::purgeExpiredUploadSessions());
+    }
+
+    public static function assetPreviewDerivativeRepository(bool $getShared = true): AssetPreviewDerivativeRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetPreviewDerivativeRepositoryInterface
+            => DatabaseProvider::assetPreviewDerivativeRepository());
+    }
+
+    public static function generatePreviewDerivative(bool $getShared = true): GeneratePreviewDerivative
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): GeneratePreviewDerivative
+            => DatabaseProvider::generatePreviewDerivative());
     }
 
     public static function attachProductAsset(bool $getShared = true): AttachProductAsset

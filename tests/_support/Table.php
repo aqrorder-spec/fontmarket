@@ -96,7 +96,7 @@ final class Table
                 // CAT-009 collection map (child of collections + products)
                 'collection_products',
                 // asset chain children
-                'asset_scan_results', 'asset_upload_sessions', 'asset_versions', 'assets',
+                'asset_preview_derivatives', 'asset_scan_results', 'asset_upload_sessions', 'asset_versions', 'assets',
                 // catalog parents
                 'product_license_options', 'products', 'font_metadata', 'font_styles',
                 'font_families', 'tags', 'categories', 'license_templates',

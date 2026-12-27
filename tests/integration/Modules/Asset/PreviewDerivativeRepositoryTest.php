@@ -42,6 +42,7 @@ final class PreviewDerivativeRepositoryTest extends TestCase
         parent::setUp();
 
         DeliveryTestDatabase::ensureUsersTable();
+        DeliveryTestDatabase::user(7);
 
         if (! Table::exists('asset_versions')) {
             (new CreateAssetTables())->up();
@@ -62,7 +63,6 @@ final class PreviewDerivativeRepositoryTest extends TestCase
         Table::clear('asset_preview_derivatives');
         Table::clear('asset_versions');
         Table::clear('assets');
-        Table::clear('users');
 
         parent::tearDown();
     }

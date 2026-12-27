@@ -34,6 +34,11 @@ class Tasks extends BaseTasks
         // left by workers killed mid-download are swept hourly.
         $scheduler->command('asset:sweep-temp-files')->hourly();
 
+        // S3-M06 (AST-S3-09): the WOFF2 preview derivative batch
+        // (bounded; per-version fail-safe — a preview failure never
+        // touches the master).
+        $scheduler->command('asset:generate-previews')->hourly();
+
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 

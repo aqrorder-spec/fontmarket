@@ -54,7 +54,7 @@ final class MigrationsGateCommand extends BaseCommand
      * +`coupons`/`coupon_redemptions` since the MKT coupon batch;
      * +`reviews`/`wishlists`/`wishlist_items`/`review_reports` since ADR-0026;
      * +`finance_refund_allocations`/`finance_refund_allocation_creators`
-     * since ADR-0032 / P1-RF-01).
+     * since ADR-0032 / P1-RF-01; +`asset_preview_derivatives` since the S3-M06 preview-derivative batch).
      * The `factories` table of the stock framework example migration is
      * deliberately absent: it exists only on the testing lane
      * (Tests\Support namespace), never in production discovery.
@@ -83,6 +83,7 @@ final class MigrationsGateCommand extends BaseCommand
         // Asset
         'assets', 'asset_versions', 'asset_upload_sessions',
         'asset_scan_results', 'product_assets',
+        'asset_preview_derivatives',  // S3-M06 WOFF2 preview derivative ledger
         // Cart / Checkout / Order
         'carts', 'cart_items', 'checkout_sessions', 'orders',
         'order_items', 'order_status_histories',

@@ -80,13 +80,13 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 38, 'Expected exactly 38 migration files.');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 38, 'Expected 38 migration fingerprints.');
-assertTrue(count($manifest['expected_tables'] ?? []) === 72, 'Expected exactly 72 production tables.');
-assertTrue(count($manifest['required_columns'] ?? []) === 61, 'Expected 61 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 596, 'Expected exactly 596 module columns.');
-assertTrue(count($manifest['required_primary_keys'] ?? []) === 61, 'Expected 61 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 58, 'Expected 58 unique-index assertions.');
+assertTrue(count($manifest['migration_files'] ?? []) === 39, 'Expected exactly 39 migration files (38 + the S3-M06 preview-derivative migration).');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 39, 'Expected 39 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 73, 'Expected exactly 73 production tables (72 + asset_preview_derivatives, S3-M06).');
+assertTrue(count($manifest['required_columns'] ?? []) === 62, 'Expected 62 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 607, 'Expected exactly 607 module columns.');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 62, 'Expected 62 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 59, 'Expected 59 unique-index assertions.');
 assertTrue(count($manifest['required_indexes'] ?? []) === 50, 'Expected 50 query-index assertions.');
 assertTrue(count($manifest['required_foreign_keys'] ?? []) === 97, 'Expected 97 foreign-key assertions.');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');

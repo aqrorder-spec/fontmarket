@@ -6,6 +6,7 @@ namespace Modules\Asset\Infrastructure;
 
 use Modules\Asset\Application\Commands\AttachProductAsset;
 use Modules\Asset\Application\Commands\CompleteUploadSession;
+use Modules\Asset\Application\Commands\GeneratePreviewDerivative;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
 use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
@@ -13,16 +14,21 @@ use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\FontToolchainInterface;
 use Modules\Asset\Domain\Contracts\ProductAssetRepositoryInterface;
+use Modules\Asset\Domain\ValueObjects\PreviewPolicy;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Modules\Asset\Infrastructure\Preview\Woff2SubsetToolchain;
 use Modules\Asset\Infrastructure\Repositories\AssetRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetScanResultRepository;
+use Modules\Asset\Infrastructure\Repositories\DatabaseAssetPreviewDerivativeRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetUploadSessionRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetVersionRepository;
 use Modules\Asset\Infrastructure\Repositories\ProductAssetRepository;
@@ -187,6 +193,38 @@ final class DatabaseProvider
             self::assetVersionRepository(),
             self::entitlementQuery(),
             self::storageAdapter(),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    public static function assetPreviewDerivativeRepository(): AssetPreviewDerivativeRepositoryInterface
+    {
+        return new DatabaseAssetPreviewDerivativeRepository(
+            new \Modules\Asset\Infrastructure\Models\AssetPreviewDerivativesModel(),
+            service('clock'),
+        );
+    }
+
+    /**
+     * The pinned toolchain seam (S3-M06): the binary comes from deploy
+     * config (AssetRules::PREVIEW_TOOLCHAIN_BINARY — null in every
+     * default posture: the pipeline reports preview-unavailable).
+     */
+    public static function woff2SubsetToolchain(): FontToolchainInterface
+    {
+        return new Woff2SubsetToolchain(\Modules\Asset\Config\AssetRules::PREVIEW_TOOLCHAIN_BINARY);
+    }
+
+    public static function generatePreviewDerivative(): GeneratePreviewDerivative
+    {
+        return new GeneratePreviewDerivative(
+            self::assetPreviewDerivativeRepository(),
+            self::assetVersionRepository(),
+            self::storageAdapter(),
+            self::woff2SubsetToolchain(),
+            new PreviewPolicy(\Modules\Asset\Config\AssetRules::PREVIEW_BINARY_ENABLED),
+            self::assetValidator(),
             service('auditWriter'),
             service('clock'),
         );
