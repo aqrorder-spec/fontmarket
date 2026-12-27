@@ -95,6 +95,15 @@ final class AssetRules
     public const MAX_PREVIEW_BYTES = 5242880;
 
     /**
+     * S3-M09 durable cleanup policy (AST-S3-07; NEEDS_REVIEW, the
+     * PRD-silent specifics): the retry ceiling before the dead-letter
+     * state, and the exponential backoff cap (2^n hours, capped daily).
+     */
+    public const CLEANUP_MAX_ATTEMPTS = 5;
+
+    public const CLEANUP_BACKOFF_CAP_SECONDS = 86400;
+
+    /**
      * S3-M07 (AST-S3-03): the CROSS-FIELD visibility policy — one
      * server-side map from the trusted upload kind to the allowed final
      * classes. The private kinds (the paid master material) can ONLY be

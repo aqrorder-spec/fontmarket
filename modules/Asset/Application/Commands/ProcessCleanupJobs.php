@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Modules\Asset\Application\Commands;
+
+use Common\Contracts\AuditWriterInterface;
+use Common\Time\Clock;
+use Modules\Asset\Config\AssetRules;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
+use Modules\Asset\Domain\Entities\AssetCleanupJob;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
+use Throwable;
+
+/**
+ * S3-M09 (work order §5; AST-S3-07): the durable cleanup processor —
+ * every due job retries its delete with BOUNDED EXPONENTIAL BACKOFF
+ * (2^n hours, capped at 24h); after CLEANUP_MAX_ATTEMPTS failures the
+ * row terminates DEAD (the dead-letter state, audited for the
+ * operator). Idempotent: done/dead rows are never selected again, and
+ * the (kind, key) unique key makes duplicate enqueues safe.
+ *
+ * The processor NEVER deletes a referenced ready object: it only
+ * processes keys that a capture point (a failed best-effort delete)
+ * already decided were garbage.
+ *
+ * @covers S3-M09 (AST-S3-07)
+ */
+final class ProcessCleanupJobs
+{
+    public function __construct(
+        private readonly AssetCleanupJobRepositoryInterface $jobs,
+        private readonly StorageAdapterInterface $storage,
+        private readonly AuditWriterInterface $audit,
+        private readonly Clock $clock,
+    ) {
+    }
+
+    /**
+     * @param int $limit bounded batch per run
+     *
+     * @return array{processed: int, done: int, failed: int, dead: int}
+     */
+    public function process(int $limit): array
+    {
+        $summary = ['processed' => 0, 'done' => 0, 'failed' => 0, 'dead' => 0];
+
+        foreach ($this->jobs->findDueBatch($limit) as $job) {
+            $summary['processed']++;
+
+            try {
+                $this->storage->delete($job->objectKey);
+
+                $this->jobs->save($job->asDone($this->clock->nowString()));
+                $summary['done']++;
+
+                $this->audit->record(
+                    'asset.cleanup_done',
+                    'asset_cleanup_job',
+                    $job->id,
+                    ['object_key' => $job->objectKey, 'attempts' => $job->attempts],
+                );
+            } catch (Throwable $failure) {
+                $attempts = $job->attempts + 1;
+                // Redacted BEFORE persisting: no URL-shaped value (query
+                // strings, signatures) can ride the ledger (plan
+                // invariant 4 / AST-DC-07).
+                $error = AssetCleanupJob::redactError($failure->getMessage());
+
+                if ($attempts >= AssetRules::CLEANUP_MAX_ATTEMPTS) {
+                    $this->jobs->save($job->asDead($attempts, $error, $this->clock->nowString()));
+                    $summary['dead']++;
+
+                    $this->audit->record(
+                        'asset.cleanup_dead',
+                        'asset_cleanup_job',
+                        $job->id,
+                        ['object_key' => $job->objectKey, 'attempts' => $attempts],
+                    );
+                } else {
+                    $backoffSeconds = min(2 ** $attempts * 3600, AssetRules::CLEANUP_BACKOFF_CAP_SECONDS);
+                    $nextAttemptAt  = $this->clock->now()
+                        ->modify(sprintf('+%d seconds', $backoffSeconds))
+                        ->format('Y-m-d H:i:s');
+
+                    $this->jobs->save($job->asRetry($attempts, $error, $nextAttemptAt, $this->clock->nowString()));
+                    $summary['failed']++;
+                }
+            }
+        }
+
+        return $summary;
+    }
+}

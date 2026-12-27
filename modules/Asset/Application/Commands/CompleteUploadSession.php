@@ -12,6 +12,7 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
@@ -102,6 +103,7 @@ final class CompleteUploadSession
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?AssetCleanupJobRepositoryInterface $cleanupJobs = null,
     ) {
     }
 
@@ -329,6 +331,18 @@ final class CompleteUploadSession
                     $session->stagingKey->value,
                     $failure->getMessage(),
                 ));
+
+                // S3-M09 (AST-S3-07): the failed staging delete becomes
+                // DURABLE retry work — the log line is no longer the only
+                // record. The sealed master outcome stands (the capture
+                // never endangers it; a ledger failure degrades to the log
+                // line, never to a rethrow).
+                try {
+                    $this->cleanupJobs?->enqueueIfAbsent('object-delete', $session->stagingKey->value, $failure->getMessage());
+                } catch (\Throwable) {
+                    // The ledger itself is unavailable: the log line above
+                    // is the last-resort record.
+                }
             }
         }
 

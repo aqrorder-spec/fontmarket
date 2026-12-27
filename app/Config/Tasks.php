@@ -39,6 +39,11 @@ class Tasks extends BaseTasks
         // touches the master).
         $scheduler->command('asset:generate-previews')->hourly();
 
+        // S3-M09 (AST-S3-07): the durable cleanup batch — the retry
+        // ledger (bounded exponential backoff, the terminal dead
+        // state) + the ready-reference reconciliation (alert-only).
+        $scheduler->command('asset:cleanup-orphans')->hourly();
+
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 

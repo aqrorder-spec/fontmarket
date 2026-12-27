@@ -9,11 +9,14 @@ use Modules\Asset\Application\Commands\CompleteUploadSession;
 use Modules\Asset\Application\Commands\GeneratePreviewDerivative;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
 use Modules\Asset\Application\Commands\IssueUploadCapability;
+use Modules\Asset\Application\Commands\ProcessCleanupJobs;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
+use Modules\Asset\Application\Commands\ReconcileReadyReferences;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
@@ -29,6 +32,7 @@ use Modules\Asset\Infrastructure\Preview\Woff2SubsetToolchain;
 use Modules\Asset\Infrastructure\Repositories\AssetRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetScanResultRepository;
 use Modules\Asset\Infrastructure\Repositories\DatabaseAssetPreviewDerivativeRepository;
+use Modules\Asset\Infrastructure\Repositories\DatabaseAssetCleanupJobRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetUploadSessionRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetVersionRepository;
 use Modules\Asset\Infrastructure\Repositories\ProductAssetRepository;
@@ -158,6 +162,7 @@ final class DatabaseProvider
             service('outbox'),
             service('auditWriter'),
             service('clock'),
+            self::assetCleanupJobRepository(),
         );
     }
 
@@ -174,6 +179,7 @@ final class DatabaseProvider
             service('outbox'),
             service('auditWriter'),
             service('clock'),
+            self::assetCleanupJobRepository(),
         );
     }
 
@@ -181,6 +187,48 @@ final class DatabaseProvider
     {
         return new PurgeExpiredUploadSessions(
             self::assetUploadSessionRepository(),
+            self::storageAdapter(),
+            service('auditWriter'),
+            service('clock'),
+            self::assetCleanupJobRepository(),
+        );
+    }
+
+    /**
+     * The S3-M09 (AST-S3-07) durable cleanup retry ledger — the
+     * FK-free evidence table's repository (capture, retry, reconcile).
+     */
+    public static function assetCleanupJobRepository(): AssetCleanupJobRepositoryInterface
+    {
+        return new DatabaseAssetCleanupJobRepository(
+            new \Modules\Asset\Infrastructure\Models\AssetCleanupJobsModel(),
+            service('clock'),
+        );
+    }
+
+    /**
+     * The S3-M09 retry processor: due jobs -> bounded exponential
+     * backoff -> done/dead (the dead-letter terminal state).
+     */
+    public static function processCleanupJobs(): ProcessCleanupJobs
+    {
+        return new ProcessCleanupJobs(
+            self::assetCleanupJobRepository(),
+            self::storageAdapter(),
+            service('auditWriter'),
+            service('clock'),
+        );
+    }
+
+    /**
+     * The S3-M09 ready-reference reconciliation: a missing object for
+     * a READY row is ALERT-ONLY (never a delete, never a DB mutation).
+     */
+    public static function reconcileReadyReferences(): ReconcileReadyReferences
+    {
+        return new ReconcileReadyReferences(
+            self::assetCleanupJobRepository(),
+            self::assetVersionRepository(),
             self::storageAdapter(),
             service('auditWriter'),
             service('clock'),

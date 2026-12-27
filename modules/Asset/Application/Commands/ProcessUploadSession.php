@@ -17,6 +17,7 @@ use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScannerInterface;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
@@ -81,6 +82,7 @@ final class ProcessUploadSession
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?AssetCleanupJobRepositoryInterface $cleanupJobs = null,
     ) {
     }
 
@@ -460,6 +462,16 @@ final class ProcessUploadSession
                 $objectKey,
                 $failure->getMessage(),
             ));
+
+            // S3-M09 (AST-S3-07): the failed delete becomes DURABLE retry
+            // work — no best-effort-only path remains. The promotion's own
+            // outcome stands (the capture never endangers the master).
+            try {
+                $this->cleanupJobs?->enqueueIfAbsent('object-delete', $objectKey, $failure->getMessage());
+            } catch (\Throwable) {
+                // The ledger itself is unavailable: the log line above is
+                // the last-resort record (never a failure of the master path).
+            }
         }
     }
 

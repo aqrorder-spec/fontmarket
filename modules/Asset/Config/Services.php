@@ -9,11 +9,14 @@ use Modules\Asset\Application\Commands\CompleteUploadSession;
 use Modules\Asset\Application\Commands\GeneratePreviewDerivative;
 use Modules\Asset\Application\Commands\InitiateUploadSession;
 use Modules\Asset\Application\Commands\IssueUploadCapability;
+use Modules\Asset\Application\Commands\ProcessCleanupJobs;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
+use Modules\Asset\Application\Commands\ReconcileReadyReferences;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
 use Modules\Asset\Application\Queries\AssetQuery;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetScanResultRepositoryInterface;
@@ -235,6 +238,24 @@ final class Services
     {
         return self::shared(__FUNCTION__, $getShared, static fn (): GeneratePreviewDerivative
             => DatabaseProvider::generatePreviewDerivative());
+    }
+
+    public static function assetCleanupJobRepository(bool $getShared = true): AssetCleanupJobRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): AssetCleanupJobRepositoryInterface
+            => DatabaseProvider::assetCleanupJobRepository());
+    }
+
+    public static function processCleanupJobs(bool $getShared = true): ProcessCleanupJobs
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ProcessCleanupJobs
+            => DatabaseProvider::processCleanupJobs());
+    }
+
+    public static function reconcileReadyReferences(bool $getShared = true): ReconcileReadyReferences
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ReconcileReadyReferences
+            => DatabaseProvider::reconcileReadyReferences());
     }
 
     public static function attachProductAsset(bool $getShared = true): AttachProductAsset

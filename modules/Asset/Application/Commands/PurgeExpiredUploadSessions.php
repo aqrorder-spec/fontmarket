@@ -6,6 +6,7 @@ namespace Modules\Asset\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
+use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 
@@ -47,6 +48,7 @@ final class PurgeExpiredUploadSessions
         private readonly StorageAdapterInterface $storage,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?AssetCleanupJobRepositoryInterface $cleanupJobs = null,
     ) {
     }
 
@@ -85,6 +87,16 @@ final class PurgeExpiredUploadSessions
                     $session->stagingKey->value,
                     $failure->getMessage(),
                 ));
+
+                // S3-M09 (AST-S3-07): the purge row is gone — the staging
+                // bytes' only DB anchor with it. The failed delete becomes
+                // DURABLE retry work (the ledger survives the row that
+                // motivated it); a ledger failure degrades to the log line.
+                try {
+                    $this->cleanupJobs?->enqueueIfAbsent('object-delete', $session->stagingKey->value, $failure->getMessage());
+                } catch (\Throwable) {
+                    // The ledger itself is unavailable.
+                }
             }
 
             $this->audit->record(

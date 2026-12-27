@@ -33,7 +33,7 @@ final class FakeCleanupJobRepository implements AssetCleanupJobRepositoryInterfa
             $objectKey,
             \Modules\Asset\Domain\Enums\CleanupJobStatus::PENDING,
             0,
-            $reason,
+            \Modules\Asset\Domain\Entities\AssetCleanupJob::redactError($reason),
             '2026-12-18 10:00:00',
             '2026-12-18 10:00:00',
             '2026-12-18 10:00:00',
@@ -43,6 +43,16 @@ final class FakeCleanupJobRepository implements AssetCleanupJobRepositoryInterfa
         return $job;
     }
 
+    /**
+     * The unit lanes pin time (FixedClock) and drive CONSECUTIVE
+     * process() runs to exercise the backoff accumulation and the
+     * terminal state — so the double models every PENDING row as due.
+     * The due-window filter itself (future next_attempt_at excluded,
+     * done/dead never re-selected) is the INTEGRATION lane's subject
+     * (CleanupJobsRepositoryTest against the real repository).
+     *
+     * @return list<AssetCleanupJob>
+     */
     public function findDueBatch(int $limit): array
     {
         $due = [];
@@ -52,9 +62,7 @@ final class FakeCleanupJobRepository implements AssetCleanupJobRepositoryInterfa
                 continue;
             }
 
-            if (strtotime((string) $row->nextAttemptAt ?? '2026-12-18 10:00:00') <= strtotime('2026-12-18 10:00:00')) {
-                $due[] = $row;
-            }
+            $due[] = $row;
         }
 
         return array_slice($due, 0, $limit);
@@ -76,6 +84,18 @@ final class FakeCleanupJobRepository implements AssetCleanupJobRepositoryInterfa
         }
 
         return null;
+    }
+
+    /**
+     * The reconciliation lane's input (alert-only): the fake ledger owns
+     * no version rows — the lanes inject their own READY fixtures through
+     * the real repository integration test instead.
+     *
+     * @return list<int>
+     */
+    public function findReadyVersionIds(int $limit): array
+    {
+        return [];
     }
 
     /** @return array<string, int> */
