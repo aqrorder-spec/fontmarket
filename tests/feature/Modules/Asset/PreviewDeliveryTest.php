@@ -138,7 +138,10 @@ final class PreviewDeliveryTest extends TestCase
         $result->assertStatus(200);
         $result->assertHeader('Content-Type', 'font/woff2');
         $result->assertHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        self::assertSame(self::WOFF2_BYTES, (string) $result->getBody());
+        // NOTE: TestResponse::getBody() forwards through DOMParser::getBody()
+        // (= DOMDocument::saveHTML() — a NORMALIZED serialization). The RAW
+        // wire bytes come through the response accessor only.
+        self::assertSame(self::WOFF2_BYTES, (string) $result->response()->getBody());
         self::assertSame((string) strlen(self::WOFF2_BYTES), (string) $result->header('Content-Length')->getValue());
     }
 
