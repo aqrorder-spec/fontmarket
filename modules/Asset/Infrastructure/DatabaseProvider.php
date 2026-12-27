@@ -12,6 +12,7 @@ use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessCleanupJobs;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
+use Modules\Asset\Application\Commands\ReconcileObjectIntents;
 use Modules\Asset\Application\Commands\ReconcileReadyReferences;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
@@ -25,6 +26,7 @@ use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\FontToolchainInterface;
+use Modules\Asset\Domain\Contracts\ObjectIntentRepositoryInterface;
 use Modules\Asset\Domain\Contracts\ProductAssetRepositoryInterface;
 use Modules\Asset\Domain\ValueObjects\PreviewPolicy;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
@@ -33,6 +35,7 @@ use Modules\Asset\Infrastructure\Repositories\AssetRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetScanResultRepository;
 use Modules\Asset\Infrastructure\Repositories\DatabaseAssetPreviewDerivativeRepository;
 use Modules\Asset\Infrastructure\Repositories\DatabaseAssetCleanupJobRepository;
+use Modules\Asset\Infrastructure\Repositories\DatabaseObjectIntentRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetUploadSessionRepository;
 use Modules\Asset\Infrastructure\Repositories\AssetVersionRepository;
 use Modules\Asset\Infrastructure\Repositories\ProductAssetRepository;
@@ -180,6 +183,7 @@ final class DatabaseProvider
             service('auditWriter'),
             service('clock'),
             self::assetCleanupJobRepository(),
+            self::objectIntentRepository(),
         );
     }
 
@@ -208,13 +212,46 @@ final class DatabaseProvider
 
     /**
      * The S3-M09 retry processor: due jobs -> bounded exponential
-     * backoff -> done/dead (the dead-letter terminal state).
+     * backoff -> done/dead (the dead-letter terminal state). S3-M12:
+     * the pre-delete reference re-check rides the same production
+     * wiring (a referenced object's delete is refused, never executed).
      */
     public static function processCleanupJobs(): ProcessCleanupJobs
     {
         return new ProcessCleanupJobs(
             self::assetCleanupJobRepository(),
             self::storageAdapter(),
+            service('auditWriter'),
+            service('clock'),
+            self::assetVersionRepository(),
+            self::assetPreviewDerivativeRepository(),
+        );
+    }
+
+    /**
+     * The S3-M12 durable object-intent ledger (the orphan-crash-window
+     * capture) — the FK-free evidence table's repository.
+     */
+    public static function objectIntentRepository(): ObjectIntentRepositoryInterface
+    {
+        return new DatabaseObjectIntentRepository(
+            new \Modules\Asset\Infrastructure\Models\AssetObjectIntentsModel(),
+            service('clock'),
+        );
+    }
+
+    /**
+     * The S3-M12 orphan reconciliation: pending intents past grace ->
+     * the reference re-check -> the M09 durable cleanup ledger (never a
+     * referenced object; the closure sweep for the scheduled rows).
+     */
+    public static function reconcileObjectIntents(): ReconcileObjectIntents
+    {
+        return new ReconcileObjectIntents(
+            self::objectIntentRepository(),
+            self::assetCleanupJobRepository(),
+            self::assetVersionRepository(),
+            self::assetPreviewDerivativeRepository(),
             service('auditWriter'),
             service('clock'),
         );
@@ -275,6 +312,7 @@ final class DatabaseProvider
             self::assetValidator(),
             service('auditWriter'),
             service('clock'),
+            self::objectIntentRepository(),
         );
     }
 

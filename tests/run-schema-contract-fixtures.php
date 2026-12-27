@@ -80,14 +80,14 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 40, 'Expected exactly 40 migration files (39 + the S3-M09 cleanup-ledger migration).');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 40, 'Expected 40 migration fingerprints.');
-assertTrue(count($manifest['expected_tables'] ?? []) === 74, 'Expected exactly 74 production tables (73 + asset_cleanup_jobs, S3-M09).');
-assertTrue(count($manifest['required_columns'] ?? []) === 63, 'Expected 63 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 616, 'Expected exactly 616 module columns.');
-assertTrue(count($manifest['required_primary_keys'] ?? []) === 63, 'Expected 63 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 60, 'Expected 60 unique-index assertions.');
-assertTrue(count($manifest['required_indexes'] ?? []) === 52, 'Expected 52 query-index assertions.');
+assertTrue(count($manifest['migration_files'] ?? []) === 41, 'Expected exactly 41 migration files (40 + the S3-M12 object-intent migration).');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 41, 'Expected 41 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 75, 'Expected exactly 75 production tables (74 + asset_object_intents, S3-M12).');
+assertTrue(count($manifest['required_columns'] ?? []) === 64, 'Expected 64 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 626, 'Expected exactly 626 module columns.');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 64, 'Expected 64 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 61, 'Expected 61 unique-index assertions.');
+assertTrue(count($manifest['required_indexes'] ?? []) === 54, 'Expected 54 query-index assertions.');
 assertTrue(count($manifest['required_foreign_keys'] ?? []) === 98, 'Expected 98 foreign-key assertions (97 + the S3-M06 asset_preview_derivatives FK — the count lagged one batch behind the manifest, resynced with the S3-M09 schema-touching batch).');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
 assertTrue(

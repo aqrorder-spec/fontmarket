@@ -12,6 +12,7 @@ use Modules\Asset\Application\Commands\IssueUploadCapability;
 use Modules\Asset\Application\Commands\ProcessCleanupJobs;
 use Modules\Asset\Application\Commands\ProcessUploadSession;
 use Modules\Asset\Application\Commands\PurgeExpiredUploadSessions;
+use Modules\Asset\Application\Commands\ReconcileObjectIntents;
 use Modules\Asset\Application\Commands\ReconcileReadyReferences;
 use Modules\Asset\Application\Commands\RequestAssetDownload;
 use Modules\Asset\Application\Contracts\EntitlementQueryInterface;
@@ -24,6 +25,7 @@ use Modules\Asset\Domain\Contracts\AssetScannerInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\ObjectIntentRepositoryInterface;
 use Modules\Asset\Domain\Contracts\ProductAssetRepositoryInterface;
 use Modules\Asset\Infrastructure\Adapters\Scanning\NoopAssetScanner;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
@@ -256,6 +258,18 @@ final class Services
     {
         return self::shared(__FUNCTION__, $getShared, static fn (): ReconcileReadyReferences
             => DatabaseProvider::reconcileReadyReferences());
+    }
+
+    public static function objectIntentRepository(bool $getShared = true): ObjectIntentRepositoryInterface
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ObjectIntentRepositoryInterface
+            => DatabaseProvider::objectIntentRepository());
+    }
+
+    public static function reconcileObjectIntents(bool $getShared = true): ReconcileObjectIntents
+    {
+        return self::shared(__FUNCTION__, $getShared, static fn (): ReconcileObjectIntents
+            => DatabaseProvider::reconcileObjectIntents());
     }
 
     public static function attachProductAsset(bool $getShared = true): AttachProductAsset

@@ -21,6 +21,7 @@ use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
+use Modules\Asset\Domain\Contracts\ObjectIntentRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetUploadSession;
 use Modules\Asset\Domain\Entities\AssetVersion;
 use Modules\Asset\Domain\Entities\AssetScanResult;
@@ -83,6 +84,7 @@ final class ProcessUploadSession
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
         private readonly ?AssetCleanupJobRepositoryInterface $cleanupJobs = null,
+        private readonly ?ObjectIntentRepositoryInterface $objectIntents = null,
     ) {
     }
 
@@ -277,6 +279,16 @@ final class ProcessUploadSession
         // approved preview surface exists; conservative private caching —
         // AssetRules::FINAL_OBJECT_* constants, the S3-M06/M07 refinement
         // points).
+        //
+        // S3-M12 (the orphan-crash-window closure): the durable object
+        // INTENT is recorded BEFORE the copy — a crash between the copy
+        // and the committed ready transaction leaves the bytes with a
+        // DURABLE pending row for the reconciler (grace + reference
+        // re-check + the M09 cleanup ledger), never an anonymous orphan.
+        // Quiet by construction (the capture-never-endangers-the-master
+        // invariant): a ledger failure degrades to the log line.
+        $this->recordFinalIntentQuietly($finalKey->value, (int) $version->id);
+
         $this->storage->copy(
             $version->objectKey->value,
             $finalKey->value,
@@ -341,6 +353,11 @@ final class ProcessUploadSession
             );
 
             $db->transCommit();
+
+            // S3-M12: the ready row now references the final key — the
+            // intent row closes as referenced (quiet: a surviving pending
+            // row self-heals through the reconciler's re-check).
+            $this->markIntentReferencedQuietly($finalKey->value);
 
             // AST-DC-03(a): the staging object's DB anchor is GONE with the
             // promotion (the committed row carries the FINAL key) — delete
@@ -472,6 +489,42 @@ final class ProcessUploadSession
                 // The ledger itself is unavailable: the log line above is
                 // the last-resort record (never a failure of the master path).
             }
+        }
+    }
+
+    /**
+     * S3-M12: record the final-key intent BEFORE the promotion copy (the
+     * crash-window capture). Quiet by construction: a ledger failure
+     * degrades to the log line — the promotion itself never fails on it.
+     */
+    private function recordFinalIntentQuietly(string $finalKey, int $versionId): void
+    {
+        try {
+            $this->objectIntents?->record('sealed-final', $finalKey, $versionId);
+        } catch (\Throwable $ledgerFailure) {
+            log_message('error', sprintf(
+                '[asset] object-intent capture failed for the promotion key "%s": %s',
+                $finalKey,
+                $ledgerFailure->getMessage(),
+            ));
+        }
+    }
+
+    /**
+     * S3-M12: close the final-key intent as referenced after the committed
+     * ready transaction. Quiet: a surviving pending row self-heals through
+     * the reconciler's reference re-check.
+     */
+    private function markIntentReferencedQuietly(string $finalKey): void
+    {
+        try {
+            $this->objectIntents?->markReferenced('sealed-final', $finalKey);
+        } catch (\Throwable $ledgerFailure) {
+            log_message('error', sprintf(
+                '[asset] object-intent closure failed for the promotion key "%s": %s',
+                $finalKey,
+                $ledgerFailure->getMessage(),
+            ));
         }
     }
 

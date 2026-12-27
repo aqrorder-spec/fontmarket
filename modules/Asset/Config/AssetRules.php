@@ -104,6 +104,16 @@ final class AssetRules
     public const CLEANUP_BACKOFF_CAP_SECONDS = 86400;
 
     /**
+     * S3-M12 orphan-reconciliation policy (AST-S3-07's complete half;
+     * NEEDS_REVIEW, PRD-silent): the grace window a pending object
+     * intent must age past before the reconciler treats it as orphan
+     * material — comfortably beyond any in-flight copy/transaction
+     * window and their retries (an hour vs seconds), so a live
+     * promotion/preview pipeline is never mistaken for a crash.
+     */
+    public const OBJECT_INTENT_GRACE_SECONDS = 3600;
+
+    /**
      * S3-M07 (AST-S3-03): the CROSS-FIELD visibility policy — one
      * server-side map from the trusted upload kind to the allowed final
      * classes. The private kinds (the paid master material) can ONLY be

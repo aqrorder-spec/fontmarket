@@ -12,6 +12,7 @@ use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetValidatorInterface;
 use Modules\Asset\Domain\Contracts\FontToolchainInterface;
+use Modules\Asset\Domain\Contracts\ObjectIntentRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetPreviewDerivative;
 use Modules\Asset\Domain\Entities\AssetVersion;
 use Modules\Asset\Domain\Enums\AssetVisibility;
@@ -59,6 +60,7 @@ final class GeneratePreviewDerivative
         private readonly AssetValidatorInterface $validator,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?ObjectIntentRepositoryInterface $objectIntents = null,
     ) {
     }
 
@@ -136,9 +138,22 @@ final class GeneratePreviewDerivative
 
             $derivedKey = ObjectKey::forFinal(AssetVisibility::DERIVED, OpaqueId::generate(), 'woff2');
 
+            // S3-M12 (the orphan-crash-window closure): the durable object
+            // INTENT is recorded BEFORE the derived PUT — a crash between
+            // the PUT and the committed derivative row leaves the bytes
+            // with a DURABLE pending row for the reconciler (grace +
+            // reference re-check + the M09 cleanup ledger), never an
+            // anonymous orphan. Quiet by construction (the master is
+            // never endangered by the preview pipeline, frozen invariant).
+            $this->recordIntentQuietly('preview-derivative', $derivedKey->value, (int) $version->id);
+
             try {
                 $this->storage->put($derivedKey->value, $bytes, 'font/woff2');
             } catch (Throwable $writeFailure) {
+                // No bytes ever landed — the intent closes with no cleanup
+                // material at all.
+                $this->markIntentDoneQuietly('preview-derivative', $derivedKey->value);
+
                 return $this->record($existing, $version, PreviewDerivativeStatus::UNAVAILABLE, null, null, 'derived object write failed: ' . $this->shortReason($writeFailure));
             }
 
@@ -152,6 +167,11 @@ final class GeneratePreviewDerivative
                 $outputSize,
                 'font/woff2',
             );
+
+            // S3-M12: the derivative row now references the derived key —
+            // the intent row closes as referenced (quiet: a surviving
+            // pending row self-heals through the reconciler's re-check).
+            $this->markIntentReferencedQuietly('preview-derivative', $derivedKey->value);
 
             return $result;
         } finally {
@@ -216,5 +236,49 @@ final class GeneratePreviewDerivative
     private function shortReason(Throwable $failure): string
     {
         return mb_substr($failure->getMessage(), 0, 240);
+    }
+
+    /**
+     * S3-M12: the intent capture (quiet — the preview pipeline's frozen
+     * invariant: a ledger failure never becomes a master-path failure).
+     */
+    private function recordIntentQuietly(string $kind, string $key, int $versionId): void
+    {
+        try {
+            $this->objectIntents?->record($kind, $key, $versionId);
+        } catch (Throwable $ledgerFailure) {
+            log_message('error', sprintf(
+                '[asset] object-intent capture failed for the preview key "%s": %s',
+                $key,
+                $this->shortReason($ledgerFailure),
+            ));
+        }
+    }
+
+    /** S3-M12: the intent closure markers (quiet, both). */
+    private function markIntentReferencedQuietly(string $kind, string $key): void
+    {
+        try {
+            $this->objectIntents?->markReferenced($kind, $key);
+        } catch (Throwable $ledgerFailure) {
+            log_message('error', sprintf(
+                '[asset] object-intent closure failed for the preview key "%s": %s',
+                $key,
+                $this->shortReason($ledgerFailure),
+            ));
+        }
+    }
+
+    private function markIntentDoneQuietly(string $kind, string $key): void
+    {
+        try {
+            $this->objectIntents?->markDone($kind, $key);
+        } catch (Throwable $ledgerFailure) {
+            log_message('error', sprintf(
+                '[asset] object-intent closure failed for the preview key "%s": %s',
+                $key,
+                $this->shortReason($ledgerFailure),
+            ));
+        }
     }
 }

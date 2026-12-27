@@ -90,7 +90,7 @@ final class ObjectIntentReconciliationTest extends TestCase
     {
         $sessions = new FakeUploadSessionRepository();
         $assets   = new FakeAssetRepository();
-        $versions = new PromotionConflictingVersions();
+        $versions = new PromotionConflictingVersions(new FakeAssetVersionRepository());
         $scans    = new FakeAssetScanResultRepository();
         $outbox   = new SpyOutbox();
         $storage  = new LocalFilesystemAdapter($this->baseDir);
@@ -150,7 +150,7 @@ final class ObjectIntentReconciliationTest extends TestCase
     {
         $versionId = $this->stageReadyVersion();
         $pipeline  = new GeneratePreviewDerivative(
-            new FailingInsertDerivativeRepository(),
+            new FailingInsertDerivativeRepository(new FakePreviewDerivativeRepository()),
             $this->versions,
             new LocalFilesystemAdapter($this->baseDir),
             new FakeWoff2Toolchain('valid'),
@@ -418,28 +418,108 @@ final class ObjectIntentReconciliationTest extends TestCase
 /**
  * The versions double that LOSES the promotion's ready CAS (the
  * concurrent worker won the promotion — the deterministic sealed-copy
- * rollback for the capture lane).
+ * rollback for the capture lane). A DELEGATOR, not a subclass: the
+ * fakes are final by repo convention.
  */
-final class PromotionConflictingVersions extends FakeAssetVersionRepository
+final class PromotionConflictingVersions implements \Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface
 {
+    public function __construct(private readonly FakeAssetVersionRepository $inner)
+    {
+    }
+
     public function updateWhenStatus(int $id, \Modules\Asset\Domain\Enums\UploadStatus $expected, AssetVersion $next): bool
     {
         if ($expected === \Modules\Asset\Domain\Enums\UploadStatus::READY) {
             return false; // the CAS conflict: the ready transaction rolls back
         }
 
-        return parent::updateWhenStatus($id, $expected, $next);
+        return $this->inner->updateWhenStatus($id, $expected, $next);
+    }
+
+    public function insert(AssetVersion $version): AssetVersion
+    {
+        return $this->inner->insert($version);
+    }
+
+    public function update(AssetVersion $version): void
+    {
+        $this->inner->update($version);
+    }
+
+    public function findById(int $id): ?AssetVersion
+    {
+        return $this->inner->findById($id);
+    }
+
+    public function findLatestByAssetId(int $assetId): ?AssetVersion
+    {
+        return $this->inner->findLatestByAssetId($assetId);
+    }
+
+    public function findLatestByAssetIds(array $assetIds): array
+    {
+        return $this->inner->findLatestByAssetIds($assetIds);
+    }
+
+    public function countByAssetIds(array $assetIds): array
+    {
+        return $this->inner->countByAssetIds($assetIds);
+    }
+
+    public function listByAssetId(int $assetId): array
+    {
+        return $this->inner->listByAssetId($assetId);
+    }
+
+    public function findByIdForOwner(int $versionId, int $ownerId): ?AssetVersion
+    {
+        return $this->inner->findByIdForOwner($versionId, $ownerId);
+    }
+
+    public function objectKeyExists(string $objectKey): bool
+    {
+        return $this->inner->objectKeyExists($objectKey);
+    }
+
+    public function nextVersionNumberFor(int $assetId): int
+    {
+        return $this->inner->nextVersionNumberFor($assetId);
     }
 }
 
 /**
  * The derivatives double whose row INSERT fails (the preview crash
- * window: the derived object landed, the row did not).
+ * window: the derived object landed, the row did not). A DELEGATOR,
+ * not a subclass: the fakes are final by repo convention.
  */
-final class FailingInsertDerivativeRepository extends FakePreviewDerivativeRepository
+final class FailingInsertDerivativeRepository implements \Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface
 {
+    public function __construct(private readonly FakePreviewDerivativeRepository $inner)
+    {
+    }
+
     public function insert(AssetPreviewDerivative $derivative): AssetPreviewDerivative
     {
         throw new \RuntimeException('derivative row insert failed (the crash window)');
+    }
+
+    public function update(AssetPreviewDerivative $derivative): AssetPreviewDerivative
+    {
+        return $this->inner->update($derivative);
+    }
+
+    public function findForVersion(int $assetVersionId, string $kind): ?AssetPreviewDerivative
+    {
+        return $this->inner->findForVersion($assetVersionId, $kind);
+    }
+
+    public function findByObjectKey(string $objectKey): ?AssetPreviewDerivative
+    {
+        return $this->inner->findByObjectKey($objectKey);
+    }
+
+    public function findVersionIdsNeedingPreview(string $kind, int $limit): array
+    {
+        return $this->inner->findVersionIdsNeedingPreview($kind, $limit);
     }
 }

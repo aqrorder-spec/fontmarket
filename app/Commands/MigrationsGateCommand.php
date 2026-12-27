@@ -85,6 +85,7 @@ final class MigrationsGateCommand extends BaseCommand
         'asset_scan_results', 'product_assets',
         'asset_preview_derivatives',  // S3-M06 WOFF2 preview derivative ledger
         'asset_cleanup_jobs',  // S3-M09 durable cleanup retry ledger (FK-free evidence)
+        'asset_object_intents',  // S3-M12 orphan-crash-window intent ledger (FK-free evidence)
         // Cart / Checkout / Order
         'carts', 'cart_items', 'checkout_sessions', 'orders',
         'order_items', 'order_status_histories',

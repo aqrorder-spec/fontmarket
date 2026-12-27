@@ -75,7 +75,8 @@
     "users",
     "wishlist_items",
     "wishlists",
-    "asset_cleanup_jobs"
+    "asset_cleanup_jobs",
+    "asset_object_intents"
   ],
   "required_columns": {
     "audit_logs": [
@@ -819,6 +820,18 @@
       "next_attempt_at",
       "created_at",
       "updated_at"
+    ],
+    "asset_object_intents": [
+      "id",
+      "intent_kind",
+      "object_key",
+      "expected_version_id",
+      "state",
+      "attempts",
+      "last_error",
+      "next_attempt_at",
+      "created_at",
+      "updated_at"
     ]
   },
   "required_unique_indexes": [
@@ -1205,6 +1218,13 @@
       "table": "asset_cleanup_jobs",
       "columns": [
         "job_kind",
+        "object_key"
+      ]
+    },
+    {
+      "table": "asset_object_intents",
+      "columns": [
+        "intent_kind",
         "object_key"
       ]
     }
@@ -2128,6 +2148,18 @@
       "columns": [
         "next_attempt_at"
       ]
+    },
+    {
+      "table": "asset_object_intents",
+      "columns": [
+        "state"
+      ]
+    },
+    {
+      "table": "asset_object_intents",
+      "columns": [
+        "next_attempt_at"
+      ]
     }
   ],
   "required_primary_keys": [
@@ -2510,6 +2542,12 @@
       "columns": [
         "id"
       ]
+    },
+    {
+      "table": "asset_object_intents",
+      "columns": [
+        "id"
+      ]
     }
   ],
   "required_column_rules": {
@@ -2655,10 +2693,10 @@
   },
   "exact_module_columns": true,
   "known_gaps": [],
-  "source_commit": "b1d223235ff0fd394b3501d7e306a20e0f3b0f3a",
-  "module_migration_file_count": 40,
-  "module_owned_table_count": 63,
-  "module_column_count": 616,
+  "source_commit": "0a0435c81f8d8f4258369a826a90f93e85b2b828",
+  "module_migration_file_count": 41,
+  "module_owned_table_count": 64,
+  "module_column_count": 626,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2666,6 +2704,7 @@
     "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php",
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php",
     "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php",
+    "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php",
     "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-020000_CreateCatalogTables.php",
     "modules/Catalog/Database/Migrations/2026-12-18-022000_CreateProductLicenseOptions.php",
@@ -2741,6 +2780,7 @@
     "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php": "7fe6e247a8daadf16c8b99ab445e5484b840a9ad",
     "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php": "41efa7fdb1647c86a352a8e136ff940168c91713",
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php": "adeb3a1af285917d01904ce9f113fd228578f077",
-    "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php": "10c75e00269329301b716ec27eb0bebe30143eb2"
+    "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php": "10c75e00269329301b716ec27eb0bebe30143eb2",
+    "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80"
   }
 }

@@ -8,7 +8,10 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
 use Modules\Asset\Config\AssetRules;
 use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetPreviewDerivativeRepositoryInterface;
+use Modules\Asset\Domain\Contracts\AssetVersionRepositoryInterface;
 use Modules\Asset\Domain\Entities\AssetCleanupJob;
+use Modules\Asset\Domain\Enums\PreviewDerivativeStatus;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Throwable;
 
@@ -33,20 +36,42 @@ final class ProcessCleanupJobs
         private readonly StorageAdapterInterface $storage,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly ?AssetVersionRepositoryInterface $versions = null,
+        private readonly ?AssetPreviewDerivativeRepositoryInterface $derivatives = null,
     ) {
     }
 
     /**
      * @param int $limit bounded batch per run
      *
-     * @return array{processed: int, done: int, failed: int, dead: int}
+     * @return array{processed: int, done: int, failed: int, dead: int, skipped: int}
      */
     public function process(int $limit): array
     {
-        $summary = ['processed' => 0, 'done' => 0, 'failed' => 0, 'dead' => 0];
+        $summary = ['processed' => 0, 'done' => 0, 'failed' => 0, 'dead' => 0, 'skipped' => 0];
 
         foreach ($this->jobs->findDueBatch($limit) as $job) {
             $summary['processed']++;
+
+            // S3-M12: the pre-delete reference re-check (the work order
+            // §5.3's last bullet): a due delete whose object has BECOME
+            // referenced (the reconciler -> processor race window) is
+            // REFUSED — the row closes with the operator-visible skip
+            // note, never a destructive delete. The optional seams keep
+            // every existing wiring (and every existing test) unchanged.
+            if ($this->objectIsReferenced($job->objectKey)) {
+                $this->jobs->save($job->asSkippedReferenced($this->clock->nowString()));
+                $summary['skipped']++;
+
+                $this->audit->record(
+                    'asset.cleanup_referenced_skip',
+                    'asset_cleanup_job',
+                    $job->id,
+                    ['object_key' => $job->objectKey, 'note' => 'the object became referenced — the delete is refused'],
+                );
+
+                continue;
+            }
 
             try {
                 $this->storage->delete($job->objectKey);
@@ -90,5 +115,28 @@ final class ProcessCleanupJobs
         }
 
         return $summary;
+    }
+
+    /**
+     * S3-M12: the reference oracle (the SAME composition the reconciler
+     * uses): a committed asset_versions row carrying the key, or a
+     * generated derivative row. Null seams (the legacy wiring) keep the
+     * exact pre-S3-M12 behavior — no re-check, every due delete processed.
+     */
+    private function objectIsReferenced(string $objectKey): bool
+    {
+        if ($this->versions !== null && $this->versions->objectKeyExists($objectKey)) {
+            return true;
+        }
+
+        if ($this->derivatives !== null) {
+            $derivative = $this->derivatives->findByObjectKey($objectKey);
+
+            if ($derivative !== null && $derivative->status === PreviewDerivativeStatus::GENERATED) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

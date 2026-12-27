@@ -83,6 +83,18 @@ final class AssetCleanupJob
     }
 
     /**
+     * S3-M12: the referenced-skip closure — the processor's pre-delete
+     * reference re-check found the object has BECOME referenced (the
+     * reconciler -> processor race window): the delete is REFUSED, the
+     * row closes as done with the operator-visible skip note (never a
+     * destructive delete of referenced material).
+     */
+    public function asSkippedReferenced(string $now): self
+    {
+        return new self($this->id, $this->jobKind, $this->objectKey, CleanupJobStatus::DONE, $this->attempts, 'skipped: the object became referenced — the delete is refused', null, $this->createdAt, $now);
+    }
+
+    /**
      * The ledger's redaction posture (plan invariant 4 / AST-DC-07):
      * last_error carries STORAGE FAILURE MESSAGES only — every
      * URL-shaped token (query strings, signatures, presigned values)

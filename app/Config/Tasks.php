@@ -44,6 +44,11 @@ class Tasks extends BaseTasks
         // state) + the ready-reference reconciliation (alert-only).
         $scheduler->command('asset:cleanup-orphans')->hourly();
 
+        // S3-M12: the orphan-reconciliation batch — the object-intent
+        // ledger (grace + the reference re-check + the durable cleanup
+        // scheduling + the closure sweep).
+        $scheduler->command('asset:reconcile-object-intents')->hourly();
+
         // Cart expiry cleanup (CHK-006, idempotent)
         $scheduler->command('cart:cleanup')->daily('03:00');
 
