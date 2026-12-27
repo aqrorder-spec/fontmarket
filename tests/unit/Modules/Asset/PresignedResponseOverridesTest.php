@@ -13,7 +13,7 @@ use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Signer;
 use Modules\Delivery\Application\Commands\RequestDownload;
 use Modules\Delivery\Application\Queries\EntitlementAuthorizationQuery;
-use Tests\Support\Asset\FakeAssetVersionRepository;
+use Tests\Support\Delivery\FakeAssetVersionRepository;
 use Tests\Support\Asset\S3FakeTransport;
 use Tests\Support\Creator\FixedClock;
 use Tests\Support\Creator\SpyAuditWriter;
@@ -93,7 +93,8 @@ final class PresignedResponseOverridesTest extends TestCase
         );
 
         $adapter  = $this->adapter();
-        $versions = new FakeAssetVersionRepository([$version]);
+        $versions = new FakeAssetVersionRepository();
+        $versions->add($version);
         $grants   = new InMemoryDownloadGrantRepository();
         $events   = new InMemoryDownloadEventRepository();
         $clock    = new \Tests\Support\Delivery\FixedClock();
