@@ -55,6 +55,24 @@ final class AssetRules
     public const FINAL_OBJECT_CACHE_CONTROL = 'private, max-age=0, must-revalidate';
 
     /**
+     * S3-M05 safe-package caps (deep archive gate):
+     *
+     * NEEDS_REVIEW (PRD-silent specifics awaiting Product Owner
+     * ratification, the same posture as the format list):
+     *   - entry-count ceiling per archive;
+     *   - aggregate DECLARED uncompressed-size ceiling (decided from
+     *     the central directory BEFORE any extraction — a bomb never
+     *     inflates);
+     *   - per-entry compression-ratio ceiling (the classic 100:1
+     *     hardening bound; stored entries are 1:1).
+     */
+    public const MAX_ARCHIVE_ENTRIES = 1024;
+
+    public const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 1073741824;
+
+    public const MAX_ARCHIVE_COMPRESSION_RATIO = 100;
+
+    /**
      * Allowed formats: extension => detection facts.
      *
      * - 'magic'  : hex-prefix signatures (empty = no reliable magic bytes,
@@ -68,14 +86,18 @@ final class AssetRules
      * Font binaries carry the sfnt/wOFF/wOF2 signatures; 'otf' accepts
      * BOTH sfnt versions — 0x00010000 (TrueType outlines) and 'OTTO'
      * 0x4F54544F (CFF outlines, ASSET-VAL-001) — per the OpenType spec;
-     * container and image formats follow their spec signatures.
+     * container and image formats follow their spec signatures. The woff2
+     * signature is 0x774F4632 ('wOF2', W3C WOFF 2.0) — the S3-M05 RED run
+     * (52119150673) caught the previous 0x774F3232 ('wO22') typo that no
+     * real WOFF2 file could ever match, so the corrected magic is part of
+     * this batch.
      */
     public const FORMATS = [
         // Font binaries (paid master material — STR-001 private class)
         'otf'   => ['magic' => ['00010000', '4F54544F'], 'mime' => 'font/otf'],
         'ttf'   => ['magic' => ['00010000'], 'mime' => 'font/ttf'],
         'woff'  => ['magic' => ['774F4646'], 'mime' => 'font/woff'],
-        'woff2' => ['magic' => ['774F3232'], 'mime' => 'font/woff2'],
+        'woff2' => ['magic' => ['774F4632'], 'mime' => 'font/woff2'],
         // Packaging / docs
         'zip'   => ['magic' => ['504B0304'], 'mime' => 'application/zip'],
         'pdf'   => ['magic' => ['25504446'], 'mime' => 'application/pdf'],

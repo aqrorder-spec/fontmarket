@@ -27,6 +27,11 @@ use Modules\Asset\Domain\ValueObjects\ValidationResult;
  *     one (WebP: RIFF prefix + 'WEBP' at offset 8..11, ADR-0028
  *     ASSET-VAL-002 — the RIFF prefix alone accepts ANY RIFF container
  *     as image/webp);
+ *   - S3-M05 DEEP gate (SafePackageInspector): after the magic match,
+ *     zip material is central-directory-scanned (path safety, modes,
+ *     bombs, malformed structures — zero inflation) and font material
+ *     is table-directory-parsed (structure beyond the magic prefix,
+ *     T-S3-018);
  *   - detected content type + extension returned for the final object key.
  *
  * The rule set is constructor-injected so tests and owner deployments can
@@ -41,10 +46,12 @@ final class BasicAssetValidator implements AssetValidatorInterface
      * @param array<string, array{magic: list<string>, mime: string, fourcc?: array{offset: int, hex: string}}> $formats
      *        extension => detection facts
      * @param int $maxBytes global size ceiling
+     * @param SafePackageInspector $inspector S3-M05 deep content gate (default: the AssetRules caps)
      */
     public function __construct(
         private readonly array $formats = AssetRules::FORMATS,
         private readonly int $maxBytes = AssetRules::MAX_UPLOAD_BYTES,
+        private readonly SafePackageInspector $inspector = new SafePackageInspector(),
     ) {
     }
 
@@ -154,6 +161,13 @@ final class BasicAssetValidator implements AssetValidatorInterface
                 // secondary FourCC must ALSO match it at the declared
                 // offset (bytes too short = no match).
                 if ($this->fourccMatches($input->bytes, $format)) {
+                    // S3-M05 deep gate: structure beyond the magic prefix.
+                    $deep = $this->deepGateViolationsForBytes($extension, $input->bytes);
+
+                    if ($deep !== []) {
+                        return ValidationResult::fail($deep);
+                    }
+
                     // Magic bytes match the declared format's signature.
                     return ValidationResult::pass($checksum, $size, $format['mime'], $extension);
                 }
@@ -208,6 +222,14 @@ final class BasicAssetValidator implements AssetValidatorInterface
                 // secondary FourCC must ALSO match it at the declared
                 // offset (bytes too short = no match).
                 if ($this->fourccMatches($probe, $format)) {
+                    // S3-M05 deep gate: structure beyond the magic prefix
+                    // (positioned bounded reads — never a whole-body load).
+                    $deep = $this->deepGateViolationsForFile($extension, $input->localPath);
+
+                    if ($deep !== []) {
+                        return ValidationResult::fail($deep);
+                    }
+
                     // Magic bytes match the declared format's signature.
                     return ValidationResult::pass($checksum, $size, $format['mime'], $extension);
                 }
@@ -307,6 +329,37 @@ final class BasicAssetValidator implements AssetValidatorInterface
         $slice = strtolower(bin2hex(substr($bytes, $offset, $length)));
 
         return $slice === strtolower($format['fourcc']['hex']);
+    }
+
+    /**
+     * S3-M05 deep-gate dispatch (bytes lane): archives get the
+     * central-directory scan; font formats get the table-directory
+     * parse; everything else keeps the shallow gate only.
+     *
+     * @return list<string>
+     */
+    private function deepGateViolationsForBytes(string $extension, string $bytes): array
+    {
+        return match ($extension) {
+            'zip'                   => $this->inspector->inspectArchiveString($bytes),
+            'ttf', 'otf', 'woff', 'woff2' => $this->inspector->inspectFontString($bytes, $extension),
+            default                 => [],
+        };
+    }
+
+    /**
+     * S3-M05 deep-gate dispatch (file lane) — the drift-locked twin
+     * of the bytes dispatch (identical verdicts by construction).
+     *
+     * @return list<string>
+     */
+    private function deepGateViolationsForFile(string $extension, string $localPath): array
+    {
+        return match ($extension) {
+            'zip'                   => $this->inspector->inspectArchiveFile($localPath),
+            'ttf', 'otf', 'woff', 'woff2' => $this->inspector->inspectFontFile($localPath, $extension),
+            default                 => [],
+        };
     }
 
     private static function isSha256Hex(string $value): bool
