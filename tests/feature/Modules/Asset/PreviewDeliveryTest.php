@@ -142,7 +142,7 @@ final class PreviewDeliveryTest extends TestCase
         // (= DOMDocument::saveHTML() — a NORMALIZED serialization). The RAW
         // wire bytes come through the response accessor only.
         self::assertSame(self::WOFF2_BYTES, (string) $result->response()->getBody());
-        self::assertSame((string) strlen(self::WOFF2_BYTES), (string) $result->header('Content-Length')->getValue());
+        self::assertSame((string) strlen(self::WOFF2_BYTES), (string) $result->response()->header('Content-Length')->getValue());
     }
 
     public function testAnAllowedOriginEchoesTheCorsHeader(): void
