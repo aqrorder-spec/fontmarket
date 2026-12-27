@@ -7,6 +7,7 @@ namespace Tests\Unit\Modules\Asset;
 use Modules\Asset\Infrastructure\Adapters\Storage\LocalFilesystemAdapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Adapter;
 use Modules\Asset\Infrastructure\Adapters\Storage\S3SigV4Signer;
+use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterInterface;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageAdapterException;
 use Modules\Asset\Infrastructure\Adapters\Storage\StorageSizeCapExceededException;
 use Tests\Support\Asset\S3FakeTransport;
