@@ -330,7 +330,8 @@ final class DurableCleanupEndToEndTest extends TestCase
         $result = $process->handle($this->actor(), (int) $session->id);
 
         self::assertSame(\Modules\Asset\Domain\Enums\UploadStatus::READY, $result->status, 'The promotion stands — the ledger failure never endangers the master path.');
-        self::assertSame([], $unavailable->captured, 'The unavailable ledger captured NOTHING (the log line is the last-resort record).');
+        self::assertNotSame([], $unavailable->captured, 'The capture attempt WAS made (the quiet lane never skips it).');
+        self::assertSame([], db()->table('asset_cleanup_jobs')->get()->getResultArray(), 'Nothing persisted — no delete ever runs without durable intent.');
     }
 
     public function testTheCleanupAuditRedactsSecrets(): void
