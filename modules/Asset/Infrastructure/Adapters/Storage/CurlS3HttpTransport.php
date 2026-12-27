@@ -59,12 +59,18 @@ final class CurlS3HttpTransport implements S3HttpTransport
             return $length;
         };
 
-        curl_setopt_array($handle, [
+        // S3-M10 (the local proof's first real-wire HEAD): CURLOPT_POSTFIELDS
+        // — even an EMPTY string — flips cURL into POST-shaped response
+        // expectations, so a HEAD answer (Content-Length: <object size>, NO
+        // body) died as curl 18 "end of response with N bytes missing".
+        // Fix: an empty body never rides POSTFIELDS, and a HEAD sets
+        // NOBODY so cURL expects the header-only answer (the exact
+        // posture real S3 clients use).
+        $options = [
             CURLOPT_URL            => $url,
             CURLOPT_CUSTOMREQUEST  => $method,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER     => $headerLines,
-            CURLOPT_POSTFIELDS     => $body,
             CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
             CURLOPT_TIMEOUT        => $this->readTimeout,
             CURLOPT_FOLLOWLOCATION => false,
@@ -77,7 +83,17 @@ final class CurlS3HttpTransport implements S3HttpTransport
             CURLOPT_PROTOCOLS      => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => 0,
             CURLOPT_HEADERFUNCTION => $onHeaderLine,
-        ]);
+        ];
+
+        if ($body !== '') {
+            $options[CURLOPT_POSTFIELDS] = $body;
+        }
+
+        if ($method === 'HEAD') {
+            $options[CURLOPT_NOBODY] = true;
+        }
+
+        curl_setopt_array($handle, $options);
 
         $responseBody = curl_exec($handle);
 
