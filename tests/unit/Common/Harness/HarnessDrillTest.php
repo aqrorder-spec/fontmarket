@@ -351,6 +351,11 @@ final class InMemoryStorageDouble implements \Modules\Asset\Infrastructure\Adapt
     {
         return null;
     }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (the drill reads through get()).
+    }
 }
 
 /**
@@ -410,6 +415,11 @@ final class CorruptingStorageAdapter implements \Modules\Asset\Infrastructure\Ad
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         return null;
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (the drill reads through get()).
     }
 }
 
@@ -501,5 +511,10 @@ final class ScriptedStorageAdapter implements \Modules\Asset\Infrastructure\Adap
     public function presign(string $objectKey, string $method, int $ttlSeconds): ?string
     {
         return null;
+    }
+
+    public function readToStream(string $objectKey, $destination, ?int $maxBytes = null): void
+    {
+        // No-op double (the drill reads through get()).
     }
 }
