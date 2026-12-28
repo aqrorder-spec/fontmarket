@@ -331,3 +331,13 @@ code/schema/workflow paths changed; HARN-01..08 frozen surfaces untouched; no cr
 HARN-09 runtime stays **OPEN / owner-blocked** (HARN-10 registry denial — unchanged by this wave); the owner
 decision register (DEC-008/010/011/012/013/014, DEC-IDR-PAYMENT-ROUTE + domain policies) remains the gate on
 every implementation lane above.
+
+**Re-run evidence (executed 2026-12-28, the closure record):** `schema-contract-matrix.yml` dispatched by
+workflow at the Wave B batch HEAD `8a9f768` — **run 52307914192 (workflow_dispatch) — SUCCESS with all three
+jobs green: "Contract on PHP 8.4 / MySQL 8.4" (job 161770861571) success · "Contract on PHP 8.4 / MariaDB 11.4"
+(job 161770860999) success · "MySQL 8.4 vs MariaDB 11.4 parity" (job 161771525484) success** — the genuine
+first-hand re-run of the schema-contract checks at the audit HEAD, no production credentials. The financial
+consistency half stands on the code-identity basis recorded above (CI 52302164658 @ `e39cff6`: MysqlConcurrency
+37/2291 incl. FinancialScaleMeasurementTest; Tests 2135/9707 + 37 skips; migrations:gate 3× PASSED — the tree
+diff `e39cff6..8a9f768` is docs-only, proven). The batch push's own lanes: CI 52307732790 SUCCESS (the docs-only
+cheap detector — expensive suites skipped by design) + Docs Audit Sync 52307803530 SUCCESS.
