@@ -94,12 +94,14 @@ final class OrderPlacementConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertSame('pending_payment', (string) $orderRows[0]['status']);
 
         // The losing writer's replay re-runs NOTHING: one history row,
-        // one OrderCreated outbox event for the whole race.
+        // one OrderCreated outbox event for the whole race. The outbox's
+        // aggregate_id IS the order id (the payload carries order_id, not
+        // the public order number — run 52322739941's CI feedback).
         $this->assertSame(1, db()->table('order_status_histories')->where('order_id', $orderId)->countAllResults());
 
         $createdEvents = db()->table('outbox_events')
             ->where('event_name', 'order.created')
-            ->like('payload', (string) $outA['orderNumber'])
+            ->where('aggregate_id', (string) $orderId)
             ->countAllResults();
 
         $this->assertSame(1, $createdEvents, 'Exactly one order.created outbox event for the race.');
