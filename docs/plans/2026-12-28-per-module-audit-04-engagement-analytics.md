@@ -44,3 +44,11 @@
 ## 5. Push plan
 
 Single batch push at completion → poll the docs-only CI lane + docs-audit-sync → the closure-note commit's own lanes follow the standing next-session recovery pattern. No schema-contract dispatch. After PM-AUD-04 the recorded sequencing continues: rows 1/7/11/23/27 (Identity, Creator, Notification, Admin, Settings) → 15/16 LAST (Payment/Finance, riding their FIN-CP02 trails).
+
+## 6. Push record (append-only) + deviations from §1-§4, recorded honestly
+
+| Push | Content | CI |
+|---|---|---|
+| Audit | the deliverable + master inventory §10.6 + PROGRESS/SDD_LEDGER/MEMORY rows + this record | docs-only lane + Docs Audit Sync — ids recorded in the deliverable's §6 closure record |
+
+Deviations and corrections, first-hand: the scope line's "22 route registrations" for Engagement is **16 registrations in 6 groups** (`Config/Routes.php` :51-:84); Analytics is 24 files (23 PHP + README), not 23. The hypothesis ANA-E ("the recorder's `$payload + […]` union … the PM2-LIC-04 class verbatim") was REJECTED on the read — the union is by design and no emitter carries the reserved `_` meta keys. The ENG-D "auto-hide rule" question: none exists (a report never auto-suspends — verified in `ModerateReviewReport`). Beyond the plan's hypotheses the audit found PM4-ENG-03 (the single-page queues) and PM4-ANA-02/03/05, and it added an instrument the plan did not name — the MUTATION PROBE (the wildcard sink was unwired locally and the full Tests suite stayed GREEN (2186 tests / 9813 assertions / 50 skipped — identical to the baseline), i.e. deleting the only path of 10 of the 14 minimum events changes not one assertion;). §2's step (6) "the real-engine rule" was executed twice (the aggregate SQL on MySQL; the at-least-once replay — the latter PROVED PM4-ANA-01). Acceptance criteria 1-4 met: both modules evidence-templated, the 14-event map complete, PK/FK recorded from the migration files, zero code/schema/workflow paths, HARN frozen, no credentials, the DEC register untouched (three owner notes recorded OPEN, none decided).
