@@ -311,6 +311,16 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'product_license_options',
             'categories',
             'tags',
+            // PM4-REM-01 lanes (2026-12-28): the post-purchase pair's tables,
+            // child-first (reports before reviews — FK RESTRICT; items
+            // before wishlists; reviews/wishlists before products/users).
+            // analytics_events carries the CartUpsert children's direct
+            // appends too (the PM3-CAT-08 carried note): it joins the list.
+            'analytics_events',
+            'review_reports',
+            'reviews',
+            'wishlist_items',
+            'wishlists',
             'products',
             'font_families',
             'license_templates',

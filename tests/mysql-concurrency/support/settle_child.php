@@ -1207,6 +1207,162 @@ try {
                 'itemCount'   => $before === null ? 0 : count($before->items),
             ], 0);
         })(),
+        'engagement-moderate' => (static function () use ($args): void {
+            // PM4-REM-01 (PM-AUD-04 PM4-ENG-01, 2026-12-28): the REAL
+            // ModerateReview on THIS process's own MySQL connection — the
+            // review race lanes' driver (approve × reject on one pending
+            // review; owner-edit × approve). A stale writer must answer the
+            // TYPED refusal (the state-machine verdict for the committed
+            // row, or the "changed since it was loaded" refusal); both
+            // writers reporting success is the lane's RED.
+            $reviewId = (int) ($args['reviewId'] ?? 0);
+            $userId   = (int) ($args['userId'] ?? 0);
+            $to       = (string) ($args['to'] ?? 'approved');
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'engagement-moderate', 'error' => 'unknown moderator id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $reviews = \Modules\Engagement\Config\Services::reviewRepository();
+
+            // Deterministic race: when markers are supplied, both children
+            // hold the SAME stale read (find) until the peer has read too.
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $reviews = new \Tests\Support\Mysql\HoldingReviewRepository(
+                    $reviews,
+                    'find',
+                    (string) $args['ownMarker'],
+                    (string) $args['peerMarker'],
+                );
+            }
+
+            $moderate = new \Modules\Engagement\Application\Commands\ModerateReview(
+                $reviews,
+                service('auditWriter'),
+                new \Common\Time\SystemClock(),
+            );
+
+            try {
+                $moderate->handle(
+                    $actor,
+                    $reviewId,
+                    \Modules\Engagement\Domain\Enums\ReviewStatus::from($to),
+                    'concurrency child',
+                );
+
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'engagement-moderate',
+                    'decided' => true,
+                    'status'  => $to,
+                ], 0);
+            } catch (\Common\State\InvalidTransitionException | \Modules\Engagement\Domain\Exceptions\InvalidReviewStatus $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'engagement-moderate',
+                    'decided' => false,
+                    'raced'   => true,
+                    'class'   => $raced::class,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'engagement-edit' => (static function () use ($args): void {
+            // PM4-REM-01 (PM4-ENG-01): the owner's UpdateOwnReview — the
+            // other writer of the owner-edit × approve race lane.
+            $reviewId = (int) ($args['reviewId'] ?? 0);
+            $userId   = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'engagement-edit', 'error' => 'unknown owner id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $reviews = \Modules\Engagement\Config\Services::reviewRepository();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $reviews = new \Tests\Support\Mysql\HoldingReviewRepository(
+                    $reviews,
+                    'find',
+                    (string) $args['ownMarker'],
+                    (string) $args['peerMarker'],
+                );
+            }
+
+            $update = new \Modules\Engagement\Application\Commands\UpdateOwnReview($reviews, service('auditWriter'));
+
+            try {
+                $update->handle($actor, $reviewId, 5, 'Edited title', (string) ($args['body'] ?? 'Edited by the owner child.'));
+
+                emit(['ok' => true, 'mode' => 'engagement-edit', 'updated' => true], 0);
+            } catch (\Modules\Engagement\Domain\Exceptions\InvalidReviewStatus $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'engagement-edit',
+                    'updated' => false,
+                    'raced'   => true,
+                    'class'   => $raced::class,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'engagement-submit-review' => (static function () use ($args): void {
+            // PM4-REM-01 (PM4-COV-01 e): two SubmitReview for ONE (buyer,
+            // product) — the SILENT arm of reviews UNIQUE(buyer_id,
+            // product_id) on the real engine. The hold sits on the advisory
+            // pre-check (findByBuyerProduct), so both children pass it.
+            // Eligibility rides the lane's fake: the race under test is the
+            // UNIQUE anchor, not the License seam.
+            $productId = (int) ($args['productId'] ?? 0);
+            $userId    = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'engagement-submit-review', 'error' => 'unknown buyer id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $reviews = \Modules\Engagement\Config\Services::reviewRepository();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $reviews = new \Tests\Support\Mysql\HoldingReviewRepository(
+                    $reviews,
+                    'findByBuyerProduct',
+                    (string) $args['ownMarker'],
+                    (string) $args['peerMarker'],
+                );
+            }
+
+            $submit = new \Modules\Engagement\Application\Commands\SubmitReview(
+                $reviews,
+                new \Tests\Support\Engagement\FakeReviewEligibilityQuery([$userId => [$productId]]),
+                service('auditWriter'),
+            );
+
+            try {
+                $reviewId = $submit->handle($actor, $productId, 5, 'Racing submission', 'Submitted by the racing child buyer.');
+
+                emit(['ok' => true, 'mode' => 'engagement-submit-review', 'submitted' => true, 'reviewId' => $reviewId], 0);
+            } catch (\Modules\Engagement\Domain\Exceptions\DuplicateReview $raced) {
+                emit([
+                    'ok'        => true,
+                    'mode'      => 'engagement-submit-review',
+                    'submitted' => false,
+                    'raced'     => true,
+                    'class'     => $raced::class,
+                    'reason'    => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
         'catalog-decide' => (static function () use ($args): void {
             // PM3-REM-01 (PM-AUD-03 PM3-CAT-01, 2026-12-28): the REAL
             // DecideProduct on THIS process's own MySQL connection — the
