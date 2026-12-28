@@ -1,5 +1,27 @@
 # Module Release Gates (session 14; sessions 15–17 updates)
 
+> **Wave A update (2026-12-28, Audit Wave A — evidence re-base, history
+> preserved):** the current code-carrying CI evidence for every gate reference
+> below is run `52283553054` @ `9a7f2b8` (Tests 2135/9707 + 37 env-gated
+> skips, Security 260/834, MysqlConcurrency 37/2293, migrations:gate
+> inventory/pre/post all PASSED, composer audit exit 0, Vite build OK) with the
+> docs-only closure pair `52287151418`/`52287151428` @ `6b08565`; the
+> MODULE-FLOW-ACCEPTANCE.csv `ci_run` column was refreshed to `52283553054` in
+> this batch (test paths and verdicts unchanged — the full suite executed green
+> on that run; the older runs cited below remain listed as history, never
+> deleted). The agent-side/owner-side distinction is restated: every
+> GitHub-verifiable item is agent-side CI evidence — a green CI job is never a
+> runtime pass, a skipped/blocked case is never a pass, and the owner-side
+> drills of §B–§D stay the owner's alone. Harness posture at this re-base:
+> HARN-09 static compose contract PASS with the live exact-pinned-image matrix
+> **BLOCKED — REGISTRY ACCESS** (HARN-10; the owner wires `QUAY_USERNAME`/
+> `QUAY_TOKEN` repository secrets or runs the owner-side evidence pack with
+> `docker login quay.io` — runbook §5); HARN-11 T06 negative-control classifier
+> FIXED-CI / AGENT-SIDE COMPLETE (the classified failure modes; HARN-09
+> runtime stays OPEN). The 28-module scope view (the ten NO-MODULE-ROOT domains
+> + the operating-mode control plane) lives in
+> `docs/audit/MODULE-28-MASTER-INVENTORY.md`.
+
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22). Canonical owner handoff remains
 > `docs/runbooks/WAV-01-HANDOFF.md`; session-15 companions:

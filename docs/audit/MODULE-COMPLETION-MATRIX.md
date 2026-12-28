@@ -1,5 +1,25 @@
 # Module Completion Audit Matrix (session 14; sessions 15–18 updates)
 
+> **Wave A 28-module extension (2026-12-28, Audit Wave A):** this matrix
+> remains the **18-root in-MVP completion matrix** (its module ladder: 18 roots
+> — twelve CI-VERIFIED-class, six BLOCKED-class per the §2 rows and the
+> counts line below, unchanged). The owner-supplied 28-module SSOT adds ten
+> target domains with **no standalone module root** (`Content`, `Localization`,
+> `Services Marketplace`, `Marketing`, `Tax / Compliance`, `Support / Dispute`,
+> `Integration Hub`, `Developer / Public API`, `Automation`, `Operations`) plus
+> the **marketplace operating-mode control plane** (MOM-00..MOM-08: NOT
+> EVIDENCED in the tree — first-hand discovery grep returned zero
+> `OperatingMode`/`CapabilityRegistry`/`MarketplaceConfiguration` paths). Those
+> rows, the read-only discovery evidence, the owner decision register and the
+> production-verification register (PV-01..PV-11) are tracked in the NEW
+> authoritative inventory: **`docs/audit/MODULE-28-MASTER-INVENTORY.md`** (first
+> -hand counts at HEAD `6b08565`; the read-only discovery proved the ten
+> no-root claim; the MODULE-EVIDENCE.csv Engagement row was corrected in the
+> same batch). Current code-carrying evidence: run `52283553054` @ `9a7f2b8`
+> (Tests 2135/9707 + 37 skips; Security 260/834; MysqlConcurrency 37/2293;
+> migrations:gate 3× PASSED; composer audit 0). The session blocks below stay
+> byte-identical (append-only; the historical counts line is untouched).
+
 > **ADR-0026 activation reconciliation (2026-12-26, STOREFRONT Batch E /
 > FM-ST-13):** the summary-table Engagement row and the counts line below now
 > match this document's own §2.18 (CI-VERIFIED per the 2026-12-23 owner scope

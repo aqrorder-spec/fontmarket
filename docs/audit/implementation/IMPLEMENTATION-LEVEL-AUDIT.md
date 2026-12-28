@@ -1,5 +1,23 @@
 # FontMarket — Implementation-Level Audit (Repository Evidence)
 
+> **SUPERSEDED-BASELINE NOTICE (2026-12-28, Audit Wave A — read first):**
+> this document's audited commit `24c1842` and its Actions run `#70`/`50824470965`
+> are HISTORICAL evidence snapshots, not the current state. Its
+> "Repository-wide findings" bullet claiming Engagement has "no route,
+> application/domain implementation, migration, or module tests" is
+> **SUPERSEDED 2026-12-23 by ADR-0026** (the owner scope activation; activation
+> run `51122232125` @ `c6959ad`) — the Engagement module now carries 58 files /
+> 3 migrations / 16 route registrations and is CI-VERIFIED. The body below is
+> preserved verbatim as the historical audit record (append-only rule; nothing
+> is silently rewritten). The CURRENT authoritative module evidence is
+> `docs/audit/implementation/MODULE-EVIDENCE.csv` (Engagement row corrected in
+> Wave A) and the 28-module master inventory
+> `docs/audit/MODULE-28-MASTER-INVENTORY.md` (current HEAD, first-hand counts,
+> the ten NO-MODULE-ROOT domains, the MOM audit and the owner/production
+> registers). Current code-carrying CI evidence: run `52283553054` @ `9a7f2b8`
+> (Tests 2135/9707 + 37 env-gated skips, Security 260/834, MysqlConcurrency
+> 37/2293, migrations:gate 3× PASSED, composer audit 0).
+
 **Repository:** `aqrorder-spec/fontmarket`  
 **Branch:** `main`  
 **Audited commit:** `24c1842d6e67fba9823aaf8fce1759e07bd54a97`  

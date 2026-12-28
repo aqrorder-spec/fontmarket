@@ -1,5 +1,15 @@
 # FontMarket Implementation-Level Audit
 
+> **Wave A note (2026-12-28):** the audit target commit `24c1842` below is the
+> HISTORICAL session snapshot. The current re-based authority:
+> `IMPLEMENTATION-LEVEL-AUDIT.md` carries the Wave A SUPERSEDED-BASELINE
+> notice; `MODULE-EVIDENCE.csv`'s Engagement row is corrected to VERIFIED-CI
+> (ADR-0026 activation — the earlier MISSING disposition was stale); the
+> current code-carrying evidence is run `52283553054` @ `9a7f2b8` (Tests
+> 2135/9707 + 37 skips). The 28-module scope view (the ten NO-MODULE-ROOT
+> domains + the operating-mode control plane) is
+> `docs/audit/MODULE-28-MASTER-INVENTORY.md`.
+
 Audit target: `aqrorder-spec/fontmarket`, `main`, commit `24c1842d6e67fba9823aaf8fce1759e07bd54a97`.
 
 Files:

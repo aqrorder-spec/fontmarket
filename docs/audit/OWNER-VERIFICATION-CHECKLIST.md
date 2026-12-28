@@ -1,5 +1,23 @@
 # Owner Verification Checklist (session 15; session-16 reconciliation; session-17 update)
 
+> **Wave A update (2026-12-28, Audit Wave A — evidence re-base, history
+> preserved):** §A's current code-carrying evidence is run `52283553054` @
+> `9a7f2b8` (Tests 2135/9707 + 37 env-gated skips, Security 260/834,
+> MysqlConcurrency 37/2293, migrations:gate inventory/pre/post all PASSED,
+> composer audit exit 0, Vite build OK) — the older runs cited below stay
+> listed as history. §B–§D remain owner-only and UNCHANGED: the agent does not
+> check them, and no owner-side status was changed by the documentation batch.
+> Harness posture for the owner's drill planning: HARN-09's owner-side evidence
+> pack now requires `docker login quay.io` FIRST (HARN-10 registry denial — the
+> pinned quay.io images are no longer anonymously pullable) OR wiring the
+> `QUAY_USERNAME`/`QUAY_TOKEN` repository secrets (the CI live matrix then
+> executes automatically on the next push; credentials never in chat or source
+> control); HARN-11 T06's classified negative-control hardening is agent-side
+> complete. The 28-module scope view (the ten NO-MODULE-ROOT domains, the
+> operating-mode control plane, the decision register DEC-008/009/010/011/012/
+> 013/014/DEC-IDR-PAYMENT-ROUTE and PV-01..PV-11) lives in
+> `docs/audit/MODULE-28-MASTER-INVENTORY.md`.
+
 > Final verification packet for the owner, per the owner order
 > "Fontmarket — Owner Decisions, Production Integration & Release
 > Readiness" (2026-12-22), §10. Every agent-side (GitHub-verifiable)
