@@ -50,7 +50,7 @@ final class OrderSnapshotQueryDecodesItemPayloadsTest extends TestCase
             DatabaseProvider::orderItemRepository(),
         );
 
-        $snapshot = $query->orderWithItems(1);
+        $snapshot = $query->orderWithItems(2);
 
         $this->assertNotNull($snapshot);
         $this->assertSame('paid', $snapshot->order['status']);
@@ -72,7 +72,7 @@ final class OrderSnapshotQueryDecodesItemPayloadsTest extends TestCase
             DatabaseProvider::orderItemRepository(),
         );
 
-        $item = $query->orderWithItems(1)->items[0];
+        $item = $query->orderWithItems(2)->items[0];
 
         // The exact construction the issuance command performs per item —
         // the LIC-002 basis (throws when the payload is missing/raw text).
