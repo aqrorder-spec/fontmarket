@@ -252,6 +252,22 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'auth_identities',
             'outbox_events',
             'order_status_histories',
+            // PM2-REM-01 lanes (2026-12-28): the fulfillment lanes' tables,
+            // child-first — download_events BEFORE download_grants (FK
+            // grant_id RESTRICT), download_grants BEFORE entitlements/
+            // users/asset_versions (3 RESTRICT FKs), asset_versions BEFORE
+            // assets/users, entitlements BEFORE order_items/orders/products/
+            // license_snapshots/users/asset_versions, license_snapshots
+            // BEFORE order_items/product_license_options/license_templates.
+            // Same lesson class as F-06 above: every table a lane writes
+            // joins the teardown child-first or the first lane's teardown
+            // dies on the FK and poisons every later lane.
+            'download_events',
+            'download_grants',
+            'asset_versions',
+            'assets',
+            'entitlements',
+            'license_snapshots',
             'ledger_entries',
             'finance_refund_allocation_creators',
             'finance_refund_allocations',

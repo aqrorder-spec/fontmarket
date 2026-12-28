@@ -1173,6 +1173,136 @@ try {
                 ], 0);
             }
         })(),
+        'license-issue' => (static function () use ($args): void {
+            // PM2-REM-01 (PM-AUD-02 PM2-LIC-01, 2026-12-28): the REAL
+            // IssueEntitlementsForOrder on THIS process's own MySQL
+            // connection — the issuance race lane's driver. Two drivers can
+            // race the same order (the outbox replay and the manual spark
+            // retry — claim-with-lease protects event-vs-event ONLY), so
+            // the lane spawns two of these children on one paid order: the
+            // loser must TRANSLATE its raced duplicate (both CI4 shapes)
+            // into the skip semantics and exit CLEANLY, never a raw
+            // unique-key death. No actor seam: the command is an
+            // application-level fulfillment machine.
+            $orderId = (int) ($args['orderId'] ?? 0);
+
+            if ($orderId <= 0) {
+                emit(['ok' => false, 'mode' => 'license-issue', 'error' => 'orderId is required'], 1);
+            }
+
+            $granted = \Modules\License\Config\Services::issueEntitlements()->issue($orderId);
+
+            emit([
+                'ok'      => true,
+                'mode'    => 'license-issue',
+                'granted' => $granted,
+                'replayed' => $granted === 0,
+            ], 0);
+        })(),
+        'delivery-redeem' => (static function () use ($args): void {
+            // PM2-REM-01 (PM-AUD-02 PM2-DEL-02(a), 2026-12-28): the REAL
+            // RedeemGrant command on THIS process's own MySQL connection —
+            // the DEL-001 conditional-CAS redemption race lane's driver.
+            // The buyer actor is resolved from the real DB without a
+            // session (ActorContextFactory::forUserId + the buyer group's
+            // DOWNLOADS_REQUEST matrix row — the cart-add child precedent).
+            $userId   = (int) ($args['userId'] ?? 0);
+            $grantRef = (string) ($args['grantRef'] ?? '');
+
+            if ($userId <= 0 || $grantRef === '') {
+                emit(['ok' => false, 'mode' => 'delivery-redeem', 'error' => 'userId and grantRef are required'], 1);
+            }
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'delivery-redeem', 'error' => 'unknown buyer id'], 1);
+            }
+
+            try {
+                \Modules\Delivery\Config\Services::redeemGrant()->handle($actor, $grantRef);
+
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'delivery-redeem',
+                    'redeemed' => true,
+                ], 0);
+            } catch (\Common\State\InvalidTransitionException $raced) {
+                // The conditional redemption moved nothing: the parallel
+                // writer (another redeem, or the expiry sweep) won the row —
+                // the typed transition failure IS the losing writer's clean
+                // outcome (the DEL-001 discipline).
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'delivery-redeem',
+                    'redeemed' => false,
+                    'raced'    => true,
+                    'from'     => $raced->from,
+                ], 0);
+            } catch (\Modules\Delivery\Domain\Exceptions\GrantExpired $lazyExpiry) {
+                // This redeem's OWN lazy-expiry branch won the issued→expired
+                // move (the row was TTL-elapsed and still issued at read).
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'delivery-redeem',
+                    'redeemed' => false,
+                    'expired' => true,
+                ], 0);
+            }
+        })(),
+        'delivery-sweep' => (static function () use ($args): void {
+            // PM2-REM-01 (PM-AUD-02 PM2-DEL-01 + PM2-DEL-02(b), 2026-12-28):
+            // the download-grant TTL sweep — the loop body of
+            // ExpireGrantsCommand::run mirrored 1:1 over the REAL repository
+            // seams (the sweep has no application seam to drive: the command
+            // is a CLI BaseCommand — the checkout-expire child precedent),
+            // carrying the SAME verdict-checked discipline the command body
+            // gains this batch: the expired download_events row is appended
+            // ONLY on markExpired's TRUE verdict — a redemption that landed
+            // between selection and write leaves the row 'redeemed' while
+            // the event log must NOT over-record 'expired/ttl_swept'.
+            $repository = \Modules\Delivery\Config\Services::downloadGrantRepository();
+            $events     = \Modules\Delivery\Config\Services::downloadEventRepository();
+
+            // The checkout-expire child's clock posture: a direct UTC now
+            // (never service('clock') — the child has no web/spark kernel
+            // loop to guarantee the shared registration).
+            $now    = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+            $grants = $repository->listExpired($now, 100);
+
+            $moved   = 0;
+            $skipped = 0;
+
+            foreach ($grants as $grant) {
+                if (! $repository->markExpired((int) $grant->id, $now)) {
+                    // The conditional write moved 0 rows: the row raced past
+                    // 'issued' between selection and write — the row state
+                    // is authoritative and the event log does not over-record.
+                    $skipped++;
+
+                    continue;
+                }
+
+                $events->append(\Modules\Delivery\Domain\Entities\DownloadEvent::record(
+                    $grant->id,
+                    $grant->entitlementId,
+                    $grant->buyerId,
+                    $grant->assetVersionId,
+                    \Modules\Delivery\Domain\Entities\DownloadEvent::RESULT_EXPIRED,
+                    'ttl_swept',
+                    null,
+                ));
+
+                $moved++;
+            }
+
+            emit([
+                'ok'      => true,
+                'mode'    => 'delivery-sweep',
+                'moved'   => $moved,
+                'skipped' => $skipped,
+            ], 0);
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {
