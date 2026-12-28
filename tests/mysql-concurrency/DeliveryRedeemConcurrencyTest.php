@@ -268,7 +268,10 @@ final class DeliveryRedeemConcurrencyTest extends MysqlConcurrencyTestCase
         db()->table('asset_versions')->insert([
             'asset_id'    => $assetId,
             'version_no'  => 1,
-            'object_key'  => 'private/deliveryRace' . substr(uniqid('', true), 0, 12) . '.otf',
+            // The FROZEN object-key pattern (STR-002, the M03/M07/M08
+            // recurring lesson): '<root>/<22 alnum>.<ext>' — hex is a valid
+            // subset; counting by eye is how every one of these failed.
+            'object_key'  => 'private/' . substr(bin2hex(random_bytes(11)), 0, 22) . '.otf',
             'status'      => 'ready',
             'uploaded_by' => $creatorId,
             'content_type' => 'font/otf',
@@ -304,15 +307,17 @@ final class DeliveryRedeemConcurrencyTest extends MysqlConcurrencyTestCase
         ]);
         $entitlementId = (int) db()->insertID();
 
-        // The raced grant: still issued, TTL per the lane's scenario.
+        // The raced grant: still issued, TTL per the lane's scenario — the
+        // object key rides the same frozen 22-char pattern.
         $grantRef = 'DG-' . substr(bin2hex(random_bytes(16)), 0, 22);
+        $objectKey = 'private/' . substr(bin2hex(random_bytes(11)), 0, 22) . '.otf';
 
         db()->table('download_grants')->insert([
             'grant_ref'       => $grantRef,
             'entitlement_id'  => $entitlementId,
             'buyer_id'        => $buyerId,
             'asset_version_id' => $assetVersionId,
-            'object_key'      => 'private/deliveryRace.otf',
+            'object_key'      => $objectKey,
             'delivery_mode'   => 'proxied',
             'url'             => null,
             'status'          => 'issued',

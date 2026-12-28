@@ -70,10 +70,26 @@ final class OrderSnapshotQuery implements OrderSnapshotQueryInterface
     {
         $rawItems = $this->items->listForOrder((int) $order->id);
 
+        // PM2-REM-01 (lane-discovered, 2026-12-28): the previous union
+        // shape `$row + ['license_snapshot' => decode(...)]` NEVER decoded
+        // — the union keeps the left side's existing key, and the raw row
+        // ALWAYS carries license_snapshot as JSON text (the projection
+        // selects it), so every real consumer received the raw STRING and
+        // LicenseSnapshot::fromOrderItem skipped every item as 'no LIC-002
+        // basis' — the entire real issuance path (order.paid replay + the
+        // manual spark retry) was a silent no-op (granted 0, no
+        // entitlements, no markFulfilled). The unit lanes never saw it:
+        // their fake snapshot query hands the decoded array directly. The
+        // MySQL issuance concurrency lane surfaced it first-hand (run
+        // 52345279409: both children clean with orderStatus 'paid',
+        // itemCount 2, granted 0). The decoded array REPLACES the raw text
+        // now — the FIN-CP02 coupon discipline this line always meant.
         $items = array_map(
-            fn (array $row): array => $row + [
-                'license_snapshot' => $this->decodeSnapshot($row['license_snapshot'] ?? null),
-            ],
+            function (array $row): array {
+                $row['license_snapshot'] = $this->decodeSnapshot($row['license_snapshot'] ?? null);
+
+                return $row;
+            },
             $rawItems,
         );
 
