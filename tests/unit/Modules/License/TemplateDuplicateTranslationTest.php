@@ -242,9 +242,19 @@ final class RacingTemplates implements LicenseTemplateRepositoryInterface
             return null;
         }
 
-        $draft = self::draft();
-
-        return LicenseTemplate::fromRow(['id' => $id] + $draft->toRow());
+        // The seeded row, constructed IN the double's own scope (the
+        // 530febb lesson: self:: in a double resolves to the DOUBLE, never
+        // the test class — an undefined-method Error is a test bug, not a
+        // RED reason).
+        return LicenseTemplate::fromRow(
+            ['id' => $id] + LicenseTemplate::draft(
+                'Raced Template',
+                'raced-template',
+                'Fixture',
+                [],
+                true,
+            )->toRow(),
+        );
     }
 
     public function findMany(array $ids): array
