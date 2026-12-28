@@ -9,6 +9,7 @@ use Common\Pagination\PageResult;
 use Modules\License\Domain\Contracts\EntitlementRepositoryInterface;
 use Modules\License\Domain\Entities\Entitlement;
 use Modules\License\Domain\Entities\LicenseSnapshot;
+use Modules\License\Domain\Enums\EntitlementStatus;
 
 /**
  * In-memory entitlement repository (License module test lanes): satisfies
@@ -16,8 +17,15 @@ use Modules\License\Domain\Entities\LicenseSnapshot;
  * command tests never touch a database. insertWithSnapshot mirrors the real
  * repository's paired insert (snapshot id assigned, entitlement row points
  * back at it).
+ *
+ * Deliberately NOT final (PM2-REM-01, 2026-12-28): the stale-read racing
+ * doubles SUBCLASS this fake (overriding only the raced seam methods) so
+ * the GREEN half's conditional-contract change to updateStatus cannot
+ * break the doubles — the subclass inherits the new signature untouched
+ * (the RacingOrderRepository lesson: a double re-declaring an interface
+ * method dies at the GREEN signature change).
  */
-final class InMemoryEntitlementRepository implements EntitlementRepositoryInterface
+class InMemoryEntitlementRepository implements EntitlementRepositoryInterface
 {
     /** @var array<int, Entitlement> entitlement id => stored entitlement */
     public array $rows = [];
@@ -96,6 +104,12 @@ final class InMemoryEntitlementRepository implements EntitlementRepositoryInterf
         return null;
     }
 
+    /**
+     * NOTE (RED posture): the conditional contract lands in the GREEN
+     * half of this batch — this RED-push shape keeps the OLD signature so
+     * the pushed tree is tests-only; the subclassing doubles inherit
+     * whatever signature the interface holds at any commit.
+     */
     public function updateStatus(Entitlement $entitlement): void
     {
         $id = $entitlement->id ?? throw new \InvalidArgumentException('Cannot update an entitlement without an id.');
