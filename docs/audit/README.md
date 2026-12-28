@@ -18,6 +18,7 @@
 | `docs/audit/handoff/` | fontmarket-agent-continuation-security-harness | Agent continuation pack: execution plan W0–W6, operating rules, SECURITY-HARNESS spec, E2E-ESC matrix, sanity-check commands, manifest. |
 | `docs/audit/implementation/` | fontmarket-implementation-level-audit | Implementation-level audit at `24c1842`: 18-module evidence table, resource CRUD/read matrix, blockers register. |
 | `docs/audit/flow/` | fontmarket-complete-business-flow-audit | Business-flow blueprint: master Mermaid flows, module CRUD audit matrix, scenario-level FLOW-TEST-MATRIX. |
+| `docs/audit/DOCS-AUDIT-SYNC/` | DOCS-AUDIT-SYNC (owner work order, 2026-12-28) | Docs Audit Synchronizer Phase 1 (report-only): the `.github/audit/` registries + the `docs-audit-sync.yml` evidence reader; reads Actions evidence for exact SHAs, compares the audit documentation and emits a sanitized update-plan artifact. The synchronizer never reruns engineering suites, edits documentation or closes owner gates. |
 
 ## Evidence vocabulary (all three packs, normalized)
 
@@ -191,3 +192,18 @@ behavior, never by structure; owner-side gates preserved unchanged):
 - Every `VERIFIED-CI` citation in the new documents names the exact
   commit SHA + Actions run ID (run `50930673550` on `6b4d3e8`; tip run
   `50932609291` on `497e2ec`).
+
+## Docs Audit Sync (2026-12-28 — the pre-Wave-B infrastructure batch)
+
+| Document | Content |
+|---|---|
+| `docs/audit/DOCS-AUDIT-SYNC/DOCS-AUDIT-SYNC-IMPLEMENTATION.md` | The work order, filed verbatim (P1 — CI cost reduction and audit evidence consistency; report-only Phase 1). |
+| `.github/audit/workflow-registry.json` | Source workflows + path applicability (CI, HARN-09, Schema Contract Matrix, Asset S3 local proof) and the synchronizer self-registered as a consumer. |
+| `.github/audit/module-registry.json` | The 28 stable domain rows seeded from the Wave A master inventory + the MOM-00..08 cross-cutting register; roots are refreshed from the live tree at every sync. |
+| `.github/audit/documentation-map.json` | The audit-pack/document/checklist mapping with the §9.4 dynamic coverage rule (exactly-one classification per tracked coverage file; `UNMAPPED_AUDIT_DOCUMENT` fallback). |
+
+Disposition: report-only — the synchronizer's findings live in workflow
+artifacts (`docs-audit-sync-<short-sha>-<run-id>`, 14-day retention), never
+in this tree. Docs-only pushes skip the expensive CI job and no longer fire
+HARN-09. A green sync run means collection and comparison completed —
+nothing more (the §0 disclaimer).
