@@ -264,6 +264,20 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'payment_transactions',
             'payment_webhook_events',
             'payment_attempts',
+            // PM1-REM-01 lanes (2026-12-28): the money-creation lanes'
+            // tables, child-first — checkout_sessions BEFORE orders/users
+            // (FK buyer_id→users + the raw-DDL fk_checkout_sessions_order),
+            // cart_items BEFORE product_license_options/products/carts (the
+            // triple FK), carts before users, and Shield's groups rows
+            // before users. Same lesson class as F-06 above: every table a
+            // lane writes joins the teardown, or the FIRST lane's teardown
+            // dies on the FK and poisons every later lane (run 52320852855:
+            // 42/42 teardown errors from cart_items left referencing
+            // product_license_options).
+            'checkout_sessions',
+            'cart_items',
+            'carts',
+            'auth_groups_users',
             'order_items',
             'product_license_options',
             'products',
