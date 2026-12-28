@@ -1,0 +1,131 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Docs Audit Sync — checklist results (report artifact)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "audit_head_sha",
+    "code_evidence_sha",
+    "generated_at_utc",
+    "disposition",
+    "results"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "audit_head_sha": {
+      "type": "string",
+      "minLength": 40
+    },
+    "code_evidence_sha": {
+      "type": "string",
+      "minLength": 40
+    },
+    "generated_at_utc": {
+      "type": "string"
+    },
+    "disposition": {
+      "type": "string",
+      "enum": [
+        "IN_SYNC",
+        "UPDATES_REQUIRED",
+        "WAITING_FOR_EVIDENCE",
+        "BLOCKED_COLLECTION",
+        "REGISTRY_INCOMPLETE"
+      ]
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "status",
+          "severity",
+          "confidence",
+          "action_mode",
+          "document",
+          "explanation"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CURRENT",
+              "UPDATE_REQUIRED",
+              "WAITING_FOR_EVIDENCE",
+              "MISSING_EXPECTED_RUN",
+              "MISSING_EXPECTED_ARTIFACT",
+              "MISSING_DOCUMENT_TARGET",
+              "BLOCKED",
+              "OWNER_ACTION_REQUIRED",
+              "UNMAPPED_AUDIT_DOCUMENT",
+              "UNMAPPED_WORKFLOW",
+              "WORKFLOW_PATH_RULE_DRIFT",
+              "HISTORICAL_ONLY",
+              "NOT_APPLICABLE"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "NONE"
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "DIRECT",
+              "STRUCTURED",
+              "LOG_DERIVED",
+              "HEURISTIC_REVIEW",
+              "NONE"
+            ]
+          },
+          "action_mode": {
+            "type": "string",
+            "enum": [
+              "FACTUAL_REFRESH",
+              "APPEND_ONLY",
+              "MANUAL_REVIEW",
+              "OWNER_DECISION",
+              "NO_CHANGE"
+            ]
+          },
+          "module": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object"
+    }
+  }
+}

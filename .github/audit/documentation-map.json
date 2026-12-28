@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "repository": "aqrorder-spec/fontmarket",
+  "default_branch": "main",
+  "classification_legend": {
+    "ACTIVE_AUDIT_DOCUMENT": "mapped to one or more checklists under docs/audit/**",
+    "ACTIVE_PLAN": "checked for baseline/acceptance/completion references (docs/plans/**)",
+    "ACTIVE_RUNBOOK": "checked for procedure/evidence-record contract (docs/runbooks/**)",
+    "HISTORICAL_REFERENCE": "immutable/read-only (docs/external/**, docs/history/**); may be cited, never auto-rewritten",
+    "SUPERSEDED_REFERENCE": "must carry an explicit superseded relationship",
+    "GENERATED_OR_FIXTURE": "validated by its schema/parser, not Markdown status matching",
+    "UNMAPPED_AUDIT_DOCUMENT": "fallback finding: a tracked coverage-root file matching no rule",
+    "ACTIVE_PROJECT_LEDGER": "extended class for canonical project ledgers outside the five coverage roots (README.md, docs/PROGRESS.md, ...)",
+    "ACTIVE_SPEC": "extended class for product/architecture specifications outside the five coverage roots (docs/PRD*.md, docs/ADR/**)"
+  },
+  "coverage_roots": [
+    "docs/audit/**",
+    "docs/plans/**",
+    "docs/runbooks/**",
+    "docs/external/**",
+    "docs/history/**"
+  ],
+  "coverage_rule": "Every tracked file under the coverage_roots must match exactly one classification rule (explicit entry first, then glob rules in order); no match at all => UNMAPPED_AUDIT_DOCUMENT finding. Files outside the coverage roots participate via explicit entries with the extended ACTIVE_PROJECT_LEDGER / ACTIVE_SPEC classes.",
+  "documents": [
+    {
+      "path": "README.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "readme-baseline: baseline/run links must match the latest code-carrying evidence; a docs-only run is never presented as code-test evidence"
+      ]
+    },
+    {
+      "path": "docs/PROGRESS.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "progress-latest: one row per landed wave; exact commit/run IDs; code vs docs-only distinction; skipped/failed intermediate runs preserved as history"
+      ]
+    },
+    {
+      "path": "docs/MEMORY.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "memory-hygiene: durable engineering lessons only; no invented root causes; secrets redacted; no transient run data duplicated"
+      ]
+    },
+    {
+      "path": "docs/SDD_LEDGER.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "sdd-latest: decisions remain owner-controlled; statuses and risk register reconciled; evidence never silently closes owner TBDs"
+      ]
+    },
+    {
+      "path": "docs/ROADMAP.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "roadmap-status: status matches code evidence tier; planned work never marked delivered from docs-only changes"
+      ]
+    },
+    {
+      "path": "docs/CHECKPOINTS.md",
+      "classification": "ACTIVE_PROJECT_LEDGER",
+      "checklists": [
+        "checkpoints-evidence: DONE requires cited evidence; CI-GREEN never implies staging/owner verification"
+      ]
+    },
+    {
+      "path": "docs/audit/README.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "audit-index: all audit packages indexed; evidence vocabulary consistent; stale baseline claims explicitly superseded; W0–W6 owner/agent boundary accurate"
+      ]
+    },
+    {
+      "path": "docs/audit/MODULE-28-MASTER-INVENTORY.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "module-28-inventory: exactly 28 stable domain rows; current root discovery evidence; missing-root language; agent-side vs owner-side gaps; MOM checkpoints; DEC/PV registers"
+      ]
+    },
+    {
+      "path": "docs/audit/MODULE-COMPLETION-MATRIX.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "mcm-coherence: 18 implementation roots and six dimensions remain coherent; CI tier not conflated with production readiness; Wave A supersession notes preserved"
+      ]
+    },
+    {
+      "path": "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "mfa-rows: row-level test paths exist; ci_run cites the correct code-carrying run; test result and owner/agent columns intact"
+      ]
+    },
+    {
+      "path": "docs/audit/MODULE-CREDENTIAL-REGISTER.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "credential-register: credential names/config keys only, never values; provider gaps stay owner-side; no fabricated names for absent adapters"
+      ]
+    },
+    {
+      "path": "docs/audit/MODULE-RELEASE-GATES.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "release-gates: global G1–G10 and per-module gates align with current evidence; cross-module order retained; production sign-off not inferred"
+      ]
+    },
+    {
+      "path": "docs/audit/OWNER-VERIFICATION-CHECKLIST.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "owner-verification: Section A agent evidence separated from B–D owner sandbox/staging/production actions; no owner box checked from CI alone"
+      ]
+    },
+    {
+      "path": "docs/audit/implementation/README.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "implementation-pack-index: pack indexed and disposition current"
+      ]
+    },
+    {
+      "path": "docs/audit/implementation/IMPLEMENTATION-LEVEL-AUDIT.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "implementation-audit: module evidence carries source paths, symbols, tests and evidence tier; historical baseline marked SUPERSEDED when appropriate, body retained"
+      ]
+    },
+    {
+      "path": "docs/audit/implementation/MODULE-EVIDENCE.csv",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "module-evidence-csv: each of the 18 current module roots has correct route/controller/application/domain/migration/test evidence; rootless domains not fabricated into rows with fake paths; VERIFIED-CI rows carry a ci_run reference"
+      ]
+    },
+    {
+      "path": "docs/audit/flow/FLOW-TEST-MATRIX.csv",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "flow-test-matrix: rows align with current test paths and run IDs; negative paths and owner actions preserved"
+      ]
+    },
+    {
+      "path": "docs/audit/handoff/SECURITY-HARNESS.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "security-harness: security layers A–F and E2E-ESC cross-reference actual tests and workflow jobs; unimplemented tests remain TEST-PRESENT/MISSING, not VERIFIED-CI"
+      ]
+    },
+    {
+      "path": "docs/audit/HARNESS/HARNESS-AUDIT.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "harness-status: HARN-01..08 frozen; HARN-09 static vs runtime status distinct; HARN-10 registry access; HARN-11 classifier/failure fixtures; jobs/steps/fixtures and artifact digest; release gate remains OPEN while the live matrix is blocked"
+      ]
+    },
+    {
+      "path": "docs/audit/HARNESS/HARN-11-RESIDUAL-REMEDIATION-H11-T06.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "harn11-work-order: classifier/failure-fixture closure language preserved; HARN-09 runtime distinction intact"
+      ]
+    },
+    {
+      "path": "docs/audit/ASSET-S3/ASSET-S3-AUDIT.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "asset-s3: S3-M01..M15 agent-side milestone evidence with CI run links and feedback rounds; production-gap register PG-S3 items stay open; private storage, scanner, CDN and real-wire evidence tiers"
+      ]
+    },
+    {
+      "path": "docs/audit/DOCS-AUDIT-SYNC/DOCS-AUDIT-SYNC-IMPLEMENTATION.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "docs-audit-sync: Phase 1 report-only work order; closure record states the synchronizer never reruns tests, edits documents or closes owner gates"
+      ]
+    },
+    {
+      "path": "docs/audit/FIN-CP02/FIN-CP02-REPORT.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "fin-cp02: financial finding register; ledger/settlement/refund/payout retry evidence; local/mock vs owner sandbox vs production status; credentialless constraints; no invented financial policy"
+      ]
+    },
+    {
+      "path": "docs/audit/STOREFRONT/STOREFRONT-AUDIT.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "storefront: FM-ST finding/checkpoint statuses, test path and evidence mapping, production email/provider gaps, docs baseline reconciliation"
+      ]
+    },
+    {
+      "path": "docs/audit/EXTERNAL-INTEGRATION-PLAN.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "external-integration: PayPal/S3/ClamAV/SMTP/FX/API provider evidence tiers; mocks labelled MOCK; sandbox and production steps remain owner-side"
+      ]
+    },
+    {
+      "path": "docs/audit/SERVER-SIDE-VALIDATION-MATRIX.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "validation-matrix: validation coverage rows align with current tests and CI evidence"
+      ]
+    },
+    {
+      "path": "docs/audit/PRODUCTION-READINESS-REMEDIATION.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "production-readiness: remediation statuses reconciled with current evidence; production verification stays owner-side"
+      ]
+    },
+    {
+      "path": "docs/audit/handoff/manifest.json",
+      "classification": "GENERATED_OR_FIXTURE",
+      "checklists": [
+        "handoff-manifest: validated by its parser, not Markdown status matching"
+      ]
+    }
+  ],
+  "glob_rules": [
+    {
+      "pattern": "docs/audit/SESSION-*.md",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "session-reconciliation: findings traceable to discovery, RED reproduction, implementation commit, GREEN tests, CI run, artifacts and unresolved owner actions; corrections are append-only"
+      ]
+    },
+    {
+      "pattern": "docs/audit/SCHEMA-CONTRACT-MATRIX/**",
+      "classification": "ACTIVE_AUDIT_DOCUMENT",
+      "checklists": [
+        "schema-contract-docs: matrix reports align with the workflow evidence; parity failures never softened"
+      ]
+    },
+    {
+      "pattern": "docs/audit/**",
+      "classification": "ACTIVE_AUDIT_DOCUMENT"
+    },
+    {
+      "pattern": "docs/plans/**",
+      "classification": "ACTIVE_PLAN"
+    },
+    {
+      "pattern": "docs/runbooks/**",
+      "classification": "ACTIVE_RUNBOOK"
+    },
+    {
+      "pattern": "docs/external/**",
+      "classification": "HISTORICAL_REFERENCE"
+    },
+    {
+      "pattern": "docs/history/**",
+      "classification": "HISTORICAL_REFERENCE"
+    },
+    {
+      "pattern": "docs/ADR/**",
+      "classification": "ACTIVE_SPEC"
+    },
+    {
+      "pattern": "docs/PRD*.md",
+      "classification": "ACTIVE_SPEC"
+    },
+    {
+      "pattern": "README.md",
+      "classification": "ACTIVE_PROJECT_LEDGER"
+    }
+  ],
+  "unmapped_policy": "UNMAPPED_AUDIT_DOCUMENT"
+}

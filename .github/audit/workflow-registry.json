@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "repository": "aqrorder-spec/fontmarket",
+  "default_branch": "main",
+  "workflows": [
+    {
+      "id": "engineering-ci",
+      "workflow_name": "CI",
+      "workflow_file": ".github/workflows/ci.yml",
+      "events": [
+        "push"
+      ],
+      "required_for": [
+        "any_non_docs_change"
+      ],
+      "path_rules": [
+        "**/*"
+      ],
+      "evidence_classes": [
+        "phpunit",
+        "security",
+        "mysql_concurrency",
+        "migration_gate",
+        "composer_audit",
+        "frontend_build"
+      ],
+      "allow_skipped_jobs_only_for_docs_only": true
+    },
+    {
+      "id": "harness-harn09",
+      "workflow_name": "Harness HARN-09 (MinIO healthcheck proof)",
+      "workflow_file": ".github/workflows/harness-harn09.yml",
+      "events": [
+        "push"
+      ],
+      "required_for": [
+        "harness_or_local_harness_change"
+      ],
+      "path_rules": [
+        "deploy/local-harness/**",
+        "scripts/harness/**",
+        ".github/workflows/harness-harn09.yml"
+      ],
+      "evidence_classes": [
+        "harn09_hardening",
+        "compose_contract",
+        "registry_probe",
+        "runtime_matrix",
+        "harn09_artifact"
+      ]
+    },
+    {
+      "id": "schema-contract-matrix",
+      "workflow_name": "Schema Contract Matrix",
+      "workflow_file": ".github/workflows/schema-contract-matrix.yml",
+      "events": [
+        "push"
+      ],
+      "required_for": [
+        "schema_contract_change"
+      ],
+      "path_rules": [
+        "modules/**/Database/Migrations/**",
+        "modules/**/Infrastructure/Repositories/**",
+        "modules/**/Application/Queries/**",
+        "app/Commands/MigrationsGateCommand.php",
+        "scripts/database/**",
+        ".github/workflows/schema-contract-matrix.yml",
+        "composer.json",
+        "composer.lock"
+      ],
+      "evidence_classes": [
+        "mysql_84_schema",
+        "mariadb_schema",
+        "schema_parity",
+        "migration_inventory",
+        "foreign_keys",
+        "unique_indexes"
+      ]
+    },
+    {
+      "id": "asset-s3-local-proof",
+      "workflow_name": "Asset S3 local proof (S3-M10)",
+      "workflow_file": ".github/workflows/asset-s3-local-proof.yml",
+      "events": [
+        "push"
+      ],
+      "required_for": [
+        "asset_storage_or_proof_change"
+      ],
+      "path_rules": [
+        "modules/Asset/Infrastructure/Adapters/Storage/**",
+        "tests/_support/Asset/S3/**",
+        "tests/integration/Modules/Asset/LocalS3ProofTest.php",
+        ".github/workflows/asset-s3-local-proof.yml"
+      ],
+      "evidence_classes": [
+        "local_s3_proof",
+        "s3_local_regression",
+        "s3_local_artifact"
+      ],
+      "registry_note": "Registered by the DOCS-AUDIT-SYNC batch: this fourth source workflow exists in the live tree but predates/escapes the work-order §1/§7 baseline table; without a registry entry its runs would surface as UNMAPPED_WORKFLOW."
+    },
+    {
+      "id": "docs-audit-sync",
+      "workflow_name": "Docs Audit Sync",
+      "workflow_file": ".github/workflows/docs-audit-sync.yml",
+      "role": "consumer",
+      "consumer": true,
+      "events": [
+        "workflow_run",
+        "workflow_dispatch"
+      ],
+      "required_for": [],
+      "path_rules": [],
+      "evidence_classes": [],
+      "registry_note": "Self-registration: the synchronizer's own workflow_run-triggered runs carry the same head_sha as the source workflow that invoked them, so they appear in per-SHA run listings; the consumer role indexes them without requiring or evidencing them. It is never listed in its own workflow_run trigger (no recursion, AT-054)."
+    }
+  ],
+  "unknown_workflow_policy": "report_and_require_registry_review",
+  "missing_required_workflow_policy": "MISSING_EXPECTED_RUN"
+}

@@ -1,0 +1,150 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Docs Audit Sync — documentation update plan (report artifact)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "repository",
+    "audit_head_sha",
+    "code_evidence_sha",
+    "generated_at_utc",
+    "disposition",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "audit_head_sha": {
+      "type": "string",
+      "minLength": 40
+    },
+    "code_evidence_sha": {
+      "type": "string",
+      "minLength": 40
+    },
+    "generated_at_utc": {
+      "type": "string"
+    },
+    "disposition": {
+      "type": "string",
+      "enum": [
+        "IN_SYNC",
+        "UPDATES_REQUIRED",
+        "WAITING_FOR_EVIDENCE",
+        "BLOCKED_COLLECTION",
+        "REGISTRY_INCOMPLETE"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "document",
+          "finding",
+          "evidence_refs",
+          "status",
+          "severity",
+          "confidence",
+          "action_mode",
+          "owner_approval_required",
+          "proposed_change"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "module_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finding": {
+            "type": "string"
+          },
+          "current_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "UPDATE_REQUIRED",
+              "OWNER_ACTION_REQUIRED",
+              "UNMAPPED_AUDIT_DOCUMENT",
+              "UNMAPPED_WORKFLOW",
+              "WORKFLOW_PATH_RULE_DRIFT",
+              "MISSING_EXPECTED_RUN",
+              "MISSING_EXPECTED_ARTIFACT",
+              "MISSING_DOCUMENT_TARGET",
+              "BLOCKED",
+              "WAITING_FOR_EVIDENCE"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "DIRECT",
+              "STRUCTURED",
+              "LOG_DERIVED",
+              "HEURISTIC_REVIEW"
+            ]
+          },
+          "action_mode": {
+            "type": "string",
+            "enum": [
+              "FACTUAL_REFRESH",
+              "APPEND_ONLY",
+              "MANUAL_REVIEW",
+              "OWNER_DECISION"
+            ]
+          },
+          "owner_approval_required": {
+            "type": "boolean"
+          },
+          "proposed_change": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

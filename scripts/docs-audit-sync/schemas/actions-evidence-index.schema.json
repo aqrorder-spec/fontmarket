@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Docs Audit Sync — Actions evidence index (report artifact)",
+  "type": "object",
+  "required": ["schema_version", "repository", "audit_head_sha", "code_evidence_sha",
+               "audit_event", "generated_at_utc", "changed_paths_digest", "workflow_runs",
+               "jobs", "steps", "logs", "artifacts", "missing_expected",
+               "unknown_workflows", "collection_warnings"],
+  "properties": {
+    "schema_version": {"type": "integer"},
+    "repository": {"type": "string"},
+    "audit_head_sha": {"type": "string", "minLength": 40},
+    "code_evidence_sha": {"type": "string", "minLength": 40},
+    "audit_event": {"type": "string", "enum": ["workflow_run", "workflow_dispatch"]},
+    "generated_at_utc": {"type": "string"},
+    "changed_paths_digest": {"type": "string"},
+    "workflow_runs": {"type": "array", "items": {"type": "object"}},
+    "jobs": {"type": "array", "items": {"type": "object"}},
+    "steps": {"type": "array", "items": {"type": "object"}},
+    "logs": {"type": "array", "items": {"type": "object"}},
+    "artifacts": {"type": "array", "items": {"type": "object"}},
+    "missing_expected": {"type": "array", "items": {"type": ["string", "object"]}},
+    "unknown_workflows": {"type": "array", "items": {"type": ["string", "object"]}},
+    "collection_warnings": {"type": "array", "items": {"type": "string"}}
+  }
+}

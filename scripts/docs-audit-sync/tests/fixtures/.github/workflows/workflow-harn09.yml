@@ -1,0 +1,17 @@
+name: Harness HARN-09 (MinIO healthcheck proof)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/local-harness/**'
+      - 'scripts/harness/**'
+      - '.github/workflows/harness-harn09.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harn09:
+    runs-on: ubuntu-latest
