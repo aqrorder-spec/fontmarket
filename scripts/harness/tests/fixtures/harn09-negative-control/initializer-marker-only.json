@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "run_id": "52173695797",
+  "project": "fontmarket-harn09-run123abcXYZ-neg",
+  "case_id": "initializer-marker-present-state-created",
+  "started_at_utc": "2026-12-28T00:00:00Z",
+  "finished_at_utc": "2026-12-28T00:00:12Z",
+  "duration_seconds": 12,
+  "compose_config_valid": true,
+  "images_ready": true,
+  "daemon_available": true,
+  "names_valid": true,
+  "initializer_state_stable": true,
+  "command": {
+    "exit_code": 1,
+    "timed_out": false,
+    "duration_seconds": 11
+  },
+  "minio": {
+    "container_exists": true,
+    "state": "running",
+    "health": "unhealthy"
+  },
+  "initializer": {
+    "container_exists": true,
+    "state": "created",
+    "started_at": "0001-01-01T00:00:00Z",
+    "entrypoint_marker": true
+  },
+  "bucket_probe": {
+    "completed": true,
+    "bucket_exists": false
+  },
+  "diagnostics": {
+    "compose_error_class": "dependency-gate"
+  }
+}

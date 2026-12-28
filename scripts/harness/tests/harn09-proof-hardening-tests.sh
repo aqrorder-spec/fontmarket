@@ -296,6 +296,218 @@ else
 fi
 assert_grep "R3-T10f: the hardening tests run as an always-on workflow step" 'harn09-proof-hardening-tests.sh' "$WF"
 
+echo "== H11-T06: negative-control outcome classification (deterministic fixtures) =="
+
+FIXDIR="$ROOT/scripts/harness/tests/fixtures/harn09-negative-control"
+VJSON="$TMP/h11-verdict.json"
+
+classify_pure() { # fixture-path -> verdict JSON on stdout; rc 0 only for the PASS outcome
+  python3 "$MANIFEST" classify "$1" --no-record 2>/dev/null
+}
+vget() { jget "$VJSON" "$1"; } # python expr over the last written verdict
+
+h11_expected() { # fixture base -> "outcome|primary-reason-code"
+  case "$1" in
+    expected-gate)               printf 'PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY|EXPECTED_UNHEALTHY_DEPENDENCY' ;;
+    timeout-124)                 printf 'INCONCLUSIVE_TIMEOUT|TIMEOUT' ;;
+    daemon-unavailable)          printf 'FAIL_DAEMON_OR_IMAGE_ERROR|DOCKER_DAEMON_UNAVAILABLE' ;;
+    image-pull-denied)           printf 'FAIL_DAEMON_OR_IMAGE_ERROR|IMAGE_PULL_DENIED' ;;
+    image-not-found)             printf 'FAIL_DAEMON_OR_IMAGE_ERROR|IMAGE_NOT_FOUND' ;;
+    container-creation-failure)  printf 'FAIL_DAEMON_OR_IMAGE_ERROR|COMMAND_INVOCATION_FAILURE' ;;
+    compose-config-invalid)      printf 'FAIL_UNRELATED_COMPOSE_ERROR|COMPOSE_CONFIG_INVALID' ;;
+    initializer-started)         printf 'FAIL_INITIALIZER_STARTED|INITIALIZER_STARTED' ;;
+    initializer-marker-only)     printf 'FAIL_INITIALIZER_STARTED|INITIALIZER_MARKER_PRESENT' ;;
+    bucket-side-effect)          printf 'FAIL_INITIALIZER_STARTED|BUCKET_SIDE_EFFECT_PRESENT' ;;
+    missing-inspect)             printf 'INCONCLUSIVE_MISSING_EVIDENCE|INITIALIZER_STATE_MISSING' ;;
+    missing-health)             printf 'INCONCLUSIVE_MISSING_EVIDENCE|MINIO_HEALTH_MISSING' ;;
+    bucket-probe-unavailable)   printf 'INCONCLUSIVE_MISSING_EVIDENCE|BUCKET_PROBE_UNAVAILABLE' ;;
+    exit-zero)                   printf 'INCONCLUSIVE_MISSING_EVIDENCE|CONTRADICTORY_EVIDENCE' ;;
+    signal-137)                  printf 'INCONCLUSIVE_MISSING_EVIDENCE|UNKNOWN_COMPOSE_FAILURE' ;;
+    *)                           printf 'UNEXPECTED-FIXTURE|NONE' ;;
+  esac
+}
+
+# H11-T06-01: the classifier contract — every fixture maps to its exact documented
+# outcome; unknown/missing/malformed inputs never PASS (fail-closed); exactly ONE
+# fixture in the directory yields rc 0 (the fully evidenced expected gate).
+for FX in "$FIXDIR"/*.json; do
+  BASE="$(basename "$FX" .json)"
+  SPEC="$(h11_expected "$BASE")"
+  WANT_OUT="${SPEC%%|*}"
+  if classify_pure "$FX" > "$VJSON" 2>/dev/null; then RC0=yes; else RC0=no; fi
+  GOT_OUT="$(vget 'd["outcome"]' 2>/dev/null || printf unreadable)"
+  WANT_RC0="$([ "$WANT_OUT" = "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY" ] && printf yes || printf no)"
+  if [ "$GOT_OUT" = "$WANT_OUT" ] && [ "$RC0" = "$WANT_RC0" ]; then
+    ok "H11-T06-01: $BASE -> $GOT_OUT (rc0=$RC0)"
+  else
+    bad "H11-T06-01: $BASE -> '$GOT_OUT' rc0=$RC0 (want '$WANT_OUT' rc0=$WANT_RC0)"
+  fi
+done
+
+printf '{"case_id": "broken' > "$TMP/h11-broken.json"
+classify_pure "$TMP/h11-broken.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-01b: malformed JSON fails closed (rc nonzero)" "$RC" "1"
+assert_eq "H11-T06-01c: malformed JSON -> INCONCLUSIVE_MISSING_EVIDENCE" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-01d: malformed JSON -> EVIDENCE_SCHEMA_INVALID" "$(vget '",".join(d["reason_codes"])')" "EVIDENCE_SCHEMA_INVALID"
+
+python3 - "$FIXDIR/expected-gate.json" "$TMP/h11-missing-field.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+del d["command"]["timed_out"]  # a decision field gone missing
+json.dump(d, open(sys.argv[2], "w"), indent=2)
+PY
+classify_pure "$TMP/h11-missing-field.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-01e: a missing decision field fails closed" "$RC" "1"
+assert_eq "H11-T06-01f: a missing decision field -> EVIDENCE_SCHEMA_INVALID" "$(vget '",".join(d["reason_codes"])')" "EVIDENCE_SCHEMA_INVALID"
+
+printf '{}' > "$TMP/h11-empty.json"
+classify_pure "$TMP/h11-empty.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-01g: the empty/unknown input fails closed" "$RC" "1"
+assert_eq "H11-T06-01h: the empty/unknown input -> INCONCLUSIVE (unknown never defaults to PASS)" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+
+# H11-T06-02: timeout regression — a timeout exit (124) with otherwise fully clean
+# gate evidence classifies INCONCLUSIVE_TIMEOUT (the timeout outranks the gate).
+classify_pure "$FIXDIR/timeout-124.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-02a: the timeout fixture is inconclusive (rc nonzero)" "$RC" "1"
+assert_eq "H11-T06-02b: 124/timed_out -> INCONCLUSIVE_TIMEOUT" "$(vget 'd["outcome"]')" "INCONCLUSIVE_TIMEOUT"
+assert_eq "H11-T06-02c: the reason code is TIMEOUT" "$(vget '",".join(d["reason_codes"])')" "TIMEOUT"
+python3 - "$FIXDIR/timeout-124.json" "$TMP/h11-timeout-as-gate.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["command"]["exit_code"] = 1
+d["command"]["timed_out"] = False
+d["diagnostics"]["compose_error_class"] = "dependency-gate"
+json.dump(d, open(sys.argv[2], "w"), indent=2)
+PY
+classify_pure "$TMP/h11-timeout-as-gate.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-02d: the same evidence without the timeout classifies as the gate (rc 0)" "$RC" "0"
+assert_eq "H11-T06-02e: the ONLY difference is the timeout — the differential proof" "$(vget 'd["outcome"]')" "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY"
+
+# H11-T06-03: daemon unavailable (with the runtime evidence absent — precedence).
+classify_pure "$FIXDIR/daemon-unavailable.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-03a: daemon-unavailable fails closed" "$RC" "1"
+assert_eq "H11-T06-03b: daemon-unavailable -> FAIL_DAEMON_OR_IMAGE_ERROR" "$(vget 'd["outcome"]')" "FAIL_DAEMON_OR_IMAGE_ERROR"
+assert_eq "H11-T06-03c: DOCKER_DAEMON_UNAVAILABLE outranks the missing runtime evidence" "$(vget '",".join(d["reason_codes"])')" "DOCKER_DAEMON_UNAVAILABLE"
+
+# H11-T06-04: image/container failure — pull denied, image missing, invocation (125).
+classify_pure "$FIXDIR/image-pull-denied.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-04a: pull-denied fails closed" "$RC" "1"
+assert_eq "H11-T06-04b: pull-denied -> FAIL_DAEMON_OR_IMAGE_ERROR" "$(vget 'd["outcome"]')" "FAIL_DAEMON_OR_IMAGE_ERROR"
+assert_eq "H11-T06-04c: pull-denied reason" "$(vget '",".join(d["reason_codes"])')" "IMAGE_PULL_DENIED"
+classify_pure "$FIXDIR/image-not-found.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-04d: image-not-found fails closed" "$RC" "1"
+assert_eq "H11-T06-04e: image-not-found -> FAIL_DAEMON_OR_IMAGE_ERROR" "$(vget 'd["outcome"]')" "FAIL_DAEMON_OR_IMAGE_ERROR"
+assert_eq "H11-T06-04f: image-not-found reason" "$(vget '",".join(d["reason_codes"])')" "IMAGE_NOT_FOUND"
+classify_pure "$FIXDIR/container-creation-failure.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-04g: the 125 invocation failure fails closed" "$RC" "1"
+assert_eq "H11-T06-04h: exit 125 -> FAIL_DAEMON_OR_IMAGE_ERROR" "$(vget 'd["outcome"]')" "FAIL_DAEMON_OR_IMAGE_ERROR"
+assert_eq "H11-T06-04i: COMMAND_INVOCATION_FAILURE reason (never a gate PASS)" "$(vget '",".join(d["reason_codes"])')" "COMMAND_INVOCATION_FAILURE"
+
+# H11-T06-05: invalid Compose config (no runtime lane evidence needed).
+classify_pure "$FIXDIR/compose-config-invalid.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-05a: config-invalid fails closed" "$RC" "1"
+assert_eq "H11-T06-05b: config-invalid -> FAIL_UNRELATED_COMPOSE_ERROR" "$(vget 'd["outcome"]')" "FAIL_UNRELATED_COMPOSE_ERROR"
+assert_eq "H11-T06-05c: COMPOSE_CONFIG_INVALID outranks the absent runtime evidence" "$(vget '",".join(d["reason_codes"])')" "COMPOSE_CONFIG_INVALID"
+
+# H11-T06-06: the initializer starts then exits while minio is unhealthy.
+classify_pure "$FIXDIR/initializer-started.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-06a: initializer-started fails closed" "$RC" "1"
+assert_eq "H11-T06-06b: initializer started -> FAIL_INITIALIZER_STARTED" "$(vget 'd["outcome"]')" "FAIL_INITIALIZER_STARTED"
+assert_eq "H11-T06-06c: the reason code is INITIALIZER_STARTED" "$(vget '",".join(d["reason_codes"])')" "INITIALIZER_STARTED"
+
+# H11-T06-07: the expected dependency gate — the ONLY fixture that classifies PASS.
+classify_pure "$FIXDIR/expected-gate.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-07a: the fully evidenced gate classifies PASS (rc 0)" "$RC" "0"
+assert_eq "H11-T06-07b: the gate outcome" "$(vget 'd["outcome"]')" "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY"
+assert_eq "H11-T06-07c: the gate reason code" "$(vget '",".join(d["reason_codes"])')" "EXPECTED_UNHEALTHY_DEPENDENCY"
+assert_eq "H11-T06-07d: the gate maps to matrix PASS" "$(vget 'd["matrix_status"]')" "PASS"
+RC0_COUNT=0
+for FX in "$FIXDIR"/*.json; do
+  if classify_pure "$FX" >/dev/null 2>&1; then RC0_COUNT=$((RC0_COUNT+1)); fi
+done
+assert_eq "H11-T06-07e: EXACTLY one fixture in the directory yields rc 0 (the gate)" "$RC0_COUNT" "1"
+
+# H11-T06-08: missing/contradictory evidence — INCONCLUSIVE unless execution is
+# positively proven (the marker conflict is the exception).
+classify_pure "$FIXDIR/missing-inspect.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_rc "H11-T06-08a: missing inspect fails closed" "$RC" "1"
+assert_eq "H11-T06-08b: missing inspect -> INCONCLUSIVE_MISSING_EVIDENCE" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-08c: INITIALIZER_STATE_MISSING reason" "$(vget '",".join(d["reason_codes"])')" "INITIALIZER_STATE_MISSING"
+classify_pure "$FIXDIR/missing-health.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08d: missing minio health -> INCONCLUSIVE_MISSING_EVIDENCE" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-08e: MINIO_HEALTH_MISSING reason" "$(vget '",".join(d["reason_codes"])')" "MINIO_HEALTH_MISSING"
+classify_pure "$FIXDIR/bucket-probe-unavailable.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08f: bucket probe unavailable -> INCONCLUSIVE_MISSING_EVIDENCE" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-08g: BUCKET_PROBE_UNAVAILABLE reason" "$(vget '",".join(d["reason_codes"])')" "BUCKET_PROBE_UNAVAILABLE"
+classify_pure "$FIXDIR/exit-zero.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08h: exit 0 with clean state -> INCONCLUSIVE (0 never sufficient for PASS)" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-08i: CONTRADICTORY_EVIDENCE reason" "$(vget '",".join(d["reason_codes"])')" "CONTRADICTORY_EVIDENCE"
+classify_pure "$FIXDIR/signal-137.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08j: signal 137 -> INCONCLUSIVE (never infer blocking from a signal)" "$(vget 'd["outcome"]')" "INCONCLUSIVE_MISSING_EVIDENCE"
+assert_eq "H11-T06-08k: UNKNOWN_COMPOSE_FAILURE reason" "$(vget '",".join(d["reason_codes"])')" "UNKNOWN_COMPOSE_FAILURE"
+classify_pure "$FIXDIR/initializer-marker-only.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08l: the marker conflict is execution-positively-proven -> FAIL_INITIALIZER_STARTED" "$(vget 'd["outcome"]')" "FAIL_INITIALIZER_STARTED"
+assert_eq "H11-T06-08m: INITIALIZER_MARKER_PRESENT reason" "$(vget '",".join(d["reason_codes"])')" "INITIALIZER_MARKER_PRESENT"
+classify_pure "$FIXDIR/bucket-side-effect.json" > "$VJSON" 2>/dev/null; RC=$?
+assert_eq "H11-T06-08n: the bucket side effect is execution-positively-proven -> FAIL_INITIALIZER_STARTED" "$(vget 'd["outcome"]')" "FAIL_INITIALIZER_STARTED"
+
+# H11-T06-09: manifest integration — every classification persists through the
+# current manifest API; PASS/FAIL/BLOCKED/NOT_RUN stay distinct; gate stays OPEN.
+MD7="$TMP/evd7"
+python3 "$MANIFEST" --dir "$MD7" init --commit deadbeef --run-id 48 >/dev/null 2>&1
+python3 "$MANIFEST" --dir "$MD7" classify "$FIXDIR/expected-gate.json" >/dev/null 2>&1; RC=$?
+assert_rc "H11-T06-09a: the PASS classification persists (rc 0)" "$RC" "0"
+assert_eq "H11-T06-09b: H09-T10 recorded PASS through the manifest API" "$(jget "$MD7/manifest.json" 'd["runtime"]["tests"]["H09-T10"]')" "PASS"
+assert_eq "H11-T06-09c: the manifest carries the negative_control verdict block" "$(jget "$MD7/manifest.json" 'd["negative_control"]["outcome"]')" "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY"
+if [ -f "$MD7/negative-control-classification.json" ]; then ok "H11-T06-09d: the classification record file exists"; else bad "H11-T06-09d: the classification record file is missing"; fi
+valid_json "H11-T06-09e: the classification record is valid JSON" "$MD7/negative-control-classification.json"
+python3 "$MANIFEST" --dir "$MD7" classify "$FIXDIR/timeout-124.json" >/dev/null 2>&1; RC=$?
+assert_rc "H11-T06-09f: the inconclusive classification fails closed (rc nonzero)" "$RC" "1"
+assert_eq "H11-T06-09g: the inconclusive classification records FAIL (never a pass)" "$(jget "$MD7/manifest.json" 'd["runtime"]["tests"]["H09-T10"]')" "FAIL"
+assert_grep "H11-T06-09h: the classified reason is machine-recorded" 'classified INCONCLUSIVE_TIMEOUT' "$MD7/manifest.json"
+python3 "$MANIFEST" --dir "$MD7" set-test H09-T01 PASS >/dev/null 2>&1
+python3 "$MANIFEST" --dir "$MD7" finalize >/dev/null 2>&1
+assert_eq "H11-T06-09i: the release gate stays OPEN" "$(jget "$MD7/manifest.json" 'd["release_gate"]["status"]')" "OPEN"
+SUMNC="$(python3 "$MANIFEST" --dir "$MD7" summary 2>/dev/null || true)"
+assert_grep "H11-T06-09j: the summary reports the classification (inconclusive never a pass)" 'Negative control \(H09-T10\) classification: INCONCLUSIVE_TIMEOUT' <<<"$SUMNC"
+MD8="$TMP/evd8"
+python3 "$MANIFEST" --dir "$MD8" init --commit deadbeef --run-id 49 >/dev/null 2>&1
+python3 "$MANIFEST" --dir "$MD8" set-registry denied >/dev/null 2>&1
+python3 "$MANIFEST" --dir "$MD8" skip-matrix --reason REGISTRY_ACCESS_DENIED >/dev/null 2>&1
+assert_eq "H11-T06-09k: the registry-denied BLOCKED vocabulary stays distinct from a classified FAIL" "$(jget "$MD8/manifest.json" 'd["runtime"]["tests"]["H09-T10"]+"|"+d["runtime"]["test_reasons"]["H09-T10"]')" "BLOCKED|REGISTRY_ACCESS_DENIED"
+assert_eq "H11-T06-09l: no classification block exists on the never-executed path" "$(jget "$MD8/manifest.json" '"negative_control" in d')" "False"
+
+# H11-T06-10: shell integration — rc preservation, output capture, quoting, stdin,
+# and the live-lane wiring invariants (cleanup/signal/timeout wiring is guarded by
+# the R1-T08/R2-T05 lanes above, which must stay green unchanged).
+PASS_RC=0; classify_pure "$FIXDIR/expected-gate.json" >/dev/null 2>&1 || PASS_RC=$?
+assert_rc "H11-T06-10a: rc 0 ONLY for the PASS outcome" "$PASS_RC" "0"
+NONPASS_RC=0; classify_pure "$FIXDIR/exit-zero.json" >/dev/null 2>&1 || NONPASS_RC=$?
+assert_rc "H11-T06-10b: rc nonzero for every non-PASS outcome" "$NONPASS_RC" "1"
+ALLVALID=1
+for FX in "$FIXDIR"/*.json; do
+  classify_pure "$FX" > "$TMP/h11-v.json" 2>/dev/null || true
+  python3 -m json.tool "$TMP/h11-v.json" >/dev/null 2>&1 || ALLVALID=0
+done
+assert_eq "H11-T06-10c: every fixture yields a parseable verdict JSON" "$ALLVALID" "1"
+mkdir -p "$TMP/h11 dir with spaces"
+cp "$FIXDIR/expected-gate.json" "$TMP/h11 dir with spaces/ev.json"
+if classify_pure "$TMP/h11 dir with spaces/ev.json" > "$VJSON" 2>/dev/null; then
+  assert_eq "H11-T06-10d: quoted paths with spaces classify correctly" "$(vget 'd["outcome"]')" "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY"
+else
+  bad "H11-T06-10d: the spaced-path classification invocation failed"
+fi
+if python3 "$MANIFEST" classify - --no-record < "$FIXDIR/expected-gate.json" > "$VJSON" 2>/dev/null; then
+  assert_eq "H11-T06-10e: stdin evidence (-) classifies" "$(vget 'd["outcome"]')" "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY"
+else
+  bad "H11-T06-10e: the stdin classification invocation failed"
+fi
+assert_grep "H11-T06-10f: the live negative-control lane routes the verdict through the classifier" 'mrun classify --evidence-file' "$SCRIPT"
+assert_nogrep "H11-T06-10g: the exit-code assertion is gone (a nonzero rc is never the verdict)" 'NEG_RC.{0,8}-ne 0' "$SCRIPT"
+assert_grep "H11-T06-10h: the negative compose output is captured for diagnostics" 'negative-control-compose\.log' "$SCRIPT"
+assert_grep "H11-T06-10i: the evidence + classification records are persisted" 'negative-control-(evidence|classification)\.json' "$SCRIPT"
+assert_grep "H11-T06-10j: the runner timeout implementation is recorded (never assumed GNU-specific)" 'timeout --version' "$SCRIPT"
+
 echo "== Toolchain gates (honest — absent toolchains recorded, never claimed) =="
 
 bash -n "$SCRIPT" 2>/dev/null; RC1=$?
