@@ -111,6 +111,30 @@ final class TermMatchingCompositionTest extends TestCase
         $this->assertCount(1, $likeBuilder->callsFor('groupEnd'));
     }
 
+    /**
+     * PM3-SRC-01 (PM-AUD-03, 2026-12-28): the FULLTEXT branch's family
+     * fragment is MySQL-only SQL — the lane above asserts only its CALL
+     * COUNT, which is exactly how an unaliased `font_families.family_name`
+     * shipped and answered error 1054 on every term-carrying production
+     * search while the SQLite fallback (correctly aliased) stayed green.
+     * The fragment's CONTENT is pinned here: the projection aliases the
+     * table `ff` (PublishedProductProjection::applyBaseJoins), so every
+     * column qualifier in the fragment must use that alias.
+     */
+    public function testFulltextBranchFamilyFragmentUsesTheProjectionAliases(): void
+    {
+        $fulltext = $this->adapter->fulltextTermMatching(SearchTerm::fromUserInput('serif'));
+        $builder  = new FakeBuilder();
+
+        $fulltext($builder);
+
+        $familyExpression = (string) $builder->callsFor('orWhere')[0]['args'][0];
+
+        $this->assertStringContainsString('ff.family_name LIKE', $familyExpression, 'The family fragment must address font_families through the projection alias ff (font_families.family_name is MySQL error 1054).');
+        $this->assertStringContainsString('ff.foundry LIKE', $familyExpression);
+        $this->assertStringNotContainsString('font_families.', $familyExpression, 'An unaliased table reference in the where clause is a hard error on MySQL.');
+    }
+
     public function testLikeFallbackBranchComposesGroupedOrOverTheSameColumns(): void
     {
         $callable = $this->adapter->likeTermMatching(SearchTerm::fromUserInput('grotesk'));

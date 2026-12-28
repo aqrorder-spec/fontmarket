@@ -257,6 +257,32 @@ final class SearchResultsPageTest extends TestCase
     // ----------------------------------------------------------------
     // Helpers
     // ----------------------------------------------------------------
+    // PM3-SRC-02: an infrastructure failure is a 5xx, not a 200
+    // ----------------------------------------------------------------
+
+    /**
+     * PM3-SRC-02 (PM-AUD-03, 2026-12-28): the controller's catch-all rendered
+     * "Search is temporarily unavailable" with the default 200 — so a real
+     * outage (PM3-SRC-01's error 1054 on every term-carrying production
+     * search) was invisible to clients, caches and status-code monitoring.
+     * The failure here is REAL (a base-join table removed from under the
+     * query), never a double.
+     */
+    public function testAnInfrastructureFailureAnswers503WithoutLeakingSql(): void
+    {
+        $this->stageProduct(1, 'Grotesk Sans');
+
+        \Config\Database::forge()->dropTable('font_metadata', true);
+
+        $result = $this->get('search?q=grotesk');
+
+        $result->assertStatus(503);
+        $result->assertSee('temporarily unavailable');
+        $result->assertDontSee('SQLSTATE');
+        $result->assertDontSee('font_metadata');
+    }
+
+    // ----------------------------------------------------------------
 
     /**
      * @param array<string, mixed> $overrides

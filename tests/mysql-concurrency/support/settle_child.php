@@ -1207,6 +1207,129 @@ try {
                 'itemCount'   => $before === null ? 0 : count($before->items),
             ], 0);
         })(),
+        'catalog-decide' => (static function () use ($args): void {
+            // PM3-REM-01 (PM-AUD-03 PM3-CAT-01, 2026-12-28): the REAL
+            // DecideProduct on THIS process's own MySQL connection — the
+            // moderation race lane's driver (approve × reject on one
+            // under_review product). A stale-version writer must answer the
+            // TYPED refusal; the raw shape (the versions UNIQUE death, or
+            // the default posture's silent rollback-with-success) is the
+            // lane's RED. The moderator actor is resolved from the real DB
+            // (ActorContextFactory::forUserId + the moderator group — the
+            // cart-add child precedent).
+            $productId = (int) ($args['productId'] ?? 0);
+            $userId    = (int) ($args['userId'] ?? 0);
+            $to        = (string) ($args['to'] ?? 'approved');
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'catalog-decide', 'error' => 'unknown moderator id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            // Deterministic race: when markers are supplied, both children hold
+            // the SAME stale read (findById) until the peer has read too.
+            $decide = \Modules\Catalog\Config\Services::decideProduct();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $decide = new \Modules\Catalog\Application\Commands\DecideProduct(
+                    new \Tests\Support\Mysql\HoldingProductRepository(
+                        \Modules\Catalog\Infrastructure\DatabaseProvider::productRepository(),
+                        'findById',
+                        (string) $args['ownMarker'],
+                        (string) $args['peerMarker'],
+                    ),
+                    \Modules\Catalog\Config\Services::recordProductVersion(),
+                    service('outbox'),
+                    service('auditWriter'),
+                );
+            }
+
+            try {
+                $product = $decide->handle(
+                    $actor,
+                    $productId,
+                    \Modules\Catalog\Domain\Enums\ProductStatus::from($to),
+                    'concurrency child',
+                );
+
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'catalog-decide',
+                    'decided' => true,
+                    'status'  => $product->statusValue(),
+                    'version' => $product->version,
+                ], 0);
+            } catch (\Modules\Catalog\Domain\Exceptions\InvalidProductState $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'catalog-decide',
+                    'decided' => false,
+                    'raced'   => true,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'catalog-create' => (static function () use ($args): void {
+            // PM3-REM-01 (PM-AUD-03 PM3-CAT-02, 2026-12-28): the REAL
+            // CreateProduct on THIS process's own MySQL connection — the
+            // product-create race lane's driver (two creators double-submitting
+            // one slug). In the default posture the loser's INSERT dies
+            // SILENTLY (insertID 0); the repository's guard + verify-by-re-read
+            // must answer the TYPED ProductSlugTaken — never a phantom id 0.
+            $userId = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'catalog-create', 'error' => 'unknown creator id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            // Deterministic race: both children hold the FREE slug answer
+            // (slugExists false) until the peer has read too.
+            $create = \Modules\Catalog\Config\Services::createProduct();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $create = new \Modules\Catalog\Application\Commands\CreateProduct(
+                    new \Tests\Support\Mysql\HoldingProductRepository(
+                        \Modules\Catalog\Infrastructure\DatabaseProvider::productRepository(),
+                        'slugExists',
+                        (string) $args['ownMarker'],
+                        (string) $args['peerMarker'],
+                    ),
+                    \Modules\Catalog\Infrastructure\DatabaseProvider::fontFamilyRepository(),
+                    \Modules\Catalog\Config\Services::recordProductVersion(),
+                    service('auditWriter'),
+                );
+            }
+
+            try {
+                $productId = $create->handle($actor, [
+                    'slug'        => (string) ($args['slug'] ?? ''),
+                    'displayName' => (string) ($args['displayName'] ?? 'Race Product'),
+                    'familyName'  => (string) ($args['familyName'] ?? 'Race Family'),
+                ]);
+
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'catalog-create',
+                    'created' => $productId > 0,
+                    'id'      => $productId,
+                ], 0);
+            } catch (\Modules\Catalog\Domain\Exceptions\ProductSlugTaken $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'catalog-create',
+                    'created' => false,
+                    'raced'   => true,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
         'delivery-redeem' => (static function () use ($args): void {
             // PM2-REM-01 (PM-AUD-02 PM2-DEL-02(a), 2026-12-28): the REAL
             // RedeemGrant command on THIS process's own MySQL connection —

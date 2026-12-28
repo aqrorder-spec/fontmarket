@@ -63,6 +63,26 @@ final class PageRequestTest extends TestCase
         );
     }
 
+    /**
+     * PM3-SHARED-01 (PM-AUD-03): a 20-digit `page` passes `is_natural`
+     * (ctype_digit), `(int)` saturates to PHP_INT_MAX, and the offset
+     * multiplication overflowed to a float — a TypeError out of a readonly
+     * value object on every paginated endpoint (18 callers). The clamp is
+     * the perPage clamp's sibling.
+     */
+    public function testAHugePageIsClampedSoTheOffsetStaysAnInt(): void
+    {
+        $page = PageRequest::fromQuery(
+            ['page' => '99999999999999999999', 'perPage' => '100'],
+            ['newest'],
+            'newest',
+        );
+
+        $this->assertSame(PageRequest::MAX_PAGE, $page->page);
+        $this->assertIsInt($page->offset());
+        $this->assertSame((PageRequest::MAX_PAGE - 1) * 100, $page->offset());
+    }
+
     public function testNonAllowlistedSortIsRejected(): void
     {
         $this->expectException(InvalidArgumentException::class);

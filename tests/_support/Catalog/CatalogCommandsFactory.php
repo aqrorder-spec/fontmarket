@@ -250,7 +250,7 @@ final class CatalogCommandsFactory
         );
     }
 
-    private static function recordVersion(): RecordProductVersion
+    public static function recordVersion(): RecordProductVersion
     {
         return new RecordProductVersion(
             DatabaseProvider::productRepository(),
