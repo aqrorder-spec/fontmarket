@@ -229,7 +229,7 @@ final class IssueEntitlementsForOrder
                     '[license] order #{id} issuance raced a duplicate writer on item #{itemId}; restarting the batch (attempt {attempt}/{max}).',
                     ['id' => $orderId, 'itemId' => $racingItem, 'attempt' => $attempt, 'max' => self::MAX_RACED_RESTARTS],
                 );
-            } catch (RuntimeException $guard) {
+            } catch (\RuntimeException $guard) {
                 $db->transRollback();
 
                 if (

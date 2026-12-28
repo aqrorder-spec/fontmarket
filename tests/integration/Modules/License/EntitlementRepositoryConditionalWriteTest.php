@@ -204,6 +204,29 @@ final class EntitlementRepositoryConditionalWriteTest extends TestCase
             ]);
         }
 
+        // order_items.license_option_id carries a REAL FK — the option
+        // (and its template parent) must exist BEFORE the item row.
+        if (db()->table('license_templates')->select('id')->where('id', 1)->limit(1)->get()->getRowArray() === null) {
+            db()->table('license_templates')->insert([
+                'id'         => 1,
+                'name'       => 'Conditional Fixture Template',
+                'slug'       => 'conditional-fixture-template',
+                'is_active'  => 1,
+                'created_at' => '2026-12-18 10:00:00',
+                'updated_at' => '2026-12-18 10:00:00',
+            ]);
+        }
+
+        if (db()->table('product_license_options')->select('id')->where('id', 11)->limit(1)->get()->getRowArray() === null) {
+            db()->table('product_license_options')->insert([
+                'id'                 => 11,
+                'product_id'         => 201,
+                'license_template_id' => 1,
+                'created_at'         => '2026-12-18 10:00:00',
+                'updated_at'         => '2026-12-18 10:00:00',
+            ]);
+        }
+
         if (db()->table('order_items')->select('id')->where('id', 101)->limit(1)->get()->getRowArray() === null) {
             db()->table('order_items')->insert([
                 'id'                => 101,
@@ -222,28 +245,6 @@ final class EntitlementRepositoryConditionalWriteTest extends TestCase
                 'total_minor'       => 1250000,
                 'quantity'          => 1,
                 'created_at'        => '2026-12-18 10:00:00',
-            ]);
-        }
-
-        // order_items.license_option_id carries a REAL FK — satisfy it.
-        if (db()->table('product_license_options')->select('id')->where('id', 11)->limit(1)->get()->getRowArray() === null) {
-            if (db()->table('license_templates')->select('id')->where('id', 1)->limit(1)->get()->getRowArray() === null) {
-                db()->table('license_templates')->insert([
-                    'id'         => 1,
-                    'name'       => 'Conditional Fixture Template',
-                    'slug'       => 'conditional-fixture-template',
-                    'is_active'  => 1,
-                    'created_at' => '2026-12-18 10:00:00',
-                    'updated_at' => '2026-12-18 10:00:00',
-                ]);
-            }
-
-            db()->table('product_license_options')->insert([
-                'id'                 => 11,
-                'product_id'         => 201,
-                'license_template_id' => 1,
-                'created_at'         => '2026-12-18 10:00:00',
-                'updated_at'         => '2026-12-18 10:00:00',
             ]);
         }
     }
