@@ -168,6 +168,9 @@ final class PlaceOrderDuplicateKeyTranslationTest extends TestCase
  */
 final class RacingOrderRepository implements OrderRepositoryInterface
 {
+    /** The raced buyer (mirrors the test class's BUYER — the double's own scope). */
+    private const BUYER_ID = 7;
+
     private InMemoryOrderRepository $inner;
 
     private bool $staleWindowOpen = true;
