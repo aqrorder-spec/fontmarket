@@ -1190,13 +1190,21 @@ try {
                 emit(['ok' => false, 'mode' => 'license-issue', 'error' => 'orderId is required'], 1);
             }
 
+            // Pre-read diagnostic (the lane's first CI round showed both
+            // children clean with zero inserts — the child's own view of
+            // the staged order rides the outcome so the parent's failure
+            // message names the exact read the losing diagnosis needs).
+            $before = \Modules\Order\Config\Services::orderSnapshotQuery()->orderWithItems($orderId);
+
             $granted = \Modules\License\Config\Services::issueEntitlements()->issue($orderId);
 
             emit([
-                'ok'      => true,
-                'mode'    => 'license-issue',
-                'granted' => $granted,
-                'replayed' => $granted === 0,
+                'ok'          => true,
+                'mode'        => 'license-issue',
+                'granted'     => $granted,
+                'replayed'    => $granted === 0,
+                'orderStatus' => $before?->order['status'] ?? null,
+                'itemCount'   => $before === null ? 0 : count($before->items),
             ], 0);
         })(),
         'delivery-redeem' => (static function () use ($args): void {

@@ -57,6 +57,15 @@ final class LicenseIssuanceConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertTrue($outA['ok'] === true, 'issuance A failed: ' . json_encode($outA));
         $this->assertTrue($outB['ok'] === true, 'issuance B failed: ' . json_encode($outB));
 
+        // The winner grants the items, the loser replays — granted counts
+        // fresh rows only (asserted FIRST so a zero-insert round names the
+        // children's own view of the staged order).
+        $this->assertSame(
+            1,
+            (int) array_sum([$outA['granted'], $outB['granted']]),
+            'Exactly one writer grants the batch: ' . json_encode([$outA, $outB]),
+        );
+
         // Exactly the items count — never a duplicate, never a lost item.
         $this->assertSame(2, $this->countRows('entitlements', ['order_id' => $orderId]));
         $this->assertSame(2, db()->table('license_snapshots')->countAllResults());
@@ -71,7 +80,6 @@ final class LicenseIssuanceConcurrencyTest extends MysqlConcurrencyTestCase
 
         // The winner marks the order fulfilled exactly once; the loser
         // replays (granted 0) and skips markFulfilled.
-        $this->assertSame(1, (int) array_sum([$outA['granted'], $outB['granted']]));
         $this->assertSame(
             1,
             $this->countRows('order_status_histories', ['order_id' => $orderId, 'to_status' => 'fulfilled']),
@@ -192,8 +200,10 @@ final class LicenseIssuanceConcurrencyTest extends MysqlConcurrencyTestCase
 
     private function insertUser(): int
     {
+        // 'iss-' + 23 (uniqid's max) = 26 chars — the Shield username
+        // VARCHAR(30) width (the PM1-REM-01 r1 lesson).
         db()->table('users')->insert([
-            'username' => 'issue-' . substr(uniqid('', true), 0, 25),
+            'username' => 'iss-' . substr(uniqid('', true), 0, 23),
         ]);
 
         return (int) db()->insertID();

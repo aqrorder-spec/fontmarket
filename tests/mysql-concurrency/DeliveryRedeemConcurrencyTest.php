@@ -341,7 +341,7 @@ final class DeliveryRedeemConcurrencyTest extends MysqlConcurrencyTestCase
     private function insertUser(): int
     {
         db()->table('users')->insert([
-            'username' => 'deliver-' . substr(uniqid('', true), 0, 25),
+            'username' => 'del-' . substr(uniqid('', true), 0, 23), // 'del-' + 23 max = 26 — the Shield username VARCHAR(30) width (the PM1-REM-01 r1 lesson).
         ]);
 
         return (int) db()->insertID();
