@@ -35,6 +35,19 @@
 #          .json and the live-proof record always exist; BLOCKED / SKIPPED /
 #          NOT_RUN are explicit and never a pass).
 #
+# Hardening (HARN-11 T06, 2026-12-28 work order — H11-R1): the H09-T10
+#   negative-control verdict is CLASSIFIED, never the compose exit code alone:
+#   a bounded Compose invocation can time out or fail for an unrelated reason,
+#   and a nonzero exit code is not causal evidence that service_healthy
+#   withheld the initializer. The lane captures the compose output + the
+#   runner's timeout implementation, records timed_out, observes the
+#   state-evidence (minio unhealthy + the initializer's stability + marker +
+#   independent bucket probe), builds the machine-readable §7 evidence record
+#   (negative-control-evidence.json) and calls
+#   `harn09-manifest.py classify` — the deterministic classifier decides the
+#   matrix verdict; ONLY the fully evidenced expected gate classifies PASS
+#   (see the manifest module for the outcome table and reason codes).
+#
 # Pure functions above the HARN09_SOURCE_ONLY guard are unit-tested by
 # scripts/harness/tests/harn09-proof-hardening-tests.sh (source the script
 # with HARN09_SOURCE_ONLY=1 to use them).
@@ -407,11 +420,16 @@ PY
       # projects never share a name (run-scoped on BOTH sides)
       dc down --remove-orphans --volumes >/dev/null 2>&1 || true
 
-      # ---- H09-T10: negative control (state + StartedAt + marker + bucket) --
+      # ---- H09-T10: negative control (the CLASSIFIED outcome — never the exit code alone)
       CURRENT_TEST="H09-T10"
-      log "H09-T10: negative control — a deliberately failing healthcheck must keep createbuckets withheld"
+      log "H09-T10: negative control — a deliberately failing healthcheck must keep createbuckets withheld (H11-T06: the verdict is classified)"
       : > "$EVIDENCE_DIR/negative-control.log"
-      dcneg config --quiet
+      # the runner's own timeout implementation is recorded — never assumed GNU-specific
+      timeout --version >> "$EVIDENCE_DIR/negative-control.log" 2>&1 \
+        || printf 'timeout tool version unavailable\n' >> "$EVIDENCE_DIR/negative-control.log"
+      NEG_T0="$(harn09_utc_now)"
+      NEG_CFG_OK=true
+      dcneg config --quiet || NEG_CFG_OK=false
       # the bounded wait wraps an exec helper — a shell function cannot be
       # passed to the external `timeout` command (the baseline's latent bug,
       # fixed here); the helper execs the Compose CLI so timeout's signal
@@ -421,38 +439,144 @@ PY
         docker "$NEG_PROJECT" "$COMPOSE_FILE" "$NEG_OVERRIDE" > "$NEG_UP_HELPER"
       chmod +x "$NEG_UP_HELPER"
       NEG_RC=0
-      timeout 90 bash "$NEG_UP_HELPER" || NEG_RC=$?
-      printf '[harn09] negative-control compose exit rc=%s (recorded; the assertions below are the STATE evidence — never the exit code alone)\n' "$NEG_RC" >> "$EVIDENCE_DIR/negative-control.log"
-      [ "$NEG_RC" -ne 0 ] || fail "H09-T10: the compose up unexpectedly returned rc=0 while minio could never become healthy"
-      wait_health "$NEG_MINIO_C" unhealthy 90
-      log "H09-T10/NEG-A1: the forced healthcheck reports unhealthy"
-      TS="$(harn09_utc_now)"
-      NI_STATE="$(docker inspect "$NEG_INIT_C" --format '{{.State.Status}}' 2>/dev/null || printf absent)"
-      NI_STARTED="$(docker inspect "$NEG_INIT_C" --format '{{.State.StartedAt}}' 2>/dev/null || printf '')"
-      harn09_observation_line "$TS" "$NEG_PROJECT" createbuckets "$NEG_INIT_C" "$NI_STATE" unhealthy "$NI_STARTED" '' NEG-A2 "$(harn09_withheld_ok "$NI_STATE" "$NI_STARTED" && printf withheld || printf started)" >> "$OBS_FILE"
-      harn09_withheld_ok "$NI_STATE" "$NI_STARTED" \
-        || fail "H09-T10/NEG-A2: the initializer was started while minio was unhealthy (state=$NI_STATE StartedAt=$NI_STARTED)"
+      NEG_TIMED_OUT=false
+      if [ "$NEG_CFG_OK" = true ]; then
+        timeout 90 bash "$NEG_UP_HELPER" > "$EVIDENCE_DIR/negative-control-compose.log" 2>&1 || NEG_RC=$?
+        if [ "$NEG_RC" -eq 124 ]; then NEG_TIMED_OUT=true; fi
+      fi
+      printf '[harn09] negative-control compose exit rc=%s timed_out=%s (recorded; the classifier consumes the STATE evidence — the exit code alone is never the verdict)\n' "$NEG_RC" "$NEG_TIMED_OUT" >> "$EVIDENCE_DIR/negative-control.log"
+      # diagnostics class (supporting evidence only — a controlled vocabulary,
+      # never free-form text as the sole basis for any verdict)
+      NEG_DIAG_CLASS=unknown
+      if grep -qiE 'dependency failed|service_healthy|is unhealthy' "$EVIDENCE_DIR/negative-control-compose.log" 2>/dev/null; then NEG_DIAG_CLASS=dependency-gate
+      elif grep -qiE 'pull access denied|authentication required|unauthorized' "$EVIDENCE_DIR/negative-control-compose.log" 2>/dev/null; then NEG_DIAG_CLASS=pull-denied
+      elif grep -qiE 'cannot connect to the docker daemon|docker daemon is not running' "$EVIDENCE_DIR/negative-control-compose.log" 2>/dev/null; then NEG_DIAG_CLASS=daemon-unavailable
+      elif grep -qiE 'manifest unknown|image not found|no such image' "$EVIDENCE_DIR/negative-control-compose.log" 2>/dev/null; then NEG_DIAG_CLASS=image-not-found
+      elif grep -qiE 'yaml|parse error|invalid compose' "$EVIDENCE_DIR/negative-control-compose.log" 2>/dev/null; then NEG_DIAG_CLASS=config-invalid
+      fi
+      # bounded observation: the forced-unhealthy minio + the initializer's stability
+      NEG_M_EXISTS=true; docker inspect "$NEG_MINIO_C" >/dev/null 2>&1 || NEG_M_EXISTS=false
+      NEG_I_EXISTS=true; docker inspect "$NEG_INIT_C" >/dev/null 2>&1 || NEG_I_EXISTS=false
+      NEG_M_STATE=absent; NEG_M_HEALTH=absent; NEG_I_STATE=absent; NEG_I_STARTED=''
+      NEG_I_STABLE=true
+      if [ "$NEG_M_EXISTS" = true ] || [ "$NEG_I_EXISTS" = true ]; then
+        deadline=$((SECONDS + 90))
+        while (( SECONDS < deadline )); do
+          NEG_M_STATE="$(docker inspect "$NEG_MINIO_C" --format '{{.State.Status}}' 2>/dev/null || printf absent)"
+          NEG_M_HEALTH="$(docker inspect "$NEG_MINIO_C" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' 2>/dev/null || printf absent)"
+          NEG_I_STATE="$(docker inspect "$NEG_INIT_C" --format '{{.State.Status}}' 2>/dev/null || printf absent)"
+          NEG_I_STARTED="$(docker inspect "$NEG_INIT_C" --format '{{.State.StartedAt}}' 2>/dev/null || printf '')"
+          TS="$(harn09_utc_now)"
+          harn09_observation_line "$TS" "$NEG_PROJECT" minio "$NEG_MINIO_C" "$NEG_M_STATE" "$NEG_M_HEALTH" '' '' poll observed >> "$OBS_FILE"
+          harn09_observation_line "$TS" "$NEG_PROJECT" createbuckets "$NEG_INIT_C" "$NEG_I_STATE" "$NEG_M_HEALTH" "$NEG_I_STARTED" '' NEG-A2 "$(harn09_withheld_ok "$NEG_I_STATE" "$NEG_I_STARTED" && printf withheld || printf started)" >> "$OBS_FILE"
+          if [ "$NEG_I_STATE" != "created" ]; then NEG_I_STABLE=false; fi
+          case "$NEG_I_STATE" in running|exited|dead) break ;; esac
+          if [ "$NEG_M_HEALTH" = "unhealthy" ] && [ "$NEG_I_STATE" = "created" ]; then break; fi
+          sleep 3
+        done
+      fi
+      if [ "$NEG_M_HEALTH" = "unhealthy" ]; then
+        log "H09-T10/NEG-A1: the forced healthcheck reports unhealthy (observed within the bounded window)"
+      else
+        log "H09-T10/NEG-A1: the forced healthcheck was NOT observed unhealthy within the bound (recorded — the classifier decides)"
+      fi
       NEG_LOGS="$(docker logs "$NEG_INIT_C" 2>&1 || printf '(no logs: the container never started)')"
       printf '%s\n' "$NEG_LOGS" >> "$EVIDENCE_DIR/negative-control.log"
-      if grep -q 'harness bucket ready' <<<"$NEG_LOGS"; then
-        fail "H09-T10/NEG-A3: the initializer entrypoint executed (marker present) while minio was unhealthy"
+      NEG_I_MARKER=false
+      if grep -q 'harness bucket ready' <<<"$NEG_LOGS"; then NEG_I_MARKER=true; fi
+      NEG_NET="$(docker inspect "$NEG_MINIO_C" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>/dev/null || printf '')"
+      NEG_PROBE_DONE=false
+      NEG_BUCKET=false
+      if [ -n "$NEG_NET" ]; then
+        if NEG_BUCKET_RAW="$(docker run --rm --network "$NEG_NET" \
+          -e FONTMARKET_HARNESS_MINIO_USER="$MINIO_USER" \
+          -e FONTMARKET_HARNESS_MINIO_PASSWORD="$MINIO_PASS" \
+          --entrypoint /bin/sh "$MC_IMAGE" -c '
+            set -eu
+            mc alias set neg http://'"$NEG_MINIO_C"':9000 "$FONTMARKET_HARNESS_MINIO_USER" "$FONTMARKET_HARNESS_MINIO_PASSWORD" >/dev/null
+            mc ls neg/ || true
+          ' 2>&1)"; then
+          NEG_PROBE_DONE=true
+          printf '%s\n' "$NEG_BUCKET_RAW" >> "$EVIDENCE_DIR/negative-control.log"
+          if grep -q 'fontmarket-harness' <<<"$NEG_BUCKET_RAW"; then NEG_BUCKET=true; fi
+        else
+          printf '[harn09] the standalone bucket probe could not complete (recorded: probe unavailable — the classifier must see it)\n' >> "$EVIDENCE_DIR/negative-control.log"
+        fi
+      else
+        printf '[harn09] the negative project network could not be discovered (no bucket probe)\n' >> "$EVIDENCE_DIR/negative-control.log"
       fi
-      NEG_NET="$(docker inspect "$NEG_MINIO_C" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')"
-      [ -n "$NEG_NET" ] || fail "H09-T10/NEG-A4: the negative project network could not be discovered"
-      BUCKET_LS="$(docker run --rm --network "$NEG_NET" \
-        -e FONTMARKET_HARNESS_MINIO_USER="$MINIO_USER" \
-        -e FONTMARKET_HARNESS_MINIO_PASSWORD="$MINIO_PASS" \
-        --entrypoint /bin/sh "$MC_IMAGE" -c '
-          set -eu
-          mc alias set neg http://'"$NEG_MINIO_C"':9000 "$FONTMARKET_HARNESS_MINIO_USER" "$FONTMARKET_HARNESS_MINIO_PASSWORD" >/dev/null
-          mc ls neg/ || true
-        ' 2>&1)" || fail "H09-T10/NEG-A4: the standalone bucket probe could not reach the negative minio"
-      printf '%s\n' "$BUCKET_LS" >> "$EVIDENCE_DIR/negative-control.log"
-      if grep -q 'fontmarket-harness' <<<"$BUCKET_LS"; then
-        fail "H09-T10/NEG-A4: the bucket side effect exists although the initializer never ran"
+      # pre-run + harness-side preconditions become evidence fields
+      NEG_NAMES_OK=true
+      for NAME in "$NEG_MINIO_C" "$NEG_INIT_C"; do
+        if ! harn09_name_ok "$NAME"; then NEG_NAMES_OK=false; fi
+      done
+      NEG_DAEMON_OK=true
+      docker info >/dev/null 2>&1 || NEG_DAEMON_OK=false
+      NEG_IMAGES_OK=true # H09-T01 pulled both pinned images before this lane
+      NEG_T1="$(harn09_utc_now)"
+      # the §7 evidence record (machine-readable; built by python3 so the JSON
+      # quoting is guaranteed; never any secret value)
+      NEG_EVIDENCE_FILE="$EVIDENCE_DIR/negative-control-evidence.json"
+      python3 - "$NEG_EVIDENCE_FILE" "$NEG_PROJECT" "${GITHUB_RUN_ID:-local}" \
+        "$NEG_T0" "$NEG_T1" "$NEG_RC" "$NEG_TIMED_OUT" "$NEG_CFG_OK" "$NEG_IMAGES_OK" \
+        "$NEG_DAEMON_OK" "$NEG_NAMES_OK" "$NEG_I_STABLE" "$NEG_M_EXISTS" "$NEG_M_STATE" \
+        "$NEG_M_HEALTH" "$NEG_I_EXISTS" "$NEG_I_STATE" "$NEG_I_STARTED" "$NEG_I_MARKER" \
+        "$NEG_PROBE_DONE" "$NEG_BUCKET" "$NEG_DIAG_CLASS" <<'PY'
+import datetime, json, sys
+(out, project, run_id, t0, t1, rc, timed_out, cfg_ok, images_ok, daemon_ok,
+ names_ok, i_stable, m_exists, m_state, m_health, i_exists, i_state, i_started,
+ marker, probe_done, bucket, diag) = sys.argv[1:23]
+def b(v):
+    return v == "true"
+def secs(a, z):
+    try:
+        s = datetime.datetime.strptime(a, "%Y-%m-%dT%H:%M:%SZ")
+        e = datetime.datetime.strptime(z, "%Y-%m-%dT%H:%M:%SZ")
+        return int((e - s).total_seconds())
+    except Exception:
+        return None
+dur = secs(t0, t1)
+rec = {
+    "schema_version": 1,
+    "run_id": run_id,
+    "project": project,
+    "case_id": "negative-control-unhealthy-minio-withholds-initializer",
+    "started_at_utc": t0,
+    "finished_at_utc": t1,
+    "duration_seconds": dur,
+    "compose_config_valid": b(cfg_ok),
+    "images_ready": b(images_ok),
+    "daemon_available": b(daemon_ok),
+    "names_valid": b(names_ok),
+    "initializer_state_stable": b(i_stable),
+    "command": {"exit_code": int(rc), "timed_out": b(timed_out),
+                "duration_seconds": dur},
+    "minio": {"container_exists": b(m_exists), "state": m_state,
+              "health": m_health},
+    "initializer": {"container_exists": b(i_exists), "state": i_state,
+                    "started_at": i_started, "entrypoint_marker": b(marker)},
+    "bucket_probe": {"completed": b(probe_done), "bucket_exists": b(bucket)},
+    "diagnostics": {"compose_error_class": diag,
+                    "artifact": "negative-control-compose.log"},
+}
+with open(out, "w", encoding="utf-8") as f:
+    json.dump(rec, f, indent=2)
+    f.write("\n")
+print("[harn09] negative-control evidence record written: " + out)
+PY
+      # the verdict: the CLASSIFIER decides H09-T10 — the compose exit code
+      # alone is never the verdict (a timeout/signal/zero exit would
+      # previously have been indistinguishable from the expected gate)
+      if NEG_CLASS_OUT="$(mrun classify --evidence-file "$NEG_EVIDENCE_FILE")"; then
+        log "H09-T10: PASS — the negative control classified PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY (machine record: negative-control-classification.json)"
+      else
+        NEG_OUTCOME="$(printf '%s\n' "$NEG_CLASS_OUT" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get("outcome","UNREADABLE"))' 2>/dev/null || printf UNREADABLE)"
+        printf '%s\n' "$NEG_CLASS_OUT" >> "$EVIDENCE_DIR/negative-control.log" 2>/dev/null || true
+        printf '[harn09][FAIL] H09-T10: the negative control classified as %s (see negative-control-classification.json — the compose exit code alone is never the verdict)\n' "$NEG_OUTCOME" >&2
+        mrun abort H09-T10 >/dev/null 2>&1 || true
+        exit 1
       fi
-      mrun set-test H09-T10 PASS >/dev/null
-      log "H09-T10: PASS (initializer withheld: state=$NI_STATE, zero StartedAt, no marker, no bucket)"
+      log "H09-T10: PASS (initializer withheld: state=$NEG_I_STATE, zero StartedAt, no marker, no bucket — the classified verdict)"
 
       # ---- evidence integrity + runtime verdict ----------------------------
       harn09_validate_jsonl "$OBS_FILE" \

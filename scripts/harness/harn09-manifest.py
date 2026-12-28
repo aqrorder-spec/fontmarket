@@ -19,6 +19,21 @@ scripts/harness/tests/harn09-proof-hardening-tests.sh):
 
 The workflow's CI-job status and the HARN-09 release gate are separate fields:
 a green job is the evidence lane, never a runtime pass.
+
+HARN-11 T06 (2026-12-28 work order): the H09-T10 negative-control verdict is
+CLASSIFIED, never the compose exit code alone. The pure deterministic
+classifier below consumes a normalized evidence record and returns exactly one
+terminal outcome from the work order's §4 table — a timeout (124/timed_out) is
+INCONCLUSIVE_TIMEOUT, a signal-derived or zero exit and missing/contradictory
+evidence are INCONCLUSIVE_MISSING_EVIDENCE, daemon/image/config/invocation
+failures are their FAIL classes, and ONLY the fully evidenced expected
+dependency gate (unhealthy minio withholding a created, never-started,
+marker-less, side-effect-less initializer) returns
+PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY. Inconclusive maps to matrix FAIL
+(fail-closed) and never to PASS; BLOCKED stays reserved for the registry-denied
+not-executed vocabulary. Unit-tested by the H11-T06-01..10 lanes of
+scripts/harness/tests/harn09-proof-hardening-tests.sh over the deterministic
+fixtures in scripts/harness/tests/fixtures/harn09-negative-control/.
 """
 import argparse
 import hashlib
@@ -38,7 +53,9 @@ EVIDENCE_FILES = [
     "runtime-status.json", "live-proof.log", "image-inspect.log",
     "healthcheck-log.json", "dependency-observations.jsonl", "initializer.log",
     "bucket-verification.log", "restart-verification.log",
-    "negative-control.log", "cleanup.log",
+    "negative-control.log", "negative-control-compose.log",
+    "negative-control-evidence.json", "negative-control-classification.json",
+    "cleanup.log",
 ]
 STATIC_DETAILS_PASS = [
     "exact [CMD, mc, ready, local] healthcheck array",
@@ -178,6 +195,211 @@ def finalize(d, data):
     write_runtime_status(d, data)
 
 
+# ---- HARN-11 T06: the negative-control classifier (pure, deterministic) ------
+
+CLASSIFY_OUTCOMES = (
+    "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY",
+    "FAIL_INITIALIZER_STARTED",
+    "FAIL_UNRELATED_COMPOSE_ERROR",
+    "FAIL_DAEMON_OR_IMAGE_ERROR",
+    "INCONCLUSIVE_TIMEOUT",
+    "INCONCLUSIVE_MISSING_EVIDENCE",
+)
+# Fail-closed mapping: an inconclusive classification is NEVER a pass;
+# BLOCKED stays reserved for the registry-denied not-executed vocabulary.
+CLASSIFY_MATRIX_STATUS = {
+    "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY": "PASS",
+    "FAIL_INITIALIZER_STARTED": "FAIL",
+    "FAIL_UNRELATED_COMPOSE_ERROR": "FAIL",
+    "FAIL_DAEMON_OR_IMAGE_ERROR": "FAIL",
+    "INCONCLUSIVE_TIMEOUT": "FAIL",
+    "INCONCLUSIVE_MISSING_EVIDENCE": "FAIL",
+}
+NEGCTL_BOOL_FIELDS = (
+    "compose_config_valid", "images_ready", "daemon_available",
+    "names_valid", "initializer_state_stable",
+)
+NEGCTL_ZERO_STARTED_AT = ("", "0001-01-01T00:00:00Z")
+NEGCTL_DIAG_UNRELATED_CLASSES = (
+    "pull-denied", "image-not-found", "daemon-unavailable",
+    "config-invalid", "network-error", "invocation-failure",
+)
+
+
+def negctl_schema_errors(ev):
+    """Decision-field validation for the negative-control evidence record.
+
+    Returns a list of error strings; empty means the decision fields are
+    present with the expected types. Recording fields (timestamps, run
+    identifiers) are not classifier inputs. bool is deliberately excluded
+    where an int is expected (bool is an int subclass in python).
+    """
+    if not isinstance(ev, dict):
+        return ["the evidence is not a JSON object"]
+    errs = []
+    for k in NEGCTL_BOOL_FIELDS:
+        if not isinstance(ev.get(k), bool):
+            errs.append("missing/bool field: %s" % k)
+    cmd = ev.get("command")
+    if not isinstance(cmd, dict):
+        errs.append("missing object: command")
+    else:
+        rc = cmd.get("exit_code")
+        if isinstance(rc, bool) or not isinstance(rc, int) or not 0 <= rc <= 255:
+            errs.append("field command.exit_code must be an int in 0..255")
+        if not isinstance(cmd.get("timed_out"), bool):
+            errs.append("missing/bool field: command.timed_out")
+    shape = (
+        ("minio", (("container_exists", bool), ("state", str), ("health", str))),
+        ("initializer", (("container_exists", bool), ("state", str),
+                          ("started_at", str), ("entrypoint_marker", bool))),
+        ("bucket_probe", (("completed", bool), ("bucket_exists", bool))),
+    )
+    for name, fields in shape:
+        sub = ev.get(name)
+        if not isinstance(sub, dict):
+            errs.append("missing object: %s" % name)
+            continue
+        for field, want in fields:
+            v = sub.get(field)
+            if not isinstance(v, want):
+                errs.append("missing/%s field: %s.%s"
+                            % ("bool" if want is bool else "str", name, field))
+    diag = ev.get("diagnostics")
+    dclass = diag.get("compose_error_class") if isinstance(diag, dict) else None
+    if not isinstance(diag, dict) or (dclass is not None
+                                      and not isinstance(dclass, str)):
+        errs.append("missing object/str field: diagnostics.compose_error_class")
+    return errs
+
+
+def classify_negative_control(ev):
+    """Classify a negative-control execution into exactly one terminal outcome.
+
+    Pure and deterministic: consumes normalized evidence only — never
+    executes shell commands, calls Docker, touches the network, or treats
+    free-form error text as the sole basis for PASS. Unknown inputs never
+    default to PASS (the work-order rules; unit-tested by the H11-T06 lanes).
+    """
+    if negctl_schema_errors(ev):
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["EVIDENCE_SCHEMA_INVALID"]
+    init = ev["initializer"]
+    probe = ev["bucket_probe"]
+    # 1. execution positively proven outranks missing evidence (H11-T06-08)
+    reasons = []
+    if (init["state"] in ("running", "exited", "dead")
+            or init["started_at"] not in NEGCTL_ZERO_STARTED_AT):
+        reasons.append("INITIALIZER_STARTED")
+    if init["entrypoint_marker"]:
+        reasons.append("INITIALIZER_MARKER_PRESENT")
+    if probe["completed"] and probe["bucket_exists"]:
+        reasons.append("BUCKET_SIDE_EFFECT_PRESENT")
+    if reasons:
+        return "FAIL_INITIALIZER_STARTED", reasons
+    # 2. pre-run preconditions (an invalid config never starts the lane)
+    if not ev["daemon_available"]:
+        return "FAIL_DAEMON_OR_IMAGE_ERROR", ["DOCKER_DAEMON_UNAVAILABLE"]
+    if not ev["images_ready"]:
+        if ev["diagnostics"]["compose_error_class"] == "pull-denied":
+            return "FAIL_DAEMON_OR_IMAGE_ERROR", ["IMAGE_PULL_DENIED"]
+        return "FAIL_DAEMON_OR_IMAGE_ERROR", ["IMAGE_NOT_FOUND"]
+    if not ev["compose_config_valid"]:
+        return "FAIL_UNRELATED_COMPOSE_ERROR", ["COMPOSE_CONFIG_INVALID"]
+    if not ev["names_valid"]:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["INVALID_CONTAINER_NAMES"]
+    # 3. exit-code disposition (the work-order §4 rules, verbatim)
+    rc = ev["command"]["exit_code"]
+    if rc in (125, 126, 127):
+        return "FAIL_DAEMON_OR_IMAGE_ERROR", ["COMMAND_INVOCATION_FAILURE"]
+    if ev["command"]["timed_out"] or rc == 124:
+        return "INCONCLUSIVE_TIMEOUT", ["TIMEOUT"]
+    if rc == 0:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["CONTRADICTORY_EVIDENCE"]
+    if rc >= 128:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["UNKNOWN_COMPOSE_FAILURE"]
+    # 4. runtime evidence presence
+    minio = ev["minio"]
+    if not minio["container_exists"] \
+            or minio["health"] in ("", "unknown", "absent", "no-healthcheck"):
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["MINIO_HEALTH_MISSING"]
+    if not init["container_exists"]:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["INITIALIZER_STATE_MISSING"]
+    if not probe["completed"]:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["BUCKET_PROBE_UNAVAILABLE"]
+    # 5. state consistency
+    if minio["health"] == "healthy" or minio["state"] != "running":
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["CONTRADICTORY_EVIDENCE"]
+    if minio["health"] != "unhealthy":
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["MINIO_HEALTH_MISSING"]
+    if init["state"] != "created":
+        return "FAIL_INITIALIZER_STARTED", ["INITIALIZER_STARTED"]
+    if not ev["initializer_state_stable"]:
+        return "INCONCLUSIVE_MISSING_EVIDENCE", ["CONTRADICTORY_EVIDENCE"]
+    # 6. diagnostics: an unrelated-failure class forbids PASS
+    if ev["diagnostics"]["compose_error_class"] in NEGCTL_DIAG_UNRELATED_CLASSES:
+        return "FAIL_UNRELATED_COMPOSE_ERROR", ["UNKNOWN_COMPOSE_FAILURE"]
+    # 7. the full PASS predicate — every work-order §4 condition now proven:
+    # config validated, names valid, images pre-acquired, minio created and
+    # observed unhealthy, the initializer created + stable + zero StartedAt,
+    # no marker, a completed probe with no bucket, no timeout, a non-signal
+    # nonzero exit, no unrelated-failure diagnostics, consistent evidence.
+    return "PASS_BLOCKED_BY_UNHEALTHY_DEPENDENCY", ["EXPECTED_UNHEALTHY_DEPENDENCY"]
+
+
+def _negctl_assertions(ev):
+    """The evaluated §4 predicate conditions for the classification record."""
+    if negctl_schema_errors(ev):
+        return ["evidence schema invalid - no condition evaluated"]
+    init = ev["initializer"]
+    probe = ev["bucket_probe"]
+    minio = ev["minio"]
+
+    def t(v):
+        return str(bool(v)).lower()
+
+    return [
+        "compose_config_valid=%s" % t(ev["compose_config_valid"]),
+        "names_valid=%s" % t(ev["names_valid"]),
+        "images_ready=%s" % t(ev["images_ready"]),
+        "daemon_available=%s" % t(ev["daemon_available"]),
+        "minio_created_unhealthy=%s" % t(minio["container_exists"]
+                                         and minio["health"] == "unhealthy"),
+        "initializer_withheld_created=%s" % t(
+            init["state"] == "created"
+            and init["started_at"] in NEGCTL_ZERO_STARTED_AT),
+        "initializer_state_stable=%s" % t(ev["initializer_state_stable"]),
+        "entrypoint_marker_absent=%s" % t(not init["entrypoint_marker"]),
+        "bucket_probe_completed_no_bucket=%s" % t(
+            probe["completed"] and not probe["bucket_exists"]),
+        "no_timeout=%s" % t(not ev["command"]["timed_out"]
+                             and ev["command"]["exit_code"] != 124),
+        "diagnostics_not_unrelated=%s" % t(
+            ev["diagnostics"]["compose_error_class"]
+            not in NEGCTL_DIAG_UNRELATED_CLASSES),
+    ]
+
+
+def build_negctl_verdict(ev, raw=None):
+    """Build the machine-readable classification record for any input."""
+    try:
+        outcome, reasons = classify_negative_control(ev)
+    except Exception:
+        # absolute fail-closed guard: an internal error is never a pass
+        outcome, reasons = "INCONCLUSIVE_MISSING_EVIDENCE", ["UNKNOWN_COMPOSE_FAILURE"]
+    rec = {
+        "schema_version": 1,
+        "case_id": (ev.get("case_id") if isinstance(ev, dict) else None),
+        "outcome": outcome,
+        "reason_codes": reasons,
+        "matrix_status": CLASSIFY_MATRIX_STATUS[outcome],
+        "assertions": _negctl_assertions(ev),
+        "evidence_sha256": (hashlib.sha256(raw).hexdigest()
+                            if raw is not None else None),
+        "classified_at": utc_now(),
+    }
+    return rec
+
+
 def render_summary(d, data):
     st = data["static_contract"]["status"]
     if st == "PASS":
@@ -253,19 +475,29 @@ def render_summary(d, data):
                   + ("; explicitly absent this run: " + ", ".join(missing)
                      if missing and rt["status"] not in ("NOT_RUN",) else "")
                   + ")")
-    return "\n".join([
+    items = [
         "## HARN-09 outcome (static vs runtime - reported separately; manifest-reported)",
         "",
         "- " + static_line,
         "- " + reg_line,
         "- " + runtime_line,
+    ]
+    nc = data.get("negative_control")
+    if isinstance(nc, dict) and nc.get("outcome"):
+        items.append(
+            "- Negative control (H09-T10) classification: %s - reasons: %s "
+            "(classified, never the exit code alone; inconclusive never maps "
+            "to PASS - fail-closed)"
+            % (nc.get("outcome"), ", ".join(nc.get("reason_codes") or [])))
+    items += [
         "- " + cleanup_line,
         "- " + disp_line,
         ("- Release gate: %s - %s"
          % (data["release_gate"]["status"], CI_JOB_NOTE)),
         "- " + files_line,
         "",
-    ])
+    ]
+    return "\n".join(items)
 
 
 def main():
@@ -305,6 +537,13 @@ def main():
     p = sub.add_parser("abort")
     p.add_argument("test_id", choices=TESTS)
 
+    p = sub.add_parser("classify",
+                       help="classify a negative-control evidence record (H11-T06)")
+    p.add_argument("evidence", help="path to the evidence JSON, or '-' for stdin")
+    p.add_argument("--no-record", action="store_true",
+                   help="pure classification: print the verdict, "
+                        "do not touch the manifest")
+
     sub.add_parser("finalize")
     sub.add_parser("summary")
 
@@ -318,7 +557,12 @@ def main():
               % (manifest_path(d), a.commit, a.run_id))
         return
 
-    data = load(d)
+    data = None
+    if a.cmd != "classify" or not a.no_record:
+        # classify --no-record is the pure path: no manifest state is required
+        # or touched; every other subcommand (and classify's recording path)
+        # loads the manifest first.
+        data = load(d)
 
     if a.cmd == "set-static":
         data["static_contract"]["status"] = a.status
@@ -386,6 +630,34 @@ def main():
         data["runtime"]["aborted_at"] = a.test_id
         save(d, data)
         print("[harn09-manifest] matrix abort point -> %s" % a.test_id)
+
+    elif a.cmd == "classify":
+        if a.evidence == "-":
+            raw = sys.stdin.read()
+        else:
+            with open(a.evidence, "r", encoding="utf-8") as f:
+                raw = f.read()
+        try:
+            ev = json.loads(raw)
+        except Exception:
+            ev = None
+        rec = build_negctl_verdict(ev, raw.encode("utf-8"))
+        if not a.no_record:
+            data["runtime"]["tests"]["H09-T10"] = rec["matrix_status"]
+            data["runtime"]["test_reasons"]["H09-T10"] = "classified %s (%s)" % (
+                rec["outcome"], ", ".join(rec["reason_codes"]))
+            data["negative_control"] = rec
+            save(d, data)
+            with open(os.path.join(d, "negative-control-classification.json"),
+                      "w", encoding="utf-8") as f:
+                f.write(json.dumps(rec, indent=2) + "\n")
+        sys.stderr.write("[harn09-manifest] negative control -> %s (reasons: %s)%s\n"
+                         % (rec["outcome"], ", ".join(rec["reason_codes"]),
+                            "" if a.no_record
+                            else "; recorded in the manifest + "
+                                 "negative-control-classification.json"))
+        sys.stdout.write(json.dumps(rec, indent=2) + "\n")
+        sys.exit(0 if rec["matrix_status"] == "PASS" else 1)
 
     elif a.cmd == "finalize":
         finalize(d, data)
