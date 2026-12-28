@@ -57,12 +57,20 @@ final class LicenseIssuanceConcurrencyTest extends MysqlConcurrencyTestCase
         $this->assertTrue($outA['ok'] === true, 'issuance A failed: ' . json_encode($outA));
         $this->assertTrue($outB['ok'] === true, 'issuance B failed: ' . json_encode($outB));
 
-        // The winner grants the items, the loser replays — granted counts
-        // fresh rows only (asserted FIRST so a zero-insert round names the
-        // children's own view of the staged order).
+        // The winner grants BOTH items — issue() counts entitlements, so a
+        // clean two-item grant is 2, never 1 — and the loser replays with 0;
+        // granted counts fresh rows only (asserted FIRST so a zero-insert
+        // round names the children's own view of the staged order).
         $this->assertSame(
-            1,
+            2,
             (int) array_sum([$outA['granted'], $outB['granted']]),
+            'The items count granted across both writers, fresh rows only: ' . json_encode([$outA, $outB]),
+        );
+
+        // Exactly one writer grants the batch; the other is the pure replay.
+        $this->assertCount(
+            1,
+            array_filter([$outA['granted'], $outB['granted']], static fn ($granted): bool => $granted > 0),
             'Exactly one writer grants the batch: ' . json_encode([$outA, $outB]),
         );
 
