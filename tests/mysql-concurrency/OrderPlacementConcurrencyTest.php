@@ -178,7 +178,7 @@ final class OrderPlacementConcurrencyTest extends MysqlConcurrencyTestCase
     private function insertUser(): int
     {
         db()->table('users')->insert([
-            'username' => 'conc-place-' . substr(uniqid('', true), 0, 25),
+            'username' => 'conc-' . substr(uniqid('', true), 0, 25),
         ]);
 
         return (int) db()->insertID();

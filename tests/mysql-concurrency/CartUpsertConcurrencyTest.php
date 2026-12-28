@@ -196,7 +196,7 @@ final class CartUpsertConcurrencyTest extends MysqlConcurrencyTestCase
     private function insertUser(): int
     {
         db()->table('users')->insert([
-            'username' => 'conc-cart-' . substr(uniqid('', true), 0, 25),
+            'username' => 'conc-' . substr(uniqid('', true), 0, 25),
         ]);
 
         return (int) db()->insertID();
