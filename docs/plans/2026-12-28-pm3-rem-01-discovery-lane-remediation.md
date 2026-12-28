@@ -29,3 +29,15 @@
 ## 3. Push plan
 
 Push 1 = plan + RED lanes (the local RED observations recorded) → CI confirms the RED; push 2 = GREEN (all lanes flip locally first) → CI confirms; push 3 = closure (master inventory §10.5, ledger rows). No schema-contract dispatch.
+
+## 4. Push record (append-only)
+
+| Push | Commit | Observed locally FIRST | CI confirmation |
+|---|---|---|---|
+| Plan | `aa104a1` | — | Docs Audit Sync 52368191519 SUCCESS (the PM-AUD-03 closure push) |
+| RED | `2f6ac42` | every lane's failure line observed on this box (`--filter`): the 1054 on the real MySQL, the `db_product_versions` UNIQUE collision, `Undefined constant PageRequest::MAX_PAGE`, five raw duplicate deaths, `200 is identical to 503`, both race writers reporting success | 52370286676 — RED at `Run tests` (as intended) |
+| (interleaved) | `21f8428` | the PM-AUD-04 plan, prepared while CI ran | docs lane green |
+| GREEN | `bcae496` | Tests 2186/9813 + 50 env-skips · Security 261/837 · MysqlConcurrency 50/2555 on MySQL 8.4.10 | 52373078245 SUCCESS · Schema Contract Matrix 52373073491 3/3 · Docs Audit Sync 52373313791 SUCCESS |
+| Closure | the §10.5/ledger/MEMORY commit | — | recorded in the next session's recovery note |
+
+Deviation from §1, recorded honestly: `CreatorProductsRoutesTest` + `AdminModerationRoutesTest` were NOT written — the creator/admin HTTP mapping needs a Shield session fixture the suite does not have yet; PM3-COV-01 is therefore PARTIALLY CLOSED (two real-implementation pins landed; the HTTP-mapping lanes carried forward). `InvalidProductState::concurrentlyModified(int $productId, int $staleVersion)` carries the stale version, not the plan's `($id)`. Discovered at GREEN and recorded OPEN: PM3-CAT-08 (the `transStatus` posture, Catalog 0/23 vs Engagement 10/10).
