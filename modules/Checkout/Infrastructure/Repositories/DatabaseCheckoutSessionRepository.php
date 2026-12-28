@@ -126,32 +126,91 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
     }
 
     /**
-     * Coupon-attach mutation (MKT-001; the apply lane's ONLY write). The
-     * model timestamp layer refreshes updated_at automatically.
+     * Coupon-attach mutation (MKT-001; the apply lane's ONLY write) —
+     * CONDITIONAL on the row still holding $expectedFrom (PM1-CHK-01,
+     * 2026-12-28), mirroring updateStatus: the UPDATE carries
+     * `WHERE status = expected_from` and reports its affected-row verdict,
+     * so a coupon write racing a confirm onto a row that just left the
+     * expected state moves NOTHING and returns false. The model timestamp
+     * layer refreshes updated_at automatically.
+     *
+     * A zero-affected-rows verdict is disambiguated by a status re-read:
+     * a row STILL in $expectedFrom whose values were already identical
+     * (a value-identical re-apply) counts as landed; a row that moved (or
+     * is absent) answers false.
+     *
+     * @return bool true when the write landed on a row still in $expectedFrom
      */
     public function updateCoupon(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
         int $totalMinor,
-    ): void {
-        $this->model->update($sessionId, [
-            'coupon_code'    => $couponCode,
-            'discount_minor' => $discountMinor,
-            'total_minor'    => $totalMinor,
-        ]);
+    ): bool {
+        $this->builder()
+            ->where('id', $sessionId)
+            ->where('status', $expectedFrom->value)
+            ->update([
+                'coupon_code'    => $couponCode,
+                'discount_minor' => $discountMinor,
+                'total_minor'    => $totalMinor,
+            ]);
+
+        if ($this->model->db()->affectedRows() > 0) {
+            return true;
+        }
+
+        return $this->stillHolds($sessionId, $expectedFrom);
     }
 
     /**
-     * Coupon-detach mutation (apply lane ONLY): code back to NULL,
-     * discount back to the no-promotion default.
+     * Coupon-detach mutation (apply lane ONLY) — the SAME conditional
+     * contract (PM1-CHK-01): code back to NULL and the discount back to
+     * the no-promotion default, guarded by `WHERE status = expected_from`
+     * with the affected-row verdict (a value-identical re-clear still
+     * counts as landed while the row holds the expected status).
+     *
+     * @return bool true when the write landed on a row still in $expectedFrom
      */
-    public function clearCoupon(int $sessionId, int $discountMinor, int $totalMinor): void {
-        $this->model->update($sessionId, [
-            'coupon_code'    => null,
-            'discount_minor' => $discountMinor,
-            'total_minor'    => $totalMinor,
-        ]);
+    public function clearCoupon(
+        int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
+        int $discountMinor,
+        int $totalMinor,
+    ): bool {
+        $this->builder()
+            ->where('id', $sessionId)
+            ->where('status', $expectedFrom->value)
+            ->update([
+                'coupon_code'    => null,
+                'discount_minor' => $discountMinor,
+                'total_minor'    => $totalMinor,
+            ]);
+
+        if ($this->model->db()->affectedRows() > 0) {
+            return true;
+        }
+
+        return $this->stillHolds($sessionId, $expectedFrom);
+    }
+
+    /**
+     * Zero-affected-rows disambiguation (PM1-CHK-01): the row's CURRENT
+     * status decides — still $expectedFrom means the write was a
+     * value-identical no-op that landed; anything else (moved, or absent)
+     * means the write moved nothing.
+     */
+    private function stillHolds(int $sessionId, CheckoutSessionStatus $expectedFrom): bool
+    {
+        $row = $this->builder()
+            ->select('status')
+            ->where('id', $sessionId)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row !== null && (string) $row['status'] === $expectedFrom->value;
     }
 
     /**

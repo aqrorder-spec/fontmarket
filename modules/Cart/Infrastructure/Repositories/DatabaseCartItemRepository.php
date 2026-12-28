@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Cart\Infrastructure\Repositories;
 
+use CodeIgniter\Database\Exceptions\DatabaseException;
+use Common\Persistence\UniqueKeyViolation;
 use Common\Time\Clock;
 use Modules\Cart\Domain\Contracts\CartItemRepositoryInterface;
 use Modules\Cart\Domain\Entities\CartItem;
@@ -26,6 +28,18 @@ use Modules\Cart\Infrastructure\Models\CartItemModel;
  * Builder writes bypass model events, so updated_at is set explicitly; the
  * injected Clock is the single timestamp source for those touches (model
  * inserts keep their framework-managed timestamps).
+ *
+ * upsertQuantity (PM1-CART-01 remediation, 2026-12-28): the add-or-merge
+ * is RACE-ATOMIC — the merge increment is computed INSIDE the single
+ * UPDATE statement (CASE saturation), so parallel adds serialize on the
+ * row lock and BOTH count (the old stale-read read-modify-write lost one
+ * merge); a parallel FIRST-ADD that wins the triple UNIQUE between our
+ * selection and our insert converges on the winner's row in a fresh
+ * boundary (the failed statement poisons CI4's strict-mode status flag,
+ * so the convergence never rides the poisoned transaction). Both CI4
+ * failure shapes are handled: the thrown DatabaseException (transException
+ * lanes) and the silent insertID=0 + flagged transStatus (the default
+ * production/child posture — never a silent success).
  *
  * @covers CHK-003 CHK-004 CHK-005 CHK-006
  */
@@ -92,31 +106,76 @@ final class DatabaseCartItemRepository implements CartItemRepositoryInterface
         }
     }
 
+    /**
+     * Add-or-merge for the (cart, product, license option) triple
+     * (PM1-CART-01 remediation, 2026-12-28).
+     *
+     * Race shape: (1) the statement-atomic conditional merge runs FIRST —
+     * the increment is computed inside the single UPDATE statement
+     * (`quantity = CASE WHEN quantity + :d > :cap THEN :cap ELSE quantity
+     * + :d END` — the portable saturation twin of MySQL's LEAST), so
+     * parallel merges serialize on the row lock and BOTH count; a
+     * zero-match statement is a SUCCESSFUL statement (no status poison).
+     * (2) The triple read AFTER the merge only selects the branch — the
+     * merge VALUE never derives from it. (3) The absent-triple INSERT is
+     * guarded by the UNIQUE triple key; a parallel first-add that commits
+     * between our selection and our insert makes OUR insert fail — we
+     * roll the (poisoned) boundary back and converge on the winner's row
+     * in a FRESH boundary: merge + read + touch, the constraint itself
+     * proving the row exists. One bounded retry: the convergence path
+     * only UPDATEs, and an UPDATE cannot collide on the unique key.
+     */
     public function upsertQuantity(int $cartId, int $productId, int $licenseOptionId, int $quantity, int $cap): int
     {
-        $existing = $this->findByTriple($cartId, $productId, $licenseOptionId);
+        $capFloor = max(1, $cap);
 
         $db = db_connect();
         $db->transStart();
 
         try {
-            if ($existing === null) {
-                $this->model->insert([
-                    'cart_id'            => $cartId,
-                    'product_id'         => $productId,
-                    'license_option_id' => $licenseOptionId,
-                    'quantity'           => $quantity,
-                ]);
+            // (1) Statement-atomic merge — the lost-update window closed.
+            $this->mergeByTriple($cartId, $productId, $licenseOptionId, $quantity, $capFloor);
 
-                $itemId = (int) $this->model->getInsertID();
+            // (2) Branch selection INSIDE the boundary (the merge value
+            // never derives from this read).
+            $existing = $this->findByTriple($cartId, $productId, $licenseOptionId);
+
+            if ($existing !== null) {
+                $itemId = (int) $existing->id;
             } else {
-                $itemId = (int) ($existing->id ?? 0);
+                // (3) First-add INSERT (quantity already validated in
+                // bounds by the command; the triple UNIQUE is the floor).
+                try {
+                    $this->model->insert([
+                        'cart_id'            => $cartId,
+                        'product_id'         => $productId,
+                        'license_option_id'  => $licenseOptionId,
+                        'quantity'           => $quantity,
+                    ]);
 
-                $this->model->builder()
-                    ->where('id', $itemId)
-                    ->set('quantity', min($existing->quantity + $quantity, max(1, $cap)))
-                    ->set('updated_at', $this->clock->nowString())
-                    ->update();
+                    $itemId = (int) $this->model->getInsertID();
+                } catch (DatabaseException $collision) {
+                    if (! UniqueKeyViolation::onTable($collision, 'cart_items')) {
+                        throw $collision;
+                    }
+
+                    // The transException posture: the duplicate fired as
+                    // an exception — converge on the racing winner.
+                    $db->transRollback();
+
+                    return $this->convergeOnRacingWinner($cartId, $productId, $licenseOptionId, $quantity, $capFloor);
+                }
+
+                if ($itemId <= 0) {
+                    // The default posture: the statement failed SILENTLY
+                    // (insertID 0 + a flagged transStatus — CI4's
+                    // in-transaction swallow). Treat it as the racing
+                    // collision until the convergence's verification read
+                    // proves otherwise (fail-closed on a vanished row).
+                    $db->transRollback();
+
+                    return $this->convergeOnRacingWinner($cartId, $productId, $licenseOptionId, $quantity, $capFloor);
+                }
             }
 
             $this->touchCart($cartId);
@@ -271,6 +330,75 @@ final class DatabaseCartItemRepository implements CartItemRepositoryInterface
             ->getRowArray();
 
         return $row === null ? null : (int) $row['cart_id'];
+    }
+
+    /**
+     * Statement-atomic conditional merge by the triple: the increment is
+     * computed inside the single UPDATE statement (CASE saturation — the
+     * portable twin of MySQL's LEAST, which SQLite does not carry), so
+     * parallel merges serialize on the row lock and BOTH count. A
+     * zero-match statement is a successful statement (no status poison).
+     */
+    private function mergeByTriple(int $cartId, int $productId, int $licenseOptionId, int $quantity, int $capFloor): void
+    {
+        $merge = sprintf(
+            'CASE WHEN quantity + %1$d > %2$d THEN %2$d ELSE quantity + %1$d END',
+            $quantity,
+            $capFloor,
+        );
+
+        $this->model->builder()
+            ->where('cart_id', $cartId)
+            ->where('product_id', $productId)
+            ->where('license_option_id', $licenseOptionId)
+            ->set('quantity', $merge, false)
+            ->set('updated_at', $this->clock->nowString())
+            ->update();
+    }
+
+    /**
+     * Convergence after a lost first-add race: the constraint proved a
+     * row with our triple exists — apply the merge to the WINNER's row in
+     * a fresh boundary (the failed statement poisoned the previous one),
+     * verify by read, and keep the parent cart's TTL clock honest.
+     */
+    private function convergeOnRacingWinner(int $cartId, int $productId, int $licenseOptionId, int $quantity, int $capFloor): int
+    {
+        $db = db_connect();
+        $db->transStart();
+
+        // The fresh boundary is a physical depth-0 BEGIN — start it from
+        // a clean status flag (the same reset AtomicTransaction performs;
+        // the poison stays with the rolled-back boundary above).
+        $db->resetTransStatus();
+
+        try {
+            $this->mergeByTriple($cartId, $productId, $licenseOptionId, $quantity, $capFloor);
+
+            $winner = $this->findByTriple($cartId, $productId, $licenseOptionId);
+
+            if ($winner === null) {
+                // Fail-closed: the unique anchor fired, so the row existed;
+                // a vanished triple is a loud, typed impossibility — never
+                // a silent success.
+                throw new \RuntimeException(sprintf(
+                    'cart_items triple (cart %d, product %d, option %d) vanished after a duplicate-key collision.',
+                    $cartId,
+                    $productId,
+                    $licenseOptionId,
+                ));
+            }
+
+            $this->touchCart($cartId);
+
+            $db->transComplete();
+
+            return (int) $winner->id;
+        } catch (\Throwable $failure) {
+            $db->transRollback();
+
+            throw $failure;
+        }
     }
 
     /**

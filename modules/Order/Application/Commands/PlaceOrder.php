@@ -7,11 +7,14 @@ namespace Modules\Order\Application\Commands;
 use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Money\Money;
+use Common\Persistence\UniqueKeyViolation;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
+use Common\Tx\TransactionFailure;
 use Modules\Order\Application\Contracts\PlaceOrderInterface;
 use Modules\Order\Application\DTO\OrderCreationResult;
 use Modules\Order\Application\DTO\PlaceOrderItemRequest;
@@ -41,7 +44,16 @@ use Modules\Order\Domain\ValueObjects\OrderNumber;
  *      (OrderTotalsMismatch on any inconsistency — defense-in-depth,
  *      invariant 4).
  *   3. Idempotency: a known idempotency key REPLAYS the original creation
- *      result (no second order — CHK-004).
+ *      result (no second order — CHK-004). PM1-ORD-01 remediation
+ *      (2026-12-28): a LOSING writer of the placement race — a concurrent
+ *      confirm that also missed the pre-check and lost the
+ *      UNIQUE(idempotency_key) insert — surfaces the SAME graceful
+ *      replay instead of an unbounded database failure (both CI4
+ *      shapes: the thrown duplicate on transException lanes, and the
+ *      typed TransactionFailure::silentFailure of the default
+ *      production posture — a failed statement inside the boundary
+ *      flags transStatus and AtomicTransaction never commits a flagged
+ *      boundary).
  *   4. One three-valued-commit transaction (AtomicTransaction — audit
  *      TXN-001, wave 3): insert order + items + initial history row,
  *      append OrderCreated to the outbox INSIDE the transaction
@@ -118,44 +130,104 @@ final class PlaceOrder implements PlaceOrderInterface
         // (4/5) Order + items + initial history row + outbox event in ONE
         // three-valued-commit database transaction (repository insert is
         // transaction-aware and nests safely inside this boundary).
-        return AtomicTransaction::run(
-            'orders#' . $orderNumber->value,
-            function () use ($request, $order, $items, $orderNumber): OrderCreationResult {
-                $orderId = $this->orders->insert($order, $items);
+        // PM1-ORD-01 (2026-12-28): the losing writer of the placement
+        // race translates its failure into the graceful replay — the
+        // duplicate-key catch narrows to UNIQUE violations on the orders
+        // table (the classifier's discipline), and every candidate is
+        // VERIFIED by the idempotency re-read before it answers as a
+        // replay; anything else propagates unchanged (fail-closed).
+        try {
+            return AtomicTransaction::run(
+                'orders#' . $orderNumber->value,
+                function () use ($request, $order, $items, $orderNumber): OrderCreationResult {
+                    $orderId = $this->orders->insert($order, $items);
 
-                // Initial history row: from = NULL, to = pending_payment.
-                $this->histories->append(OrderStatusHistory::placement($orderId, $request->buyerId));
+                    // Initial history row: from = NULL, to = pending_payment.
+                    $this->histories->append(OrderStatusHistory::placement($orderId, $request->buyerId));
 
-                // Outbox append BEFORE commit — same transaction (invariant 15).
-                $this->outbox->append(new OrderCreated(
-                    $orderId,
-                    $request->buyerId,
-                    $request->currency,
-                    $request->totalMinor,
-                ));
+                    // Outbox append BEFORE commit — same transaction (invariant 15).
+                    $this->outbox->append(new OrderCreated(
+                        $orderId,
+                        $request->buyerId,
+                        $request->currency,
+                        $request->totalMinor,
+                    ));
 
-                $this->audit->record(
-                    'order.placed',
-                    'order',
-                    $orderId,
-                    [
-                        'order_number'  => $orderNumber->value,
-                        'buyer_id'      => $request->buyerId,
-                        'currency'      => $request->currency,
-                        'total_minor'   => $request->totalMinor,
-                        'item_count'    => count($request->items),
-                        'coupon_code'  => $request->couponSnapshot['code'] ?? null,
-                    ],
-                );
+                    $this->audit->record(
+                        'order.placed',
+                        'order',
+                        $orderId,
+                        [
+                            'order_number'  => $orderNumber->value,
+                            'buyer_id'      => $request->buyerId,
+                            'currency'      => $request->currency,
+                            'total_minor'   => $request->totalMinor,
+                            'item_count'    => count($request->items),
+                            'coupon_code'  => $request->couponSnapshot['code'] ?? null,
+                        ],
+                    );
 
-                // (6) Fresh creation result.
-                return new OrderCreationResult(
-                    $orderId,
-                    $orderNumber->value,
-                    $order->statusValue(),
-                    false,
-                );
-            },
+                    // (6) Fresh creation result.
+                    return new OrderCreationResult(
+                        $orderId,
+                        $orderNumber->value,
+                        $order->statusValue(),
+                        false,
+                    );
+                },
+            );
+        } catch (DatabaseException $collision) {
+            if (! UniqueKeyViolation::onTable($collision, 'orders')) {
+                throw $collision;
+            }
+
+            $replay = $this->replayForRacedKey($request);
+
+            if ($replay === null) {
+                throw $collision;
+            }
+
+            return $replay;
+        } catch (TransactionFailure $silent) {
+            // The default posture (no transException): the raced INSERT
+            // fails silently inside the boundary and AtomicTransaction
+            // surfaces it as the typed silent-failure — no driver
+            // classification is possible there, so the idempotency
+            // re-read itself is the verifier.
+            $replay = $this->replayForRacedKey($request);
+
+            if ($replay === null) {
+                throw $silent;
+            }
+
+            return $replay;
+        }
+    }
+
+    /**
+     * PM1-ORD-01: the racing winner's row for OUR idempotency key, as the
+     * graceful replay result — or null when the key resolves to no order
+     * (the failure was not this placement's raced duplicate; the caller
+     * rethrows the original failure — never a silent fallback).
+     */
+    private function replayForRacedKey(PlaceOrderRequest $request): ?OrderCreationResult
+    {
+        $existing = $this->orders->findByIdempotencyKey($request->idempotencyKey);
+
+        if ($existing === null) {
+            return null;
+        }
+
+        log_message('info', '[order] placement race lost for key {key}; replaying order {id}.', [
+            'key' => $request->idempotencyKey,
+            'id'  => $existing->id,
+        ]);
+
+        return new OrderCreationResult(
+            (int) $existing->id,
+            $existing->orderNumber,
+            $existing->statusValue(),
+            true,
         );
     }
 

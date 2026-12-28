@@ -80,8 +80,9 @@ final class RemoveCouponFromCheckout
         $db->transBegin();
 
         try {
-            $this->sessions->clearCoupon(
+            $moved = $this->sessions->clearCoupon(
                 (int) $session->id,
+                CheckoutSessionStatus::INITIATED,
                 $updated->discountMinor,
                 $updated->totalMinor,
             );
@@ -90,6 +91,22 @@ final class RemoveCouponFromCheckout
         } catch (Throwable $exception) {
             $db->transRollback();
             throw $exception;
+        }
+
+        if (! $moved) {
+            // PM1-CHK-01 (2026-12-28): the conditional write refused — the
+            // session raced past 'initiated' between the status pre-check
+            // and this write. Re-derive the typed failure from the row's
+            // CURRENT committed state — the same vocabulary the pre-check
+            // uses.
+            $fresh = $this->sessions->findByRefAndBuyer($sessionRef, $userId);
+
+            throw new \Common\State\InvalidTransitionException(
+                $fresh?->statusValue() ?? CheckoutSessionStatus::INITIATED->value,
+                CheckoutSessionStatus::INITIATED->value,
+                'checkout.remove_coupon',
+                'coupon state changes require the initiated status',
+            );
         }
 
         $view = $this->sessionQuery->findForBuyer($userId, $sessionRef);

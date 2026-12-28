@@ -69,20 +69,40 @@ interface CheckoutSessionRepositoryInterface
 
     /**
      * Coupon-attach mutation (MKT-001; the apply lane's ONLY write): set
-     * the coupon code and the re-derived discount/total display pair.
+     * the coupon code and the re-derived discount/total display pair —
+     * CONDITIONAL on the row still holding $expectedFrom (PM1-CHK-01,
+     * 2026-12-28): the write carries the expected source status and
+     * reports its affected-row verdict, mirroring updateStatus — a coupon
+     * write racing a confirm onto a row that just left the expected state
+     * moves NOTHING and returns false (the caller surfaces the typed
+     * transition failure). A zero-affected-rows verdict with the row still
+     * holding $expectedFrom (a value-identical re-apply) counts as landed.
+     *
+     * @return bool true when the write landed on a row still in $expectedFrom
      */
     public function updateCoupon(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
         int $totalMinor,
-    ): void;
+    ): bool;
 
     /**
      * Coupon-detach mutation (apply lane ONLY): clear the coupon code and
-     * reset the discount share to the no-promotion default.
+     * reset the discount share to the no-promotion default — the SAME
+     * conditional contract as updateCoupon (PM1-CHK-01: status predicate
+     * + affected-rows verdict; a value-identical re-clear still counts as
+     * landed while the row holds the expected status).
+     *
+     * @return bool true when the write landed on a row still in $expectedFrom
      */
-    public function clearCoupon(int $sessionId, int $discountMinor, int $totalMinor): void;
+    public function clearCoupon(
+        int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
+        int $discountMinor,
+        int $totalMinor,
+    ): bool;
 
     /**
      * Actionable sessions (initiated|confirmed) whose expires_at is in

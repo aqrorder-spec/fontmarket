@@ -90,8 +90,9 @@ final class ApplyCouponToCheckout
         $db->transBegin();
 
         try {
-            $this->sessions->updateCoupon(
+            $moved = $this->sessions->updateCoupon(
                 (int) $session->id,
+                CheckoutSessionStatus::INITIATED,
                 $evaluation->code,
                 $updated->discountMinor,
                 $updated->totalMinor,
@@ -101,6 +102,22 @@ final class ApplyCouponToCheckout
         } catch (Throwable $exception) {
             $db->transRollback();
             throw $exception;
+        }
+
+        if (! $moved) {
+            // PM1-CHK-01 (2026-12-28): the conditional write refused — the
+            // session raced past 'initiated' between the status pre-check
+            // and this write (e.g. a concurrent confirm). Re-derive the
+            // typed failure from the row's CURRENT committed state — the
+            // same vocabulary the pre-check uses.
+            $fresh = $this->sessions->findByRefAndBuyer($sessionRef, $userId);
+
+            throw new \Common\State\InvalidTransitionException(
+                $fresh?->statusValue() ?? CheckoutSessionStatus::INITIATED->value,
+                CheckoutSessionStatus::INITIATED->value,
+                'checkout.apply_coupon',
+                'coupon state changes require the initiated status',
+            );
         }
 
         // (5) Refreshed landing view.

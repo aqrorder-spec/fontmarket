@@ -70,32 +70,53 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
         return CheckoutSession::fromRow($row);
     }
 
+    /**
+     * PM1-CHK-01 (2026-12-28): the conditional contract — the write lands
+     * only while the row still holds $expectedFrom, mirroring the database
+     * implementation's status predicate + verdict.
+     */
     public function updateCoupon(
         int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
         int $totalMinor,
-    ): void {
-        if (! isset($this->rows[$sessionId])) {
-            return;
+    ): bool {
+        if (! isset($this->rows[$sessionId])
+            || $this->rows[$sessionId]['status'] !== $expectedFrom->value
+        ) {
+            return false;
         }
 
         $this->rows[$sessionId]['coupon_code']    = $couponCode;
         $this->rows[$sessionId]['discount_minor'] = $discountMinor;
         $this->rows[$sessionId]['total_minor']    = $totalMinor;
         $this->rows[$sessionId]['updated_at']     = '2026-12-21 12:05:00';
+
+        return true;
     }
 
-    public function clearCoupon(int $sessionId, int $discountMinor, int $totalMinor): void
-    {
-        if (! isset($this->rows[$sessionId])) {
-            return;
+    /**
+     * PM1-CHK-01: the same conditional contract for the detach lane.
+     */
+    public function clearCoupon(
+        int $sessionId,
+        CheckoutSessionStatus $expectedFrom,
+        int $discountMinor,
+        int $totalMinor,
+    ): bool {
+        if (! isset($this->rows[$sessionId])
+            || $this->rows[$sessionId]['status'] !== $expectedFrom->value
+        ) {
+            return false;
         }
 
         $this->rows[$sessionId]['coupon_code']    = null;
         $this->rows[$sessionId]['discount_minor'] = $discountMinor;
         $this->rows[$sessionId]['total_minor']    = $totalMinor;
         $this->rows[$sessionId]['updated_at']     = '2026-12-21 12:05:00';
+
+        return true;
     }
 
     public function updateStatus(
