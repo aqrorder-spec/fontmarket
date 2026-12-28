@@ -128,3 +128,20 @@ Owner-side decisions: initial active mode; launch-scope seller capabilities + de
 | `docs/audit/MODULE-CREDENTIAL-REGISTER.md` | No change (no new provider adapters/policies landed; credential names are never invented for unimplemented adapters). |
 
 **Non-negotiables honored:** no credentials requested/pasted/committed; a mock-passing test is not a provider integration pass; a green workflow with a skipped runtime matrix is not a runtime pass; no production gap closed without staging/production evidence + owner approval; HARN-01..08 frozen; HARN-09 registry gating and fail-closed evidence semantics preserved; historical audit records superseded with explicit markers, never silently rewritten. **Closure rule:** this inventory does not claim all 28 modules production-ready nor that every source-level branch was re-audited; each module moves to a stronger status only with its detailed source/test evidence and applicable owner/production gates attached.
+
+## 8. Wave B discovery block (append-only, 2026-12-28 — HEAD `a34d23a`)
+
+The §13.10 Wave B (P0 shared-domain gaps) read-only discovery is complete: [WAVE-B-P0-DOMAIN-GAP-DISCOVERY.md](WAVE-B-P0-DOMAIN-GAP-DISCOVERY.md) holds the six full evidence-template rows, the §0 sweep record, the financial consistency + schema-contract re-run lane, and the remediation sequencing. Dispositions confirmed or corrected against this inventory:
+
+| Domain (row) | Wave B disposition |
+|---|---|
+| Localization / Multi-Currency (#6) | NO MODULE ROOT FOUND — **CONFIRMED** (FX persistence zero; Money/SupportedCurrencies/locale-config primitives mapped; DEC-008 + FX policy gate the build) |
+| Tax / Compliance (#17) | NO MODULE ROOT FOUND — **CONFIRMED** (the `tax\|vat\|ppn\|invoice` hits resolve to the Taxonomy\* prefix only; zero cross-cutting primitives) |
+| Services Marketplace (#9) | NO MODULE ROOT FOUND — **CONFIRMED** (zero genuine hits; the apparent test hits were "FINAL milestone" comments + a `gIg` substring artifact) |
+| Support / Dispute (#20) | NO MODULE ROOT FOUND — **CONFIRMED**; cross-cutting vocabulary precisely bounded (the single terminal `OrderStatus::DISPUTED` + `markDisputed` + webhook record-only + the License issuance gate; NO freeze primitive exists to freeze — consistent with the escrow absence in #9) |
+| Marketing (#12) | attribution = NO MODULE ROOT FOUND — **CONFIRMED**; the **commission engine itself EXISTS** (FIN-001/002: `commission_rules` + currency-scoped resolution + order-time snapshot + double-entry booking + refund adjustment; DEC-010 TBD, fee=0 posture) — the true gap is the attribution capture + eligibility linkage, never a second money engine |
+| Operating Mode (§4) | MOM-00 mapping half **CLOSED** by the discovery (the Settings module = catalog/service plane only; zero mode/capability/seller code); MOM-01..08 stay NOT EVIDENCED behind the owner decision set |
+
+Two §1 discovery phrasing artifacts corrected append-only in the Wave B doc §8: the `utm|...` "view form fields only" line (the hits were `inputmode` substrings — zero genuine UTM surface) and the "PayPal dispute-status vocabulary" line (the webhook map has no dispute events; chargebacks arrive via the operator-side `markDisputed` transition).
+
+Financial consistency + schema-contract re-run: the manifest posture (41 files / 75 tables / 64 PK / 61 UNIQUE / **98 FK** / 54 indexes / `known_gaps: []`; gate floors 75/72/40) re-verified, with a `schema-contract-matrix.yml` dispatch at the Wave B batch HEAD recorded in the closure commit; the mysql-concurrency financial matrix (incl. `FinancialScaleMeasurementTest`) is evidenced at the code-identical tree (CI 52302164658 @ `e39cff6`). Zero migration paths changed — PK/FK property changes: none.
