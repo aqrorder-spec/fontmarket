@@ -155,3 +155,9 @@ Order = **PRESENT — CI EVIDENCE**; the refund/dispute/expiry interactions carr
 ## 6. Closure status
 
 PM-AUD-01 = **AGENT-SIDE COMPLETE** for the trio's audit half. All findings are documentation; zero code/schema/workflow paths changed; HARN-01..08 frozen surfaces untouched; no credentials requested or used; HARN-09 runtime stays **OPEN / owner-blocked** (HARN-10 registry denial — unchanged); the owner decision register (DEC-008/009/010/012/013 + domain policies) still gates every implementation lane. The next batch options: PM1-REM-01 (the remediation batch above) or PM-AUD-02 (License + Delivery) — the owner chooses; both are agent-side executable.
+
+---
+
+## 7. Batch push evidence (the closure record, 2026-12-28 — first-hand)
+
+The PM-AUD-01 batch push at `a8adcd7` (4 commits: plan 8256794 → deliverable 592b62f → master inventory §10 4df016d → ledger rows a8adcd7): **CI run 52312057101 (push) SUCCESS** — the docs-only lane (job 161784856126 detector success; job 161784974009 CI summary success; job 161784976146 PHP matrix skipped by design, the code tree unchanged since `e39cff6`) + **Docs Audit Sync run 52312129576 (workflow_run) SUCCESS**. PK/FK posture: zero migration paths in the batch — the Wave B matrix dispatch 52307914192 @ `8a9f768` stands as the 3/3-green schema evidence (the migration set is unchanged since, proven by diff). This closure-note push's own lanes follow the standing pattern: verified at the next session's continuation recovery.
