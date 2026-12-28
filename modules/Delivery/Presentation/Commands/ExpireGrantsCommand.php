@@ -49,10 +49,26 @@ final class ExpireGrantsCommand extends BaseCommand
         $now    = service('clock')->now();
         $grants = DeliveryServices::downloadGrantRepository()->listExpired($now, $limit);
 
-        $events = DeliveryServices::downloadEventRepository();
+        $events  = DeliveryServices::downloadEventRepository();
+        $expired = 0;
 
         foreach ($grants as $grant) {
-            DeliveryServices::downloadGrantRepository()->markExpired((int) $grant->id, $now);
+            // PM2-DEL-01 (2026-12-28): the expired event is appended ONLY
+            // on markExpired's TRUE verdict — a redemption landing between
+            // the selection and this write moves the row off 'issued'
+            // first, and the row state is authoritative: the event log
+            // must not over-record an expired/ttl_swept event for a
+            // grant that was actually redeemed (the conditional write
+            // held; only the log was lying before this fix).
+            if (! DeliveryServices::downloadGrantRepository()->markExpired((int) $grant->id, $now)) {
+                log_message(
+                    'info',
+                    '[delivery] grant #{id} raced past issued before the sweep write; no expired event recorded.',
+                    ['id' => $grant->id],
+                );
+
+                continue;
+            }
 
             // Swept expiry: correlation is null (CLI context, no request).
             $events->append(DownloadEvent::record(
@@ -64,8 +80,10 @@ final class ExpireGrantsCommand extends BaseCommand
                 'ttl_swept',
                 null,
             ));
+
+            $expired++;
         }
 
-        CLI::write(sprintf('Expired %d download grant(s).', count($grants)), 'green');
+        CLI::write(sprintf('Expired %d download grant(s).', $expired), 'green');
     }
 }

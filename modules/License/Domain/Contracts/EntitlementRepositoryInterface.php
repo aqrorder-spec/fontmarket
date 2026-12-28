@@ -8,6 +8,7 @@ use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
 use Modules\License\Domain\Entities\Entitlement;
 use Modules\License\Domain\Entities\LicenseSnapshot;
+use Modules\License\Domain\Enums\EntitlementStatus;
 
 /**
  * Repository contract for entitlements (LIC-003..LIC-005).
@@ -57,9 +58,17 @@ interface EntitlementRepositoryInterface
     public function findActiveForBuyerAndAssetVersion(int $buyerId, int $assetVersionId): ?Entitlement;
 
     /**
-     * Persist an authorized status transition (status, status_reason,
-     * status_changed_at, updated_at). The caller validated the transition
-     * through TransitionGuard on EntitlementStatus::MAP (LIC-005).
+     * Persist an AUTHORIZED status transition (status, status_reason,
+     * status_changed_at, updated_at). CONDITIONAL on the row still holding
+     * $expectedFrom (PM2-LIC-02, 2026-12-28 — the PM1-CHK-01 shape): the
+     * UPDATE carries `WHERE id AND status = expectedFrom` and reports its
+     * affected-rows verdict, so a transition racing another writer off the
+     * expected state moves NOTHING and returns false (the caller surfaces
+     * the typed transition failure re-derived from the row's CURRENT
+     * committed state). The caller validated the transition through
+     * TransitionGuard on EntitlementStatus::MAP (LIC-005) — and the MAP has
+     * no self-loops, so a legal transition ALWAYS changes the status: a
+     * false verdict is always the raced row, never a value-identical no-op.
      */
-    public function updateStatus(Entitlement $entitlement): void;
+    public function updateStatus(Entitlement $entitlement, EntitlementStatus $expectedFrom): bool;
 }

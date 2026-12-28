@@ -10,6 +10,7 @@ use Modules\License\Domain\Contracts\EntitlementRepositoryInterface;
 use Modules\License\Domain\Contracts\LicenseSnapshotRepositoryInterface;
 use Modules\License\Domain\Entities\Entitlement;
 use Modules\License\Domain\Entities\LicenseSnapshot;
+use Modules\License\Domain\Enums\EntitlementStatus;
 use Modules\License\Infrastructure\Models\EntitlementsModel;
 
 /**
@@ -110,11 +111,31 @@ final class EntitlementRepository implements EntitlementRepositoryInterface
         ]);
     }
 
-    public function updateStatus(Entitlement $entitlement): void
+    /**
+     * CONDITIONAL status transition (PM2-LIC-02, 2026-12-28 — the
+     * PM1-CHK-01 shape): the UPDATE carries `WHERE id AND status =
+     * $expectedFrom` plus the affected-rows verdict, so a transition
+     * racing another writer off the expected state moves NOTHING and
+     * answers false. The EntitlementStatus::MAP has no self-loops, so a
+     * legal transition always CHANGES the status — a zero-rows verdict is
+     * always the raced/moved row (or a vanished row), never a
+     * value-identical no-op: no disambiguation read is needed.
+     */
+    public function updateStatus(Entitlement $entitlement, EntitlementStatus $expectedFrom): bool
     {
         $id = $entitlement->id ?? throw new \InvalidArgumentException('Cannot update an entitlement without an id.');
 
-        $this->model->update($id, $entitlement->toRow());
+        $row = $entitlement->toRow();
+
+        // The identity column never rides the update payload (id-stable).
+        unset($row['id']);
+
+        $this->model->builder()
+            ->where('id', $id)
+            ->where('status', $expectedFrom->value)
+            ->update($row);
+
+        return $this->model->db()->affectedRows() > 0;
     }
 
     /**

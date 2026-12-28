@@ -157,11 +157,21 @@ final class LicenseTemplateRepository implements LicenseTemplateRepositoryInterf
         return (int) $id;
     }
 
+    /**
+     * PM2-LIC-03 (2026-12-28): the silent-posture guard — with
+     * transException off (the production/child default) a failed UPDATE
+     * (e.g. the racing name/slug UNIQUE collision) returns FALSE instead
+     * of throwing, so the guard converts it into the loud failure the
+     * command's translation arms catch (the insertWithSnapshot discipline:
+     * never a silent success). The thrown shape passes through unchanged.
+     */
     public function update(LicenseTemplate $template): void
     {
         $id = $template->id ?? throw new \InvalidArgumentException('Cannot update a template without an id.');
 
-        $this->model->update($id, $template->toRow());
+        if (! $this->model->update($id, $template->toRow())) {
+            throw new \RuntimeException('license_templates update failed; the typed surface, not the raw guard.');
+        }
     }
 
     /**

@@ -105,15 +105,25 @@ class InMemoryEntitlementRepository implements EntitlementRepositoryInterface
     }
 
     /**
-     * NOTE (RED posture): the conditional contract lands in the GREEN
-     * half of this batch — this RED-push shape keeps the OLD signature so
-     * the pushed tree is tests-only; the subclassing doubles inherit
-     * whatever signature the interface holds at any commit.
+     * CONDITIONAL status transition (PM2-LIC-02, 2026-12-28): mirrors the
+     * database repository's `WHERE id AND status = expectedFrom` + verdict
+     * — a row that left the expected state (or vanished) answers false and
+     * moves NOTHING; a row still in it is replaced and answers true. The
+     * MAP's no-self-loop property makes a false verdict always the raced
+     * row (never a value-identical no-op), matching the real contract.
      */
-    public function updateStatus(Entitlement $entitlement): void
+    public function updateStatus(Entitlement $entitlement, EntitlementStatus $expectedFrom): bool
     {
         $id = $entitlement->id ?? throw new \InvalidArgumentException('Cannot update an entitlement without an id.');
 
+        $stored = $this->rows[$id] ?? null;
+
+        if ($stored === null || $stored->status !== $expectedFrom) {
+            return false;
+        }
+
         $this->rows[$id] = $entitlement;
+
+        return true;
     }
 }

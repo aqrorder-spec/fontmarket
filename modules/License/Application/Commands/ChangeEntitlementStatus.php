@@ -33,6 +33,15 @@ use Throwable;
  * license.entitlement_status_changed event, and the audit row share ONE
  * transaction (invariant 15).
  *
+ * PM2-LIC-02 (2026-12-28): the write itself is CONDITIONAL — the
+ * repository's updateStatus carries `WHERE status = expectedFrom` + the
+ * affected-rows verdict, so a transition racing another writer off the
+ * expected state moves NOTHING; the raced arm rolls the boundary back
+ * BEFORE the canonical re-read and re-derives the typed
+ * InvalidTransitionException from the row's CURRENT committed state (the
+ * PM1-CHK-01 discipline: the raced write never lands, the loser records
+ * no event/audit, and the racing writer's row stands).
+ *
  * @covers LIC-005
  */
 final class ChangeEntitlementStatus
@@ -83,7 +92,39 @@ final class ChangeEntitlementStatus
         $db->transBegin();
 
         try {
-            $this->entitlements->updateStatus($changed);
+            // PM2-LIC-02: the CONDITIONAL write — the transition lands only
+            // on a row still holding the state this command verified.
+            $moved = $this->entitlements->updateStatus($changed, EntitlementStatus::from($from));
+
+            if (! $moved) {
+                // The raced arm: another writer moved the row off $from
+                // between the read and this write. Roll the boundary back
+                // FIRST (never read inside an aborted boundary), then
+                // re-derive the typed failure from the CURRENT committed
+                // state — the same vocabulary the pre-guard uses.
+                $db->transRollback();
+
+                $current = $this->entitlements->findById($entitlementId)
+                    ?? throw EntitlementNotFound::forId($entitlementId);
+
+                TransitionGuard::assert(
+                    $current->status->value,
+                    $to,
+                    EntitlementStatus::MAP,
+                    'entitlement',
+                );
+
+                // The guard PASSED on the current state: the row is back at
+                // a state where the transition is legal — a genuine anomaly
+                // (the row bounced through another writer's full cycle).
+                // Fail loudly, never a silent success.
+                throw new \RuntimeException(sprintf(
+                    'entitlement %d raced off "%s" but the row is now "%s"; refusing the unverified re-write.',
+                    $entitlementId,
+                    $from,
+                    $current->status->value,
+                ));
+            }
 
             $this->outbox->append(new EntitlementStatusChanged(
                 (int) ($changed->id ?? 0),
