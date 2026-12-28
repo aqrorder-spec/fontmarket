@@ -145,3 +145,20 @@ The §13.10 Wave B (P0 shared-domain gaps) read-only discovery is complete: [WAV
 Two §1 discovery phrasing artifacts corrected append-only in the Wave B doc §8: the `utm|...` "view form fields only" line (the hits were `inputmode` substrings — zero genuine UTM surface) and the "PayPal dispute-status vocabulary" line (the webhook map has no dispute events; chargebacks arrive via the operator-side `markDisputed` transition).
 
 Financial consistency + schema-contract re-run: the manifest posture (41 files / 75 tables / 64 PK / 61 UNIQUE / **98 FK** / 54 indexes / `known_gaps: []`; gate floors 75/72/40) re-verified, with a `schema-contract-matrix.yml` dispatch at the Wave B batch HEAD recorded in the closure commit; the mysql-concurrency financial matrix (incl. `FinancialScaleMeasurementTest`) is evidenced at the code-identical tree (CI 52302164658 @ `e39cff6`). Zero migration paths changed — PK/FK property changes: none.
+
+## 9. Waves C + D discovery block (append-only, 2026-12-28 — HEAD `e58ad96`)
+
+The §13.10 Waves C+D (executed as one loop batch, the user's go "lanjut wave C-D loop"): full rows in [WAVE-C-P1-EXTERNAL-PLATFORM-OPERATIONS-DISCOVERY.md](WAVE-C-P1-EXTERNAL-PLATFORM-OPERATIONS-DISCOVERY.md) and [WAVE-D-STOREFRONT-GROWTH-DEEP-AUDITS.md](WAVE-D-STOREFRONT-GROWTH-DEEP-AUDITS.md).
+
+| Lane (row) | Disposition |
+|---|---|
+| Integration Hub (#21) | NO MODULE ROOT FOUND — **CONFIRMED**; one bounded primitive: the payment-scoped inbound webhook lane (PayPal verifyWebhook + event uniqueness + redaction) — the pattern reference, never the reuse surface |
+| Developer / Public API (#22) | NO MODULE ROOT FOUND — **CONFIRMED** (zero /api/ segments across all 19 route files; the only rate limiting = the Identity auth-route filter — an auth-abuse control, not a public-API quota system) |
+| Operations (#26) | The operational-primitive inventory is **CLOSED** (23 spark commands / 13 scheduler entries / healthz / the 7 runbooks / queue-provisioned-but-unused mapped first-hand); named gaps stay: deep readiness probe, DLQ inspection/replay with RBAC, scheduler heartbeat, metrics/alerting, safe maintenance/drain — behind PV-10 + owner decisions. **Runbook count drift found + remediated in-batch**: 31 files/18 ns; 64 tables/81 FK/109 unique → refreshed first-hand (48 files/19 namespaces; 75 tables/102 FK/137 unique) from the code-carrying CI log (run 52302164658 tests job) |
+| Notification/SMTP + Asset/Delivery staging | owner-run-only boundary confirmed (PV-04/PV-06); agent-side evidence stands; unchanged |
+| Content / Blog (#5) | NO MODULE ROOT FOUND — **CONFIRMED at content level** (every `article` = the HTML element; `editorial` = a placeholder example) |
+| Automation (#24) | NO MODULE ROOT FOUND — **CONFIRMED**; the substrate bounded: 33 domain events across 11 modules + the outbox/template delivery lane (a future rule engine composes these, never duplicates them) |
+| Deeper Catalog/Search/Engagement/Analytics audits | first-hand coverage snapshot delivered (the AnalyticsRules taxonomy + NAME_MAP; PageRequest bounded-pagination clamps; the 12 Catalog CacheNamespaces bump sites) with the named per-module gaps — rows 2/3/4/25 agent-side columns stand |
+| Cart/Checkout/Order/License/Delivery full matrix | first-hand coverage baseline recorded (51/79/56/79/49 total test methods; 13/17/10/25/20 negative-flavored; the 9-file mysql-concurrency suite) — the full-matrix audit remains the per-module work item; rows 10/13/14/18/19 unchanged |
+
+Zero code/schema/workflow paths in the batch; PK/FK posture unchanged (the Wave B matrix dispatch 52307914192 @ 8a9f768 stands as the 3/3-green evidence — the migration set is unchanged since, proven by diff). HARN-09 runtime stays OPEN/owner-blocked.
