@@ -145,3 +145,12 @@ The outbox delivers at least once by construction: `OutboxProcessor::process` :7
 ## 5. Closure status
 
 Audit CLOSED at this document (append-only from here). Findings open: PM4-ENG-01 (P3), PM4-ENG-03 (P3), PM4-ANA-01 (P3, proven), PM4-COV-01 (P3, evidence gap); P4: PM4-ENG-02, PM4-ENG-04, PM4-ANA-02, PM4-ANA-03, PM4-ANA-05; owner notes: PM4-ANA-04 + the two ENG-04 policy questions. Zero code/schema/workflow paths; HARN-01..08 frozen; no credentials; HARN-09 runtime stays OPEN/owner-blocked; ADR-0026 scope and the DEC register untouched — nothing invented. Next per the recorded sequencing: PM4-REM-01 (warranted — three P3 code paths + one schema path), then rows 1/7/11/23/27 (Identity, Creator, Notification, Admin, Settings) → 15/16 LAST (Payment/Finance).
+
+## 6. Batch push evidence (the closure record, 2026-12-28 — first-hand)
+
+| Push | Commit | Content | CI |
+|---|---|---|---|
+| Audit | `a9eac11` | this deliverable + master inventory §10.6 + the PROGRESS/SDD_LEDGER/MEMORY rows + the plan's push record | **CI 52377689409 SUCCESS** (docs-only — the PHP matrix skipped by the change detector, as designed) + **Docs Audit Sync 52377751277 SUCCESS** |
+| Closure record | the commit carrying this §6 | §6 + the PM4-REM-01 plan (`docs/plans/2026-12-28-pm4-rem-01-engagement-analytics-remediation.md`) + the MEMORY next-task bullet | recorded in the next session's recovery note |
+
+Local verification before the audit push (the local-first mandate applied to docs): the docs-audit-sync self-test (169 OK) + the architecture suite (11 tests / 108 assertions) on this box. The PM3-REM-01 closure push `eba31fd` — the batch immediately before this audit — is recorded here as well: CI 52375072508 SUCCESS (docs-only) + Docs Audit Sync 52375140820 SUCCESS. The mutation probe's restoration, recorded: `modules/Analytics/Config/Services.php` was restored from `/tmp/AnalyticsServices.php.bak` and `git diff` on that path was EMPTY before a word of this document was written; the two probes and the backup live under `/tmp` only — never committed.
