@@ -28,8 +28,8 @@ php spark list > /dev/null && echo "install OK"
    `docs/runbooks/README.md`):
 
    ```bash
-   php spark migrations:gate inventory   # 31 files / 18 namespaces
-   php spark migrations:gate post        # 64 tables / 81 FK / 109 unique
+   php spark migrations:gate inventory   # 48 files / 19 namespaces (refreshed 2026-12-28, Wave C)
+   php spark migrations:gate post        # 75 tables / 102 FK / 137 unique (refreshed 2026-12-28, Wave C)
    php spark migrations:gate pre         # must report "clean" on the NEXT deploy cycle
    ```
 
