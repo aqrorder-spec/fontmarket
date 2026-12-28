@@ -110,8 +110,13 @@ final class MysqlLane
             'PATH'                   => (string) getenv('PATH'),
         ];
 
-        if (($home = getenv('HOME')) !== false) {
-            $env['HOME'] = $home;
+        // A user-space PHP (no system php.ini) boots its children — PHP_BINARY
+        // is the RAW binary, run without -c — extension-less unless the
+        // parent's ini + library path ride along (no-ops on a stock install).
+        foreach (['HOME', 'PHPRC', 'LD_LIBRARY_PATH'] as $passthrough) {
+            if (($value = getenv($passthrough)) !== false) {
+                $env[$passthrough] = $value;
+            }
         }
 
         return $env;
