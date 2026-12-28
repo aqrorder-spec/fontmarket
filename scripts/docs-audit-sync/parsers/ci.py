@@ -6,6 +6,12 @@ evidence at LOG_DERIVED confidence only.
 import re
 
 REQUIRED_STEPS = ("Install dependencies", "Run tests")
+# A required step is evidenced in a job log by EITHER its step name or its
+# command marker (GitHub job logs echo run commands but not step names):
+REQUIRED_STEP_MARKERS = {
+    "Install dependencies": ("composer install",),
+    "Run tests": ("vendor/bin/phpunit --testsuite Tests",),
+}
 
 
 def _stat_pairs(segment):
@@ -41,16 +47,21 @@ def parse(text):
                 "warnings": warnings}
 
     lines = text.splitlines()
-    metrics["missing_steps"] = [s for s in REQUIRED_STEPS
-                                if not any(s in line for line in lines)]
+    missing = []
+    for step in REQUIRED_STEPS:
+        markers = (step,) + REQUIRED_STEP_MARKERS.get(step, ())
+        if not any(m in text for m in markers):
+            missing.append(step)
+    metrics["missing_steps"] = missing
     buckets = {"main": [], "security": [], "concurrency": []}
     state = "main"
     for line in lines:
-        if "Security harness suite" in line or "Security suite" in line:
+        if ("Security harness suite" in line or "Security suite" in line
+                or "--testsuite Security" in line):
             state = "security"
-        elif "concurrency suite" in line or "MysqlConcurrency" in line:
+        elif ("concurrency suite" in line or "MysqlConcurrency" in line):
             state = "concurrency"
-        elif "Run tests" in line and "Frontend" not in line:
+        elif ("Run tests" in line or "--testsuite Tests" in line) and "Frontend" not in line:
             state = "main"
         buckets[state].append(line)
 
