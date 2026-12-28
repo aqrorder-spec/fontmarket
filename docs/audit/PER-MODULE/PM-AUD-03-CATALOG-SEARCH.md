@@ -113,3 +113,7 @@ The discovery path (Catalog publish → public list/detail → Search → add to
 ## 5. Closure status
 
 PM-AUD-03 = **AGENT-SIDE COMPLETE** for the pair's audit half. All findings are documentation; zero code/schema/workflow paths changed; HARN-01..08 frozen surfaces untouched; no credentials requested or used; HARN-09 runtime stays **OPEN / owner-blocked**; the owner decision register is untouched. Next batch options: PM3-REM-01 (the remediation batch above — recommended first: a P1 is live in the production search path) or PM-AUD-04 — the owner chooses; both are agent-side executable.
+
+## 6. Batch push evidence (the closure record, 2026-12-28 — first-hand)
+
+The PM-AUD-03 batch push at `3ed8242` (one commit: deliverable + master inventory §10.4 + PROGRESS/SDD/MEMORY rows; the plan had ridden `ea253a1`): **CI run 52368131075 (push) SUCCESS** on the docs-only lane (the detector + summary green, the PHP matrix skipped by design — the code tree unchanged since `8031d96`) + **Docs Audit Sync run 52368191519 (workflow_run) SUCCESS** — both verified first-hand through the Actions API this session. PK/FK posture: zero migration paths in the batch (the Wave B matrix dispatch 52307914192 stands as the schema evidence). The owner chose "lanjut" → PM3-REM-01 opened (plan docs/plans/2026-12-28-pm3-rem-01-discovery-lane-remediation.md).
