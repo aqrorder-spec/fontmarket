@@ -980,6 +980,199 @@ try {
                 'verified' => $verified,
             ], 0);
         })(),
+        'cart-add' => (static function () use ($args): void {
+            // PM1-REM-01 (PM-AUD-01 PM1-CART-01, 2026-12-28): the REAL
+            // AddItemToCart command on THIS process's own MySQL connection —
+            // the upsert race lane's driver. The buyer actor is resolved
+            // from the real DB without a session (ActorContextFactory::
+            // forUserId + Services::injectMock — the payout-request child
+            // precedent; the cart lane needs ownership only).
+            $userId = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'cart-add', 'error' => 'unknown buyer id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $itemId = \Modules\Cart\Config\Services::addItemToCart()->handle(
+                $userId,
+                (string) ($args['productSlug'] ?? ''),
+                (int) ($args['licenseOptionId'] ?? 0),
+                (int) ($args['quantity'] ?? 0),
+            );
+
+            emit([
+                'ok'     => true,
+                'mode'   => 'cart-add',
+                'itemId' => $itemId,
+            ], 0);
+        })(),
+        'place-order' => (static function () use ($args): void {
+            // PM1-REM-01 (PM-AUD-01 PM1-ORD-01): the REAL PlaceOrder seam on
+            // THIS process's own MySQL connection — the placement race lane's
+            // driver (same actorContext injectMock pattern as cart-add).
+            $buyerId = (int) ($args['buyerId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($buyerId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'place-order', 'error' => 'unknown buyer id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $quantity    = (int) ($args['quantity'] ?? 1);
+            $unitMinor   = (int) ($args['unitPriceMinor'] ?? 0);
+            $lineTotal   = $unitMinor * $quantity;
+            $totalMinor  = $lineTotal;
+
+            $item = new \Modules\Order\Application\DTO\PlaceOrderItemRequest(
+                (int) ($args['productId'] ?? 0),
+                (string) ($args['productSlug'] ?? ''),
+                (string) ($args['productDisplayName'] ?? ''),
+                (int) ($args['creatorId'] ?? 0),
+                (string) ($args['creatorDisplayName'] ?? ''),
+                (int) ($args['licenseOptionId'] ?? 0),
+                (array) ($args['licenseSnapshot'] ?? []),
+                null,
+                $unitMinor,
+                0,
+                0,
+                $lineTotal,
+                $quantity,
+            );
+
+            $request = new \Modules\Order\Application\DTO\PlaceOrderRequest(
+                $buyerId,
+                (string) ($args['idempotencyKey'] ?? ''),
+                'USD',
+                $totalMinor,
+                0,
+                0,
+                0,
+                $totalMinor,
+                [$item],
+            );
+
+            $result = \Modules\Order\Config\Services::placeOrder()->place($request);
+
+            emit([
+                'ok'          => true,
+                'mode'        => 'place-order',
+                'orderId'     => $result->orderId,
+                'orderNumber' => $result->orderNumber,
+                'status'      => $result->status,
+                'replayed'    => $result->replayed,
+            ], 0);
+        })(),
+        'checkout-expire' => (static function () use ($args): void {
+            // PM1-REM-01 (PM-AUD-01 PM1-COV-01(a)): the checkout expiry
+            // sweep — the loop body of ExpireCheckoutSessionsCommand::run
+            // mirrored 1:1 over the REAL repository seams (the sweep has no
+            // application seam to drive: the command is a CLI BaseCommand).
+            // Two deliberate lane restrictions (documented divergences from
+            // the command's own counters/behavior): `moved` counts the
+            // updateStatus VERDICT (affected rows — the honest "how many
+            // rows did THIS sweep move" number), and rows whose SCANNED
+            // status is not 'initiated' are SKIPPED — the lane races the
+            // initiated transition specifically (the expiry-sweep ×
+            // concurrent-confirm subject); a confirmed-at-scan row is a
+            // post-confirm sequential case, never the raced one.
+            $repository = \Modules\Checkout\Config\Services::checkoutSessionRepository();
+
+            $sessions = $repository->listExpired(
+                new DateTimeImmutable('now', new DateTimeZone('UTC')),
+                100,
+            );
+
+            $moved   = 0;
+            $skipped = 0;
+
+            foreach ($sessions as $session) {
+                if ($session->status() !== \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::INITIATED) {
+                    $skipped++;
+
+                    continue;
+                }
+
+                try {
+                    \Common\State\TransitionGuard::assert(
+                        $session->status(),
+                        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::ABANDONED,
+                        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::MAP,
+                        'checkout.expire',
+                    );
+
+                    if ($repository->updateStatus(
+                        (int) $session->id,
+                        $session->status(),
+                        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus::ABANDONED,
+                    )) {
+                        $moved++;
+                    } else {
+                        // The conditional write moved 0 rows: the row raced
+                        // past the scanned state between selection and write.
+                        $skipped++;
+                    }
+                } catch (\Common\State\InvalidTransitionException) {
+                    $skipped++;
+                } catch (Throwable $failure) {
+                    $skipped++;
+                }
+            }
+
+            emit([
+                'ok'      => true,
+                'mode'    => 'checkout-expire',
+                'moved'   => $moved,
+                'skipped' => $skipped,
+            ], 0);
+        })(),
+        'checkout-confirm' => (static function () use ($args): void {
+            // PM1-REM-01 (PM1-COV-01(a) X2): the REAL ConfirmCheckout money
+            // machine on THIS process's own MySQL connection — live
+            // re-pricing, placement, payment initiation and the conditional
+            // session move all through the module's own factory (real
+            // repositories, real fake-provider gateway, real outbox/audit).
+            $userId = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'checkout-confirm', 'error' => 'unknown buyer id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            try {
+                $result = \Modules\Checkout\Config\Services::confirmCheckout()->handle(
+                    $userId,
+                    (string) ($args['sessionRef'] ?? ''),
+                );
+
+                emit([
+                    'ok'          => true,
+                    'mode'        => 'checkout-confirm',
+                    'confirmed'   => true,
+                    'orderId'     => $result->orderId,
+                    'orderNumber' => $result->orderNumber,
+                    'replayed'    => $result->replayed,
+                ], 0);
+            } catch (\Common\State\InvalidTransitionException $raced) {
+                // The sweep (or another confirm) won the row: the typed
+                // transition failure IS the losing writer's clean outcome.
+                emit([
+                    'ok'        => true,
+                    'mode'      => 'checkout-confirm',
+                    'confirmed' => false,
+                    'raced'     => true,
+                    'from'      => $raced->from,
+                ], 0);
+            }
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {
