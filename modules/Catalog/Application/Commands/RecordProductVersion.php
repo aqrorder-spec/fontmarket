@@ -14,6 +14,7 @@ use Modules\Catalog\Domain\Contracts\ProductVersionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Entities\ProductVersion;
+use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 
 /**
  * Version-trace recorder shared by every Catalog write command (CAT-008:
@@ -79,7 +80,12 @@ final class RecordProductVersion
     ): Product {
         $next = $updated->withNextVersion();
 
-        $this->products->update($next);
+        // PM3-CAT-01: the READ version is the lock token — a false verdict is
+        // the typed refusal inside the caller's boundary (its catch-all rolls
+        // back; the controllers already map InvalidProductState).
+        if (! $this->products->update($next, $updated->version)) {
+            throw InvalidProductState::concurrentlyModified((int) ($updated->id ?? 0), $updated->version);
+        }
 
         $this->versions->record(ProductVersion::record(
             (int) ($next->id ?? 0),

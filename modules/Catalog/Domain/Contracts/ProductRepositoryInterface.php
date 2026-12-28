@@ -25,7 +25,12 @@ interface ProductRepositoryInterface
     public function insert(Product $product): int;
 
     /** Persist an aggregate update (editable fields, status, version, governance stamps). */
-    public function update(Product $product): void;
+    /**
+     * PM3-CAT-01: the conditional write — `WHERE id AND version = <the READ
+     * version>` + the affected-rows verdict. False means the row raced past
+     * the caller's read (nothing moved).
+     */
+    public function update(Product $product, int $expectedVersion): bool;
 
     /** Find one product by primary key (any status — use-case level gates apply). */
     public function findById(int $id): ?Product;

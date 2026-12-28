@@ -38,7 +38,8 @@ final class RecordProductVersionConditionalWriteTest extends TestCase
     {
         parent::setUp();
 
-        CatalogTestDatabase::stage([7]);
+        // stageAll: recordChange snapshots the family's styles/metadata/taxonomy.
+        CatalogTestDatabase::stageAll([7]);
 
         $this->versions = CatalogCommandsFactory::recordVersion();
     }

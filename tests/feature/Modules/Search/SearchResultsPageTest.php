@@ -265,16 +265,36 @@ final class SearchResultsPageTest extends TestCase
      * "Search is temporarily unavailable" with the default 200 — so a real
      * outage (PM3-SRC-01's error 1054 on every term-carrying production
      * search) was invisible to clients, caches and status-code monitoring.
-     * The failure here is REAL (a base-join table removed from under the
-     * query), never a double.
+     * The failure is injected at the module's query seam (a throwing double
+     * swapped into the service registry for the duration of the request and
+     * restored in finally) — the real-engine failure itself is
+     * SearchTermMatchingMySqlTest's business, and dropping a real table from
+     * under the shared schema would poison every later lane.
      */
     public function testAnInfrastructureFailureAnswers503WithoutLeakingSql(): void
     {
         $this->stageProduct(1, 'Grotesk Sans');
 
-        \Config\Database::forge()->dropTable('font_metadata', true);
+        $shared   = new \ReflectionProperty(\Modules\Search\Config\Services::class, 'shared');
+        $original = $shared->getValue();
 
-        $result = $this->get('search?q=grotesk');
+        $shared->setValue(null, ['searchQuery' => new class implements \Modules\Search\Application\Contracts\SearchQueryInterface {
+            public function search(\Modules\Search\Domain\ValueObjects\SearchCriteria $criteria): \Common\Pagination\PageResult
+            {
+                throw new \RuntimeException("SQLSTATE[42S22]: Unknown column 'font_families.family_name' in 'where clause'");
+            }
+
+            public function suggest(string $rawTerm, int $limit = 5): array
+            {
+                return [];
+            }
+        }]);
+
+        try {
+            $result = $this->get('search?q=grotesk');
+        } finally {
+            $shared->setValue(null, $original);
+        }
 
         $result->assertStatus(503);
         $result->assertSee('temporarily unavailable');

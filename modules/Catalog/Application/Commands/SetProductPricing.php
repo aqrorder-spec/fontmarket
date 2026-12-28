@@ -88,10 +88,20 @@ final class SetProductPricing
             Money::fromMinor((int) $priceMinor, (string) $currency);
         }
 
-        $rows = [];
+        $rows  = [];
+        $seen  = [];
 
         foreach ($options as $option) {
             $templateId = (int) ($option['templateId'] ?? 0);
+
+            // PM3-CAT-02: one template twice in the input would reach the
+            // (product, template) UNIQUE floor as a raw death — the typed
+            // input-floor refusal comes first.
+            if (isset($seen[$templateId])) {
+                throw InvalidLicenseOption::duplicateTemplate($templateId);
+            }
+
+            $seen[$templateId] = true;
 
             // Frozen License seam: template must exist AND be active.
             $template = $this->licenseTemplates->find($templateId);

@@ -8,7 +8,10 @@ use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
+use Common\Persistence\UniqueKeyViolation;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Exceptions\ProductSlugTaken;
 use Modules\Catalog\Infrastructure\Models\ProductsModel;
 
 /**
@@ -49,19 +52,62 @@ final class ProductRepository implements ProductRepositoryInterface
 
     public function insert(Product $product): int
     {
-        $this->model->insert($product->toRow() + [
+        $row = $product->toRow() + [
             'creator_id'     => $product->creatorId,
             'font_family_id' => $product->fontFamilyId,
-        ]);
+        ];
 
-        return (int) $this->model->getInsertID();
+        // PM3-CAT-02 (PM-AUD-03): the racing duplicate's translation — both
+        // CI4 shapes. The command's slugExists pre-check is check-then-insert;
+        // products.slug is the floor. Classify the constraint death, VERIFY by
+        // the anchor re-read, answer the typed ProductSlugTaken the command
+        // already promises; every other shape (and every unverified signal)
+        // rethrows unchanged (fail-closed — the PM2-LIC-03 arms).
+        try {
+            $this->model->insert($row);
+        } catch (DatabaseException $collision) {
+            if (UniqueKeyViolation::onTable($collision, 'products') && $this->slugExists($product->slugValue())) {
+                throw ProductSlugTaken::forSlug($product->slugValue());
+            }
+
+            throw $collision;
+        }
+
+        $id = (int) $this->model->getInsertID();
+
+        if ($id <= 0) {
+            // The default production/child posture: the insert failed
+            // SILENTLY (insertID 0). The anchor re-read is the only
+            // discriminator — a taken slug answers typed, anything else fails
+            // loudly (never a phantom id 0).
+            if ($this->slugExists($product->slugValue())) {
+                throw ProductSlugTaken::forSlug($product->slugValue());
+            }
+
+            throw new \RuntimeException('products insert failed; no typed anchor matched.');
+        }
+
+        return $id;
     }
 
-    public function update(Product $product): void
+    public function update(Product $product, int $expectedVersion): bool
     {
         $id = $product->id ?? throw new \InvalidArgumentException('Cannot update a product without an id.');
 
+        // PM3-CAT-01 (PM-AUD-03): the explicit optimistic lock — the UPDATE
+        // carries the READ version (products.version already existed for the
+        // snapshot history). The row always changes (the version bumps), so a
+        // zero-row verdict is always the raced row: never corruption, and
+        // now never a raw death either (RecordProductVersion answers typed).
+        // The predicate rides the model's own builder so the update keeps
+        // its field protection and timestamp handling.
+        $builder = $this->model->builder();
+        $builder->where('version', $expectedVersion);
+
         $this->model->update($id, $product->toRow());
+
+        // The verdict off the model's own (shared default) connection — BaseBuilder::$db is protected.
+        return db()->affectedRows() === 1;
     }
 
     public function findById(int $id): ?Product

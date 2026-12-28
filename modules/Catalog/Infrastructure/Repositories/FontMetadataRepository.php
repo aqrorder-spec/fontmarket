@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Modules\Catalog\Infrastructure\Repositories;
 
+use Common\Persistence\UniqueKeyViolation;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Catalog\Domain\Contracts\FontMetadataRepositoryInterface;
 use Modules\Catalog\Domain\Entities\FontMetadata;
 use Modules\Catalog\Infrastructure\Models\FontMetadataModel;
@@ -33,9 +35,32 @@ final class FontMetadataRepository implements FontMetadataRepositoryInterface
             ->getRowArray();
 
         if ($existing === null) {
-            $this->model->insert($metadata->toRow());
+            try {
+                $this->model->insert($metadata->toRow());
+            } catch (DatabaseException $collision) {
+                // PM3-CAT-02: a racing writer inserted the family's row first
+                // (font_metadata.font_family_id is UNIQUE) — converge on the
+                // winner's id and update (the PM1-CART-01 shape); an
+                // unverified signal rethrows unchanged.
+                if (! UniqueKeyViolation::onTable($collision, 'font_metadata')) {
+                    throw $collision;
+                }
 
-            return;
+                $existing = $this->model->builder()
+                    ->select('id')
+                    ->where('font_family_id', $metadata->fontFamilyId)
+                    ->limit(1)
+                    ->get()
+                    ->getRowArray();
+
+                if ($existing === null) {
+                    throw $collision;
+                }
+            }
+
+            if ($existing === null) {
+                return;
+            }
         }
 
         $this->model->update((int) $existing['id'], $metadata->toRow());

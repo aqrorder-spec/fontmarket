@@ -14,6 +14,14 @@ final class PageRequest
 {
     public const MAX_PER_PAGE = 100;
     public const DEFAULT_PER_PAGE = 24;
+    /**
+     * PM3-SHARED-01: a 20-digit `page` passes `is_natural`, `(int)` saturates
+     * to PHP_INT_MAX and the offset multiplication overflowed to a float —
+     * a TypeError out of a readonly value object on every paginated endpoint.
+     * The ceiling is the perPage clamp's sibling (1e6 pages × 100 rows is
+     * beyond any real dataset; raise the constant, never remove the clamp).
+     */
+    public const MAX_PAGE = 1_000_000;
 
     private function __construct(
         public readonly int $page,
@@ -34,6 +42,9 @@ final class PageRequest
 
         if ($page < 1) {
             $page = 1;
+        }
+        if ($page > self::MAX_PAGE) {
+            $page = self::MAX_PAGE;
         }
         if ($perPage < 1) {
             $perPage = self::DEFAULT_PER_PAGE;

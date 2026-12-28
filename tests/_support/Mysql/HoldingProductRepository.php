@@ -35,9 +35,9 @@ final class HoldingProductRepository implements ProductRepositoryInterface
         return $this->inner->insert($product);
     }
 
-    public function update(Product $product): void
+    public function update(Product $product, int $expectedVersion): bool
     {
-        $this->inner->update($product);
+        return $this->inner->update($product, $expectedVersion);
     }
 
     public function findById(int $id): ?Product

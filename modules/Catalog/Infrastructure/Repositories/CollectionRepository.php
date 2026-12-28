@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Modules\Catalog\Infrastructure\Repositories;
 
+use Common\Persistence\UniqueKeyViolation;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
+use Modules\Catalog\Domain\Exceptions\InvalidCollection;
 use Modules\Catalog\Domain\Entities\Collection;
 use Modules\Catalog\Infrastructure\Models\CollectionProductsModel;
 use Modules\Catalog\Infrastructure\Models\CollectionsModel;
@@ -35,9 +38,29 @@ final class CollectionRepository implements CollectionRepositoryInterface
 
     public function insert(Collection $collection): int
     {
-        $this->model->insert($collection->toRow());
+        // PM3-CAT-02: the racing duplicate on collections.slug — both CI4
+        // shapes, verified by the anchor re-read (the ProductRepository arms).
+        try {
+            $this->model->insert($collection->toRow());
+        } catch (DatabaseException $collision) {
+            if (UniqueKeyViolation::onTable($collision, 'collections') && $this->slugExists($collection->slug)) {
+                throw InvalidCollection::slugTaken($collection->slug);
+            }
 
-        return (int) $this->model->getInsertID();
+            throw $collision;
+        }
+
+        $id = (int) $this->model->getInsertID();
+
+        if ($id <= 0) {
+            if ($this->slugExists($collection->slug)) {
+                throw InvalidCollection::slugTaken($collection->slug);
+            }
+
+            throw new \RuntimeException('collections insert failed; no typed anchor matched.');
+        }
+
+        return $id;
     }
 
     public function update(Collection $collection): void
@@ -157,11 +180,26 @@ final class CollectionRepository implements CollectionRepositoryInterface
             ->getRowArray();
 
         // Through the map MODEL so created_at/updated_at are framework-managed.
-        $this->mapModel->insert([
-            'collection_id' => $collectionId,
-            'product_id'    => $productId,
-            'sort_order'    => (int) (($next['current_max'] ?? 0) ?: 0) + 1,
-        ]);
+        // PM3-CAT-02: the racing attach on UNIQUE(collection_id, product_id) —
+        // both shapes, verified by productAttached (the typed answer the
+        // command's own pre-check already promises).
+        try {
+            $inserted = $this->mapModel->insert([
+                'collection_id' => $collectionId,
+                'product_id'    => $productId,
+                'sort_order'    => (int) (($next['current_max'] ?? 0) ?: 0) + 1,
+            ]);
+        } catch (DatabaseException $collision) {
+            if (UniqueKeyViolation::onTable($collision, 'collection_products') && $this->productAttached($collectionId, $productId)) {
+                throw InvalidCollection::productAlreadyAttached($collectionId, $productId);
+            }
+
+            throw $collision;
+        }
+
+        if (! $inserted && $this->productAttached($collectionId, $productId)) {
+            throw InvalidCollection::productAlreadyAttached($collectionId, $productId);
+        }
     }
 
     public function detachProduct(int $collectionId, int $productId): void

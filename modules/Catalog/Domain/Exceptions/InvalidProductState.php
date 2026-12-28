@@ -24,4 +24,18 @@ final class InvalidProductState extends RuntimeException
     {
         return new self(sprintf('A reason is required for "%s".', $action));
     }
+
+    /**
+     * PM3-CAT-01: the conditional write moved nothing — the row raced past
+     * the caller's read (another writer already advanced it from this
+     * version). The re-read is the moderator's/creator's next step.
+     */
+    public static function concurrentlyModified(int $productId, int $staleVersion): self
+    {
+        return new self(sprintf(
+            'Product #%d was changed by someone else after you loaded version %d. Reload it and try again.',
+            $productId,
+            $staleVersion,
+        ));
+    }
 }

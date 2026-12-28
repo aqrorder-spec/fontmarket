@@ -38,7 +38,7 @@ final class SearchController extends Controller
     // GET /search — results page (search form + filters + results grid)
     // ----------------------------------------------------------------
 
-    public function index(): string
+    public function index(): ResponseInterface|string
     {
         $searchError        = null;
         $validationErrors   = [];
@@ -95,13 +95,16 @@ final class SearchController extends Controller
                 ['msg' => $failure->getMessage()],
             );
 
-            return view('storefront/search/results', $this->viewModel(
+            // PM3-SRC-02 (PM-AUD-03): an infrastructure failure is a 5xx —
+            // rendered as 200 it was invisible to clients, caches and
+            // status-code monitoring alike (PM3-SRC-01 shipped behind it).
+            return service('response')->setStatusCode(503)->setBody(view('storefront/search/results', $this->viewModel(
                 $criteria,
                 [],
                 'Search is temporarily unavailable. Please try again shortly.',
                 [],
                 $this->emptyPagination(),
-            ));
+            )));
         }
     }
 

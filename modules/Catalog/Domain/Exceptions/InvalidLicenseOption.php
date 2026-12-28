@@ -26,4 +26,10 @@ final class InvalidLicenseOption extends RuntimeException
     {
         return new self(sprintf('License template #%d is deactivated and cannot be configured on products.', $templateId));
     }
+
+    /** PM3-CAT-02: one license template appears twice in the pricing input (the (product, template) pair is UNIQUE). */
+    public static function duplicateTemplate(int $templateId): self
+    {
+        return new self(sprintf('License template #%d is listed more than once.', $templateId));
+    }
 }

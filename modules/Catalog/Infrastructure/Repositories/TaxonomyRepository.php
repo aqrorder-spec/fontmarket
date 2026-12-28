@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Modules\Catalog\Infrastructure\Repositories;
 
+use Common\Persistence\UniqueKeyViolation;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
+use Modules\Catalog\Domain\Exceptions\InvalidTaxonomyValue;
 use Modules\Catalog\Domain\Entities\Category;
 use Modules\Catalog\Domain\Entities\Tag;
 use Modules\Catalog\Domain\Enums\TaxonomyType;
@@ -36,9 +39,31 @@ final class TaxonomyRepository implements TaxonomyRepositoryInterface
     public function insert(TaxonomyType $type, Category|Tag $value): int
     {
         $model = $this->modelFor($type);
-        $model->insert($value->toRow());
+        $table = $type === TaxonomyType::CATEGORY ? 'categories' : 'tags';
 
-        return (int) $model->getInsertID();
+        // PM3-CAT-02: the racing duplicate on the value's slug — both CI4
+        // shapes, verified by the anchor re-read (the ProductRepository arms).
+        try {
+            $model->insert($value->toRow());
+        } catch (DatabaseException $collision) {
+            if (UniqueKeyViolation::onTable($collision, $table) && $this->slugExists($type, $value->slug)) {
+                throw InvalidTaxonomyValue::slugTaken($type, $value->slug);
+            }
+
+            throw $collision;
+        }
+
+        $id = (int) $model->getInsertID();
+
+        if ($id <= 0) {
+            if ($this->slugExists($type, $value->slug)) {
+                throw InvalidTaxonomyValue::slugTaken($type, $value->slug);
+            }
+
+            throw new \RuntimeException($table . ' insert failed; no typed anchor matched.');
+        }
+
+        return $id;
     }
 
     public function update(TaxonomyType $type, Category|Tag $value): void

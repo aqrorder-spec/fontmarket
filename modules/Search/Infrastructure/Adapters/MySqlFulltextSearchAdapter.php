@@ -179,7 +179,11 @@ final class MySqlFulltextSearchAdapter implements SearchAdapterInterface
         $pattern = $this->escapedLikePattern($term);
 
         return sprintf(
-            '(font_families.family_name LIKE %1$s OR font_families.foundry LIKE %1$s)',
+            // PM3-SRC-01 (PM-AUD-03): the projection joins font_families AS
+            // `ff` (PublishedProductProjection::applyBaseJoins) — an unaliased
+            // `font_families.family_name` is MySQL error 1054 on EVERY
+            // term-carrying search. Every qualifier rides the join alias.
+            '(ff.family_name LIKE %1$s OR ff.foundry LIKE %1$s)',
             $pattern,
         );
     }
