@@ -1,0 +1,97 @@
+"""CI workflow log parser (work order §11.1): suite counts, migration-gate
+outcomes, composer-audit advisory count (record-only), frontend build marker.
+Structured job/step metadata stays authoritative; log text is diagnostic
+evidence at LOG_DERIVED confidence only.
+"""
+import re
+
+REQUIRED_STEPS = ("Install dependencies", "Run tests")
+
+
+def _stat_pairs(segment):
+    out = {}
+    for key in ("Tests", "Assertions", "Failures", "Errors", "Warnings", "Skipped"):
+        m = re.search(r"%s:\s*(\d+)" % key, segment)
+        if m:
+            out[key] = int(m.group(1))
+    return out
+
+
+def parse(text):
+    metrics = {
+        "phpunit_tests": None,
+        "phpunit_assertions": None,
+        "phpunit_skipped": None,
+        "phpunit_failures": None,
+        "phpunit_errors": None,
+        "security_tests": None,
+        "security_assertions": None,
+        "mysql_concurrency_tests": None,
+        "mysql_concurrency_assertions": None,
+        "migration_gate": None,
+        "composer_audit_advisories": None,
+        "composer_audit_record_only": True,
+        "frontend_built": False,
+        "missing_steps": [],
+    }
+    warnings = []
+    if not text or not text.strip():
+        warnings.append("missing_evidence")
+        return {"parser": "ci", "confidence": "LOG_DERIVED", "metrics": metrics,
+                "warnings": warnings}
+
+    lines = text.splitlines()
+    metrics["missing_steps"] = [s for s in REQUIRED_STEPS
+                                if not any(s in line for line in lines)]
+    buckets = {"main": [], "security": [], "concurrency": []}
+    state = "main"
+    for line in lines:
+        if "Security harness suite" in line or "Security suite" in line:
+            state = "security"
+        elif "concurrency suite" in line or "MysqlConcurrency" in line:
+            state = "concurrency"
+        elif "Run tests" in line and "Frontend" not in line:
+            state = "main"
+        buckets[state].append(line)
+
+    def bucket_stats(key):
+        text_ = "\n".join(buckets[key])
+        stats = _stat_pairs(text_)
+        m = re.search(r"OK \((\d+) tests?,\s*(\d+) assertions?\)", text_)
+        if m:
+            stats.setdefault("Tests", int(m.group(1)))
+            stats.setdefault("Assertions", int(m.group(2)))
+        return stats
+
+    main = bucket_stats("main")
+    metrics["phpunit_tests"] = main.get("Tests")
+    metrics["phpunit_assertions"] = main.get("Assertions")
+    metrics["phpunit_skipped"] = main.get("Skipped")
+    metrics["phpunit_failures"] = main.get("Failures")
+    metrics["phpunit_errors"] = main.get("Errors")
+    sec = bucket_stats("security")
+    metrics["security_tests"] = sec.get("Tests")
+    metrics["security_assertions"] = sec.get("Assertions")
+    conc = bucket_stats("concurrency")
+    metrics["mysql_concurrency_tests"] = conc.get("Tests")
+    metrics["mysql_concurrency_assertions"] = conc.get("Assertions")
+
+    gates = re.findall(r"migrations:gate[^\\n]*?(PASSED|FAILED)", text)
+    if gates:
+        metrics["migration_gate"] = "PASSED" if all(g == "PASSED" for g in gates) else "FAILED"
+
+    if re.search(r"No advisories found", text, re.I):
+        metrics["composer_audit_advisories"] = 0
+    else:
+        m = re.search(r"(\d+)\s+packages?\s+found with advisories", text, re.I)
+        if m:
+            metrics["composer_audit_advisories"] = int(m.group(1))
+        else:
+            m = re.search(r"composer-audit exit status:\s*(\d+)", text)
+            if m:
+                # record-only lane: composer exit 0 == zero advisories found
+                metrics["composer_audit_advisories"] = 0 if m.group(1) == "0" else None
+    if re.search(r"built in\b", text) and re.search(r"\bvite\b", text, re.I):
+        metrics["frontend_built"] = True
+    return {"parser": "ci", "confidence": "LOG_DERIVED", "metrics": metrics,
+            "warnings": warnings}

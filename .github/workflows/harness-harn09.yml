@@ -48,6 +48,12 @@ name: Harness HARN-09 (MinIO healthcheck proof)
 on:
   push:
     branches: [main]
+    # DOCS-AUDIT-SYNC §6.2: HARN-09 fires only when the harness surfaces
+    # change; docs-only pushes no longer schedule the proof workflow.
+    paths:
+      - 'deploy/local-harness/**'
+      - 'scripts/harness/**'
+      - '.github/workflows/harness-harn09.yml'
   workflow_dispatch:
 
 permissions:
