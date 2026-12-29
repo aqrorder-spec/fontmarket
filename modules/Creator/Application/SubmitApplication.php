@@ -9,11 +9,16 @@ use Common\Authorization\Authorizer;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
+use Common\Persistence\UniqueKeyViolation;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
+use Common\Tx\TransactionFailure;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface;
 use Modules\Creator\Domain\Entities\CreatorApplication;
 use Modules\Creator\Domain\Enums\ApplicationStatus;
 use Modules\Creator\Domain\Events\CreatorApplicationSubmitted;
+use Modules\Creator\Domain\Exceptions\CreatorNotFound;
 use RuntimeException;
 
 /**
@@ -32,6 +37,8 @@ use RuntimeException;
  */
 final class SubmitApplication
 {
+    private const TABLE = 'creator_applications';
+
     public function __construct(
         private readonly CreatorApplicationRepositoryInterface $applications,
         private readonly OutboxInterface $outbox,
@@ -86,35 +93,58 @@ final class SubmitApplication
             updatedAt: null,
         );
 
-        $db = db_connect();
-        $db->transBegin();
-
+        // PM5-REM-02 (PM-AUD-05 PM5-CRE-01): the duplicate race is anchored
+        // in the DATABASE — creator_applications.open_user_id (generated,
+        // UNIQUE on the open statuses) — so the raced duplicate is
+        // CLASSIFIED (UniqueKeyViolation::onTable), VERIFIED by the
+        // re-read, and answered as the SAME pending refusal the pre-check
+        // speaks. The loser never sees a database error, never a 500. The
+        // writes run under AtomicTransaction (TXN-001 — the bare
+        // transBegin/transCommit pair is gone; the CRE-03 rider).
         try {
-            $stored = $this->applications->insert($application);
+            return AtomicTransaction::run(
+                'creator_apply#' . $userId,
+                function () use ($application, $actor): \Modules\Creator\Domain\Entities\CreatorApplication {
+                    $stored = $this->applications->insert($application);
 
-            // Outbox event + audit row share the submission transaction (invariant 15).
-            $this->outbox->append(new CreatorApplicationSubmitted(
-                $stored->id ?? 0,
-                $stored->userId,
-            ));
+                    // Outbox event + audit row share the submission
+                    // transaction (invariant 15).
+                    $this->outbox->append(new CreatorApplicationSubmitted(
+                        $stored->id ?? 0,
+                        $stored->userId,
+                    ));
 
-            $this->audit->record(
-                'creator.application_submitted',
-                'creator_application',
-                $stored->id,
-                [
-                    'user_id'        => $stored->userId,
-                    'application_id' => $stored->id,
-                    'correlation_id' => $actor->correlationId,
-                ],
+                    $this->audit->record(
+                        'creator.application_submitted',
+                        'creator_application',
+                        $stored->id,
+                        [
+                            'user_id'        => $stored->userId,
+                            'application_id' => $stored->id,
+                            'correlation_id' => $actor->correlationId,
+                        ],
+                    );
+
+                    return $stored;
+                },
             );
+        } catch (DatabaseException | TransactionFailure | CreatorNotFound $collision) {
+            // The two CI4 failure shapes (the PM2-LIC-03 lesson class):
+            // the THROWN DatabaseException — classified through
+            // UniqueKeyViolation::onTable — and the repository's SILENT
+            // insertID-0 posture (the post-insert re-read answers
+            // CreatorNotFound). Both arms VERIFY by the anchor re-read: a
+            // blocking row answers the SAME typed pending refusal the
+            // pre-check speaks; anything else rethrows (fail-closed).
+            if ($collision instanceof CreatorNotFound || UniqueKeyViolation::onTable($collision, self::TABLE)) {
+                $latest = $this->applications->findLatestByUserId($userId);
 
-            $db->transCommit();
+                if ($latest !== null && $latest->blocksNewSubmission()) {
+                    throw new RuntimeException('A creator application is already pending or already approved for this account.');
+                }
+            }
 
-            return $stored;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
+            throw $collision;
         }
     }
 }

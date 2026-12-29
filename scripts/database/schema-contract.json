@@ -1,6 +1,6 @@
 {
-  "contract_version": 4,
-  "migration_source": "all 42 files under modules/*/Database/Migrations (64 module-owned tables; 627 columns)",
+  "contract_version": 5,
+  "migration_source": "all 43 files under modules/*/Database/Migrations (64 module-owned tables; 628 columns)",
   "expected_tables": [
     "analytics_events",
     "asset_scan_results",
@@ -336,7 +336,8 @@
       "decided_at",
       "decision_note",
       "created_at",
-      "updated_at"
+      "updated_at",
+      "open_user_id"
     ],
     "creator_profiles": [
       "id",
@@ -1233,6 +1234,12 @@
       "table": "analytics_events",
       "columns": [
         "event_id"
+      ]
+    },
+    {
+      "table": "creator_applications",
+      "columns": [
+        "open_user_id"
       ]
     }
   ],
@@ -2701,9 +2708,9 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "0a0435c81f8d8f4258369a826a90f93e85b2b828",
-  "module_migration_file_count": 42,
+  "module_migration_file_count": 43,
   "module_owned_table_count": 64,
-  "module_column_count": 627,
+  "module_column_count": 628,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2722,6 +2729,7 @@
     "modules/Checkout/Database/Migrations/2026-12-18-140000_AddCheckoutOrderFk.php",
     "modules/Checkout/Database/Migrations/2026-12-21-164500_AddCouponCodeToCheckoutSessions.php",
     "modules/Creator/Database/Migrations/2026-12-18-010000_CreateCreatorTables.php",
+    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php",
     "modules/Delivery/Database/Migrations/2026-12-18-100000_CreateDeliveryTables.php",
     "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php",
     "modules/Engagement/Database/Migrations/2026-12-23-100000_CreateEngagementReviews.php",
@@ -2790,6 +2798,7 @@
     "modules/Delivery/Database/Migrations/2026-12-25-083000_RedactPresignedGrantUrls.php": "41efa7fdb1647c86a352a8e136ff940168c91713",
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php": "adeb3a1af285917d01904ce9f113fd228578f077",
     "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php": "10c75e00269329301b716ec27eb0bebe30143eb2",
-    "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80"
+    "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80",
+    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "685b414f61aafc7462d04d2d159e682750bc6c28"
   }
 }

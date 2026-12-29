@@ -263,8 +263,10 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('already pending');
 
-        $duplicateInserting = new DuplicateInsertCreatorApplicationRepository(new CreatorApplicationRepository(new FixedClock()));
-        $duplicateInserting->pendingRow = $this->applications->insert(new \Modules\Creator\Domain\Entities\CreatorApplication(
+        $repository = new CreatorApplicationRepository(new FixedClock());
+
+        $duplicateInserting = new DuplicateInsertCreatorApplicationRepository($repository);
+        $duplicateInserting->pendingRow = $repository->insert(new \Modules\Creator\Domain\Entities\CreatorApplication(
             id: null,
             userId: self::APPLICANT,
             displayName: 'Ghost Foundry',
