@@ -114,6 +114,22 @@ function normalizeColumnExtra(string $extra): string
     return implode(' ', $tokens);
 }
 
+function normalizeGenerationExpression(string $expression): string
+{
+    // PM5-REM-02 (the open-application anchor's parity finding): MySQL 8.4
+    // spells a generated column's expression with charset introducers
+    // (_utf8mb4'…') and wraps the whole body — and the IN list — in
+    // parentheses; MariaDB 11.4 reports the bare expression. The canonical
+    // parity form carries no introducers, backticks, parentheses or
+    // whitespace — the remaining tokens are the semantic vocabulary both
+    // engines agree on, so a REAL semantic difference stays visible.
+    $canonical = strtolower(trim($expression));
+    $canonical = str_replace('_utf8mb4', '', $canonical);
+    $canonical = preg_replace('/[`()\s]/', '', $canonical) ?? $canonical;
+
+    return $canonical;
+}
+
 function fetchRows(\mysqli $db, string $sql, string $schema): array
 {
     $stmt = $db->prepare($sql);
@@ -335,7 +351,7 @@ foreach ($columns as $column) {
         'numeric_scale' => $column['NUMERIC_SCALE'] === null ? null : (int) $column['NUMERIC_SCALE'],
         'datetime_precision' => $column['DATETIME_PRECISION'] === null ? null : (int) $column['DATETIME_PRECISION'],
         'generated' => trim((string) $column['GENERATION_EXPRESSION']) !== '',
-        'generation_expression' => strtolower(trim(preg_replace('/\s+/', ' ', (string) $column['GENERATION_EXPRESSION']) ?? (string) $column['GENERATION_EXPRESSION'])),
+        'generation_expression' => normalizeGenerationExpression((string) $column['GENERATION_EXPRESSION']),
     ];
 }
 

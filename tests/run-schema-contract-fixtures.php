@@ -80,13 +80,13 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 42, 'Expected exactly 42 migration files (41 + the PM4-ANA-01 analytics event-id anchor).');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 42, 'Expected 42 migration fingerprints.');
+assertTrue(count($manifest['migration_files'] ?? []) === 43, 'Expected exactly 43 migration files (42 + the PM5-REM-02 creator open-application anchor).');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 43, 'Expected 43 migration fingerprints.');
 assertTrue(count($manifest['expected_tables'] ?? []) === 75, 'Expected exactly 75 production tables (74 + asset_object_intents, S3-M12).');
 assertTrue(count($manifest['required_columns'] ?? []) === 64, 'Expected 64 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 627, 'Expected exactly 627 module columns.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 628, 'Expected exactly 628 module columns (627 + creator_applications.open_user_id).');
 assertTrue(count($manifest['required_primary_keys'] ?? []) === 64, 'Expected 64 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 62, 'Expected 62 unique-index assertions (61 + the PM4-ANA-01 analytics_events.event_id anchor).');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 63, 'Expected 63 unique-index assertions (62 + the PM5-REM-02 creator_applications.open_user_id anchor).');
 assertTrue(count($manifest['required_indexes'] ?? []) === 54, 'Expected 54 query-index assertions.');
 assertTrue(count($manifest['required_foreign_keys'] ?? []) === 98, 'Expected 98 foreign-key assertions (97 + the S3-M06 asset_preview_derivatives FK — the count lagged one batch behind the manifest, resynced with the S3-M09 schema-touching batch).');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
@@ -229,7 +229,31 @@ try {
     assertTrue(normalizeFkAction('') === 'RESTRICT', 'An empty action string defaults to RESTRICT.');
     assertTrue(normalizeFkAction(null) === 'RESTRICT', 'A null action defaults to RESTRICT.');
 
-    fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, comparator positive/negative fixtures, and the MariaDB default-value normalizers.\n");
+    // ------------------------------------------------------------------
+    // PM5-REM-02 (the open-application anchor's parity finding): MySQL
+    // 8.4 reports a generated column's expression with charset
+    // introducers and parentheses, MariaDB 11.4 the bare expression —
+    // normalizeGenerationExpression must canonicalize BOTH to one token
+    // stream while keeping a real semantic difference visible.
+    // ------------------------------------------------------------------
+    assertTrue(preg_match('/^function normalizeGenerationExpression\(.*?\n\}/ms', $exporterSource, $genMatch) === 1, 'normalizeGenerationExpression function not found in exporter.');
+    eval($genMatch[0]);
+
+    $mysql8GeneratedColumn = "(case when (`status` in (_utf8mb4'submitted',_utf8mb4'under_review')) then `user_id` end)";
+    $mariaDb11GeneratedColumn = "case when `status` in ('submitted','under_review') then `user_id` end";
+
+    $canonicalMySql   = normalizeGenerationExpression($mysql8GeneratedColumn);
+    $canonicalMariaDb = normalizeGenerationExpression($mariaDb11GeneratedColumn);
+
+    assertTrue($canonicalMySql === $canonicalMariaDb, 'MySQL 8.4 and MariaDB 11.4 representations of the SAME generated expression must normalize identically (observed drift: introducers + parentheses).');
+    assertTrue($canonicalMySql === "casewhenstatusin'submitted','under_review'thenuser_idend", 'The canonical form is the introducer/backtick/parenthesis/whitespace-free token stream.');
+    assertTrue(normalizeGenerationExpression('') === '', 'An empty expression (non-generated column) stays empty.');
+    assertTrue(
+        normalizeGenerationExpression("case when `status` in ('rejected') then `user_id` end") !== $canonicalMySql,
+        'A REAL semantic difference (a different IN list) must stay visible after normalization.',
+    );
+
+    fwrite(STDOUT, "PASS: PHP lint, manifest counts, separated/equal CLI option forms, migration fingerprint drift, comparator positive/negative fixtures, and the MariaDB default-value + generated-expression normalizers.\n");
 } finally {
     removeTree($tempRoot);
 }
