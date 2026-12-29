@@ -205,3 +205,12 @@ The sweep in §5.2 is a reading. No architecture test enumerates routes (`tests/
 ## 8. Closure status
 
 Audit CLOSED at this document (append-only from here). Findings open: **PM5-NOT-01 (P0, proven)**, **PM5-PRO-01 (P0, proven)**, PM5-NOT-02 (P1), PM5-NOT-03 (P1, proven), PM5-PRO-02 (P1), PM5-IDN-01 (P1, proven), PM5-PRO-03 (P2), PM5-NOT-04 / NOT-05 / IDN-02 / IDN-03 / CRE-01 / CRE-02 / PRO-04 / ADM-01 / ADM-02 / ADM-04 (P3); P4: IDN-04, CRE-03, CRE-04, ADM-03 + the hardening lists of §§1.6, 2.4, 3.4, 5.7; owner notes as §7.3. Zero code/schema/workflow paths; HARN-01..08 frozen; no credentials; HARN-09 runtime stays OPEN/owner-blocked; the DEC register untouched — nothing invented. **Next per the recorded sequencing:** PM5-REM-01 (warranted), then rows 15/16 (Payment/Finance) LAST; **Settings (28) is the remaining PRESENT row without a deep audit** — recommended after 15/16 (or alongside, at the owner's call).
+
+## 9. Batch push evidence (the closure record, 2026-12-29 — first-hand)
+
+| Push | Commit | Observed locally FIRST | CI confirmation |
+|---|---|---|---|
+| Audit | `d7ec386` | ten probes on the local MySQL 8.4.10 / through the real `spark` entry (outputs quoted above); the mutation probe — the full Tests suite against the mutated tree GREEN `2224 / 9923 / 56 skipped`, identical to the clean baseline; both files restored, `git status` clean; docs-sync self-test 169 OK; architecture suite 11 / 108 OK | CI 52527678580 SUCCESS (docs-only — the PHP job skipped by design) · Docs Audit Sync 52527753826 SUCCESS |
+| Closure | the commit carrying this record | — | recorded in the next session's recovery note |
+
+Audit CLOSED. Findings open as §8. Next per the recorded sequencing: PM5-REM-01 (warranted — two P0 + three P1, zero migration paths) → PM5-REM-02 → rows 15/16 (Payment/Finance) LAST → Settings (28).
