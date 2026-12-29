@@ -297,6 +297,11 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'cart_items',
             'carts',
             'auth_groups_users',
+            // PM5-REM-01 lanes (2026-12-29): the coupon claim lane — the ledger
+            // BEFORE coupons (FK coupon_id RESTRICT) and BEFORE orders
+            // (FK order_id RESTRICT, deleted later in this list).
+            'coupon_redemptions',
+            'coupons',
             'order_items',
             // PM3-REM-01 lanes (2026-12-28): the discovery pair's tables,
             // child-first (versions/styles/metadata before products and

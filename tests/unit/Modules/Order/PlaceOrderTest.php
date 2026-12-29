@@ -274,6 +274,37 @@ final class PlaceOrderTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // PM5-REM-01 (PM-AUD-05 PM5-PRO-02): the idempotent replay is
+    // payload-aware — a replay that asks for a DIFFERENT order is refused
+    // ----------------------------------------------------------------
+
+    public function testAReplayCarryingADifferentTotalIsRefusedTyped(): void
+    {
+        // The first attempt carried a 450 discount (the coupon was applied).
+        $this->placeOrder->place($this->request(['idempotencyKey' => 'chk-replay-diff', 'discountMinor' => 450, 'totalMinor' => 4050]));
+
+        $this->expectException('Modules\Order\Domain\Exceptions\OrderIdempotencyConflict');
+
+        // Same key, different money (the coupon was removed between the two
+        // attempts): the replay must not hand back the discounted original.
+        $this->placeOrder->place($this->request(['idempotencyKey' => 'chk-replay-diff']));
+    }
+
+    public function testAReplayForAnotherBuyersKeyIsRefusedTyped(): void
+    {
+        $this->placeOrder->place($this->request(['idempotencyKey' => 'chk-replay-buyer']));
+
+        Services::injectMock('actorContext', $this->actorContext(99, ['buyer'], [
+            Permissions::CHECKOUT_EXECUTE,
+            Permissions::ORDERS_SELF_READ,
+        ]));
+
+        $this->expectException('Modules\Order\Domain\Exceptions\OrderIdempotencyConflict');
+
+        $this->placeOrder->place($this->request(['idempotencyKey' => 'chk-replay-buyer', 'buyerId' => 99]));
+    }
+
+    // ----------------------------------------------------------------
     // Fixture helpers
     // ----------------------------------------------------------------
 

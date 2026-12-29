@@ -6,6 +6,7 @@ namespace Tests\Support\Promotion;
 
 use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
+use Modules\Promotion\Domain\Exceptions\CouponExhausted;
 
 /**
  * Test double for the frozen CouponRedemptionRecorderInterface seam
@@ -18,6 +19,9 @@ final class SpyCouponRedemptionRecorder implements CouponRedemptionRecorderInter
     /** @var list<array{evaluation: CouponEvaluation, order: int, buyer: int}> */
     public array $calls = [];
 
+    /** PM5-REM-01: when set, the claim refuses with this typed failure (the "last slot gone" shape). */
+    public ?CouponExhausted $refuse = null;
+
     public function record(CouponEvaluation $evaluation, int $orderId, int $buyerId): void
     {
         $this->calls[] = [
@@ -25,5 +29,9 @@ final class SpyCouponRedemptionRecorder implements CouponRedemptionRecorderInter
             'order'      => $orderId,
             'buyer'      => $buyerId,
         ];
+
+        if ($this->refuse !== null) {
+            throw $this->refuse;
+        }
     }
 }

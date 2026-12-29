@@ -10,8 +10,10 @@ use Modules\Checkout\Application\Commands\ConfirmCheckout;
 use Modules\Checkout\Application\Commands\InitiateCheckout;
 use Modules\Checkout\Application\DTO\CheckoutSessionView;
 use Modules\Checkout\Domain\Entities\CheckoutSession;
+use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
 use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
+use Modules\Promotion\Domain\Exceptions\CouponExhausted;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Tests\Support\Checkout\FakeInitiatePayment;
 use Tests\Support\Checkout\FakePlaceOrder;
@@ -196,6 +198,41 @@ final class ConfirmCheckoutCouponTest extends TestCase
         self::assertSame(0, $request->discountMinor);
         self::assertNull($request->couponSnapshot);
         self::assertSame([], $this->recorder->calls);
+    }
+
+    // ----------------------------------------------------------------
+    // PM5-REM-01 (PM-AUD-05 PM5-PRO-02): a refused claim places NOTHING
+    // ----------------------------------------------------------------
+
+    public function testAClaimRefusalPlacesNoOrderAndOpensNoProviderSession(): void
+    {
+        $view = $this->initiate();
+        $this->attachCoupon($view->sessionRef);
+
+        $promotion = new FakeCartPromotion([
+            new CouponEvaluation(5, 'SAVE10', 450, [
+                'coupon_id'      => 5,
+                'code'           => 'SAVE10',
+                'funding_source' => 'platform',
+            ], 'percentage', 10),
+        ]);
+
+        // The claim re-verifies the limits against the LOCKING counts and a
+        // concurrent confirm took the last slot.
+        $this->recorder->refuse = CouponExhausted::globalExhausted();
+
+        try {
+            $this->confirm($promotion)->handle(self::BUYER, $view->sessionRef);
+
+            self::fail('A refused claim is a loud confirm-time refusal.');
+        } catch (CouponNoLongerValid $refused) {
+            // The order row and the provider session must NOT survive the
+            // refusal: the claim belongs to the placement boundary, not to a
+            // later step that rolls back alone.
+            self::assertSame([], $this->place->requests, 'No order is placed for a coupon that cannot be claimed.');
+            self::assertSame([], $this->payment->requests, 'No provider session is opened for a refused claim.');
+            self::assertSame(CheckoutSessionStatus::INITIATED->value, $this->sessions->findByRefAndBuyer($view->sessionRef, self::BUYER)?->statusValue, 'The session stays initiated for a retry without the coupon.');
+        }
     }
 
     // ----------------------------------------------------------------

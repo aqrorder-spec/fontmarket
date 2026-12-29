@@ -1590,6 +1590,43 @@ try {
                 'skipped' => $skipped,
             ], 0);
         })(),
+        'coupon-claim' => (static function () use ($args): void {
+            // PM5-REM-01 (PM-AUD-05 PM5-PRO-01): the REAL RecordCouponRedemption
+            // on THIS process's own MySQL connection, inside the production
+            // boundary shape (a transaction holds the coupon-row lock) — the
+            // coupon race lane's driver. A claimant that finds the last slot
+            // gone answers the TYPED CouponExhausted.
+            $couponId  = (int) ($args['couponId'] ?? 0);
+            $orderId   = (int) ($args['orderId'] ?? 0);
+            $buyerId   = (int) ($args['buyerId'] ?? 0);
+            $evaluation = new \Modules\Promotion\Application\DTO\CouponEvaluation(
+                $couponId,
+                (string) ($args['code'] ?? 'PM5-LAST-SLOT'),
+                450,
+                ['coupon_id' => $couponId],
+                'percentage',
+                10,
+            );
+
+            try {
+                \Common\Tx\AtomicTransaction::run(
+                    'coupon_claim#' . $orderId,
+                    static fn () => \Modules\Promotion\Config\Services::couponRedemptionRecorder()
+                        ->record($evaluation, $orderId, $buyerId),
+                );
+
+                emit(['ok' => true, 'mode' => 'coupon-claim', 'recorded' => true], 0);
+            } catch (\Modules\Promotion\Domain\Exceptions\CouponExhausted $exhausted) {
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'coupon-claim',
+                    'recorded' => false,
+                    'raced'    => true,
+                    'class'    => $exhausted::class,
+                    'reason'   => $exhausted->getMessage(),
+                ], 0);
+            }
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {
