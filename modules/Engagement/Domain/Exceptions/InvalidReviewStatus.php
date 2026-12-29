@@ -24,4 +24,18 @@ final class InvalidReviewStatus extends DomainException
     {
         return new self(sprintf('Illegal review moderation transition %s -> %s.', $from, $to));
     }
+
+    /**
+     * PM4-ENG-01 (PM-AUD-04): the conditional write was refused — the row
+     * (or, for a decision, the content under it) changed since it was read
+     * as $staleStatus. Nothing was written; the caller reloads and retries.
+     */
+    public static function concurrentlyModified(int $reviewId, string $staleStatus): self
+    {
+        return new self(sprintf(
+            'Review #%d changed since it was read as %s. Reload it and try again.',
+            $reviewId,
+            $staleStatus,
+        ));
+    }
 }

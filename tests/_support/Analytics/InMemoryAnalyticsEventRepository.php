@@ -23,6 +23,17 @@ final class InMemoryAnalyticsEventRepository implements AnalyticsEventRepository
 
     public function insert(AnalyticsEvent $event): int
     {
+        // PM4-ANA-01: one event id, one fact — the SQL UNIQUE(event_id)
+        // anchor's mirror (a redelivered event is a no-op answering the
+        // existing id).
+        if ($event->eventId !== null) {
+            foreach ($this->events as $existing) {
+                if ($existing->eventId === $event->eventId) {
+                    return (int) $existing->id;
+                }
+            }
+        }
+
         $id = $this->nextId++;
 
         $this->events[] = new AnalyticsEvent(
@@ -34,9 +45,21 @@ final class InMemoryAnalyticsEventRepository implements AnalyticsEventRepository
             $event->correlationId,
             $event->payload,
             $event->createdAt,
+            $event->eventId,
         );
 
         return $id;
+    }
+
+    public function findByEventId(string $eventId): ?AnalyticsEvent
+    {
+        foreach ($this->events as $event) {
+            if ($event->eventId === $eventId) {
+                return $event;
+            }
+        }
+
+        return null;
     }
 
     public function countByName(string $name, DateTimeImmutable $since): int

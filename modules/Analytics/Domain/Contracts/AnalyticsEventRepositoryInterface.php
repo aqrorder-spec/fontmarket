@@ -18,8 +18,15 @@ interface AnalyticsEventRepositoryInterface
 {
     /**
      * Append one row; returns the inserted id. Never mutates rows.
+     *
+     * PM4-ANA-01: a row whose event_id already exists is a REDELIVERED fact
+     * (the outbox delivers at least once) — a NO-OP that answers the EXISTING
+     * row's id; never a second fact, never an error.
      */
     public function insert(AnalyticsEvent $event): int;
+
+    /** The fact recorded for one outbox event id (the idempotency anchor's re-read). */
+    public function findByEventId(string $eventId): ?AnalyticsEvent;
 
     /**
      * Rows recorded for one analytics name at/after $since.

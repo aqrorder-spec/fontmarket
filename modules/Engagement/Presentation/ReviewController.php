@@ -99,7 +99,11 @@ final class ReviewController extends Controller
         $actor = $this->currentActor();
         $product = $this->publishedProduct($slug);
 
-        if ($actor === null || $product === null) {
+        // The route group carries NO session filter (only the ratelimit), so
+        // this redirect is the guest floor: the actor context filter hands a
+        // GUEST context (not null) to a signed-out request — treat it as
+        // such (PM4-REM-01, PM4-COV-01; found by the first HTTP lane).
+        if ($actor === null || $actor->isGuest() || $product === null) {
             return redirect()->to('/login');
         }
 

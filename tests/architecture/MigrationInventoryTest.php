@@ -69,7 +69,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(41, $moduleFiles, 'The 41 module migrations must all be discovered (40 + the S3-M12 object-intent migration).');
+        self::assertSame(42, $moduleFiles, 'The 42 module migrations must all be discovered (40 + the S3-M12 object-intent migration + the PM4-REM-01 analytics event-id anchor).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

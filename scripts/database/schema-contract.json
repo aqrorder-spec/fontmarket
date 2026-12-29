@@ -1,6 +1,6 @@
 {
   "contract_version": 4,
-  "migration_source": "all 38 files under modules/*/Database/Migrations (61 module-owned tables; 596 columns)",
+  "migration_source": "all 42 files under modules/*/Database/Migrations (64 module-owned tables; 627 columns)",
   "expected_tables": [
     "analytics_events",
     "asset_scan_results",
@@ -99,7 +99,8 @@
       "actor_id",
       "correlation_id",
       "payload",
-      "created_at"
+      "created_at",
+      "event_id"
     ],
     "assets": [
       "id",
@@ -1226,6 +1227,12 @@
       "columns": [
         "intent_kind",
         "object_key"
+      ]
+    },
+    {
+      "table": "analytics_events",
+      "columns": [
+        "event_id"
       ]
     }
   ],
@@ -2694,12 +2701,13 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "0a0435c81f8d8f4258369a826a90f93e85b2b828",
-  "module_migration_file_count": 41,
+  "module_migration_file_count": 42,
   "module_owned_table_count": 64,
-  "module_column_count": 626,
+  "module_column_count": 627,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
+    "modules/Analytics/Database/Migrations/2026-12-28-130100_AddAnalyticsEventId.php",
     "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php",
     "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php",
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php",
@@ -2743,6 +2751,7 @@
   "migration_blob_sha1": {
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php": "9e054ec2ed3acabb00d4d69fa51f6587a61556c1",
+    "modules/Analytics/Database/Migrations/2026-12-28-130100_AddAnalyticsEventId.php": "a48b0106bfa154b1f3933df86044f0384707fd2b",
     "modules/Asset/Database/Migrations/2026-12-18-030000_CreateAssetTables.php": "c411f23d30435884897bf5285f360ad6e6fd4999",
     "modules/Asset/Database/Migrations/2026-12-23-092000_AddMissingForeignKeys.php": "a983040b40e2fcefcf49bec0f7989ebda40d748f",
     "modules/Cart/Database/Migrations/2026-12-18-050000_CreateCartTables.php": "ae8fae8e13beec42c795eea21375a4489c0185dc",

@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Engagement\Domain\Contracts\ReviewRepositoryInterface;
+use Modules\Engagement\Domain\Exceptions\InvalidReviewStatus;
 use Modules\Engagement\Domain\Exceptions\ReviewNotFound;
 
 /**
@@ -70,7 +71,15 @@ final class UpdateOwnReview
         $db->transBegin();
 
         try {
-            $this->reviews->updateContent($updated);
+            $written = $this->reviews->updateContent($updated, $review->status);
+
+            // PM4-ENG-01 (PM-AUD-04): the predicate refused the write — the
+            // review left the pending window (or was deleted) since the read.
+            // An identical re-save is the one benign zero (MySQL answers 0
+            // for a matched-but-unchanged row).
+            if (! $written && $review->toContentUpdateRow() !== $updated->toContentUpdateRow()) {
+                throw InvalidReviewStatus::concurrentlyModified((int) $review->id, $review->status->value);
+            }
 
             if ($db->transStatus() === false) {
                 throw new \RuntimeException('reviews content update failed inside the edit transaction.');

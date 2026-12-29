@@ -13,6 +13,7 @@ use Modules\Notification\Application\OutboxProcessor;
 use Modules\Notification\Database\Migrations\CreateNotificationTables;
 use Modules\Notification\Domain\Entities\OutboxEvent;
 use Modules\Notification\Infrastructure\Repositories\OutboxEventRepository;
+use ReflectionProperty;
 use Tests\Support\Table;
 use Tests\Support\TestCase;
 
@@ -54,14 +55,26 @@ final class AnalyticsWildcardWiringTest extends TestCase
 
         (new AddAnalyticsEventId())->up();
 
-        // The dispatcher is this lane's own: the shared one keeps serving
-        // every later test untouched.
-        $original = service('eventDispatcher');
-        $lane     = new EventDispatcher();
+        // The dispatcher AND the module's static registry are this lane's own.
+        // register() is idempotent per process (PM4-ANA-05), so a registry an
+        // earlier test in the same process already filled would turn the real
+        // wiring into a no-op here — this lane passed in isolation and failed
+        // in the full suite until it cold-started the registry. Both restored
+        // in finally: the shared dispatcher keeps serving every later test.
+        $original  = service('eventDispatcher');
+        $lane      = new EventDispatcher();
+        $factories = new ReflectionProperty(AnalyticsServices::class, 'factories');
+        $shared    = new ReflectionProperty(AnalyticsServices::class, 'shared');
+
+        $factoriesBefore = $factories->getValue();
+        $sharedBefore    = $shared->getValue();
 
         \Config\Services::injectMock('eventDispatcher', $lane);
 
         try {
+            $factories->setValue(null, []);
+            $shared->setValue(null, []);
+
             AnalyticsServices::register();
 
             self::assertSame($lane, service('eventDispatcher'));
@@ -89,6 +102,8 @@ final class AnalyticsWildcardWiringTest extends TestCase
             self::assertSame(42, (int) $rows[0]['actor_id'], 'The actor is extracted from the payload.');
             self::assertSame('OE-wiring-1', $rows[0]['event_id'] ?? null, 'The fact carries its outbox event id.');
         } finally {
+            $factories->setValue(null, $factoriesBefore);
+            $shared->setValue(null, $sharedBefore);
             \Config\Services::injectMock('eventDispatcher', $original);
             Table::clear('analytics_events');
             Table::clear('outbox_events');

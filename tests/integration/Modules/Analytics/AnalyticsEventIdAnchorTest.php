@@ -63,6 +63,7 @@ final class AnalyticsEventIdAnchorTest extends TestCase
 
     public function testTheAnchorIsARealUniqueIndexOnEventId(): void
     {
+        db()->resetDataCache();
         self::assertTrue(db()->fieldExists('event_id', 'analytics_events'), 'analytics_events.event_id exists after the migration.');
 
         $row = $this->row('OE-anchor-raw', 'OE-anchor-raw');

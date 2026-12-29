@@ -12,6 +12,7 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
 use Modules\Engagement\Domain\Contracts\ReviewReportRepositoryInterface;
 use Modules\Engagement\Domain\Enums\ReviewReportStatus;
+use Modules\Engagement\Domain\Exceptions\InvalidReviewStatus;
 use Modules\Engagement\Domain\Exceptions\ReviewNotFound;
 
 /**
@@ -45,12 +46,20 @@ final class ModerateReviewReport
         int $reportId,
         ReviewReportStatus $targetStatus,
         string $reason,
+        ?int $expectedReviewId = null,
     ): void {
         Authorizer::forActor($actor)->requirePermission(Permissions::ENGAGEMENT_REVIEWS_MODERATE);
 
         $report = $this->reports->find($reportId);
 
         if ($report === null) {
+            throw ReviewNotFound::forId($reportId);
+        }
+
+        // PM4-ENG-04 (PM-AUD-04): the report must belong to the review whose
+        // page resolved it — a foreign review id is the same 404 as an
+        // unknown report (checked AFTER the permission, never an oracle).
+        if ($expectedReviewId !== null && $report->reviewId !== $expectedReviewId) {
             throw ReviewNotFound::forId($reportId);
         }
 
@@ -63,7 +72,15 @@ final class ModerateReviewReport
         $db->transBegin();
 
         try {
-            $this->reports->updateResolution($resolved);
+            if (! $this->reports->updateResolution($resolved, $report->status)) {
+                // PM4-ENG-01 (PM-AUD-04): a racing moderator resolved it
+                // first — the COMMITTED row answers (already resolved).
+                $current = $this->reports->find($reportId) ?? throw ReviewNotFound::forId($reportId);
+
+                $current->resolve($targetStatus, (int) $actor->userId, $reason, $this->clock->nowString());
+
+                throw InvalidReviewStatus::concurrentlyModified($reportId, $report->status->value);
+            }
 
             if ($db->transStatus() === false) {
                 throw new \RuntimeException('review_reports resolution failed inside the decision transaction.');

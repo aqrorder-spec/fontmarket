@@ -13,6 +13,7 @@ use Common\Time\Clock;
 use Modules\Engagement\Domain\Contracts\ReviewRepositoryInterface;
 use Modules\Engagement\Domain\Entities\Review;
 use Modules\Engagement\Domain\Enums\ReviewStatus;
+use Modules\Engagement\Domain\Exceptions\InvalidReviewStatus;
 use Modules\Engagement\Domain\Exceptions\ReviewNotFound;
 
 /**
@@ -67,7 +68,19 @@ final class ModerateReview
         $db->transBegin();
 
         try {
-            $this->reviews->updateModeration($moderated);
+            if (! $this->reviews->updateModeration($moderated, $oldStatus)) {
+                // PM4-ENG-01 (PM-AUD-04): the conditional write was refused.
+                // Re-derive the verdict from the COMMITTED row: a status that
+                // no longer allows the decision answers the state machine
+                // (the review was already decided / deleted); a status that
+                // still allows it means the CONTENT changed under the
+                // decision — nobody approves what they did not read.
+                $current = $this->reviews->find($reviewId) ?? throw ReviewNotFound::forId($reviewId);
+
+                $current->moderate($targetStatus, $reason, (int) $actor->userId, $this->clock->nowString());
+
+                throw InvalidReviewStatus::concurrentlyModified($reviewId, $oldStatus->value);
+            }
 
             if ($db->transStatus() === false) {
                 throw new \RuntimeException('reviews moderation update failed inside the decision transaction.');

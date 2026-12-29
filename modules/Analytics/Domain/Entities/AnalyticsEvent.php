@@ -23,6 +23,9 @@ final class AnalyticsEvent
 {
     /**
      * @param array<string, mixed> $payload scrubbed, JSON-ready context
+     * @param string|null          $eventId PM4-ANA-01: the outbox row's event id for a
+     *                                    REDELIVERED domain fact (the idempotency
+     *                                    anchor); null for the direct-recorded names
      */
     public function __construct(
         public readonly ?int $id,
@@ -33,6 +36,7 @@ final class AnalyticsEvent
         public readonly ?string $correlationId,
         public readonly array $payload,
         public readonly DateTimeImmutable $createdAt,
+        public readonly ?string $eventId = null,
     ) {
     }
 
@@ -55,6 +59,7 @@ final class AnalyticsEvent
             isset($row['correlation_id']) && $row['correlation_id'] !== null ? (string) $row['correlation_id'] : null,
             is_array($decoded) ? $decoded : [],
             self::asDateTime($row['created_at'] ?? 'now'),
+            isset($row['event_id']) && $row['event_id'] !== null ? (string) $row['event_id'] : null,
         );
     }
 
@@ -75,6 +80,7 @@ final class AnalyticsEvent
             'correlation_id' => $this->correlationId,
             'payload'        => $json === false ? '{}' : $json,
             'created_at'     => $this->createdAt->format('Y-m-d H:i:s'),
+            'event_id'       => $this->eventId,
         ];
     }
 

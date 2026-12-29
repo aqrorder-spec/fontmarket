@@ -59,17 +59,24 @@ final class InMemoryReviewReportRepository implements ReviewReportRepositoryInte
         return ReviewReport::fromRow($row);
     }
 
-    public function updateResolution(ReviewReport $report): void
+    /** PM4-ENG-01: the READ status rides the predicate; false = already resolved, nothing written. */
+    public function updateResolution(ReviewReport $report, ReviewReportStatus $expectedStatus): bool
     {
         foreach ($this->rows as $index => $row) {
             if ((int) $row['id'] === (int) $report->id) {
+                if (($row['status'] ?? '') !== $expectedStatus->value) {
+                    return false;
+                }
+
                 $this->rows[$index] = array_merge($row, $report->toResolutionRow(), [
                     'updated_at' => '2026-12-23 11:00:00',
                 ]);
 
-                return;
+                return true;
             }
         }
+
+        return false;
     }
 
     public function listOpenQueue(int $page, int $perPage): array

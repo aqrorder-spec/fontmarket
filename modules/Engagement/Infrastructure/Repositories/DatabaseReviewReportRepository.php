@@ -73,9 +73,16 @@ final class DatabaseReviewReportRepository implements ReviewReportRepositoryInte
         return $stored;
     }
 
-    public function updateResolution(ReviewReport $report): void
+    public function updateResolution(ReviewReport $report, ReviewReportStatus $expectedStatus): bool
     {
+        // PM4-ENG-01: resolved reports are immutable — the READ status rides
+        // the predicate, a second resolution writes nothing.
+        $builder = $this->model->builder();
+        $builder->where('status', $expectedStatus->value);
+
         $this->model->update((int) $report->id, $report->toResolutionRow());
+
+        return db()->affectedRows() === 1;
     }
 
     public function listOpenQueue(int $page, int $perPage): array

@@ -43,6 +43,14 @@ final class Services
 
     public static function register(): void
     {
+        // PM4-ANA-05 (PM-AUD-04): the wildcard sink is appended to a plain
+        // list — a second registration would double every analytics row. The
+        // aggregator (app/Config/Services::registerModules) calls this
+        // unguarded, so the idempotency guard lives HERE.
+        if (self::$factories !== []) {
+            return;
+        }
+
         self::factory(
             'analyticsEventRepository',
             static fn (): AnalyticsEventRepositoryInterface

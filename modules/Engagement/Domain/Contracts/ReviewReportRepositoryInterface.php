@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Engagement\Domain\Contracts;
 
 use Modules\Engagement\Domain\Entities\ReviewReport;
+use Modules\Engagement\Domain\Enums\ReviewReportStatus;
 
 /**
  * Review-report persistence contract (PRD §6.11; `review_reports`).
@@ -31,8 +32,11 @@ interface ReviewReportRepositoryInterface
     /**
      * Moderator resolution row (ModerateReviewReport — status/reason/
      * actor/timestamp columns; resolved reports are immutable history).
+     *
+     * PM4-ENG-01: a CONDITIONAL write — the report must still be in the
+     * READ status. false = it was already resolved: nothing written.
      */
-    public function updateResolution(ReviewReport $report): void;
+    public function updateResolution(ReviewReport $report, ReviewReportStatus $expectedStatus): bool;
 
     /**
      * Moderation queue: open reports joined with their review rows,

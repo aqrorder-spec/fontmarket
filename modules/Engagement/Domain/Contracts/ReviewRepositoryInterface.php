@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Engagement\Domain\Contracts;
 
 use Modules\Engagement\Domain\Entities\Review;
+use Modules\Engagement\Domain\Enums\ReviewStatus;
 
 /**
  * Review persistence contract (PRD §6.11; `reviews`).
@@ -31,20 +32,32 @@ interface ReviewRepositoryInterface
 
     /**
      * Owner content update (UpdateOwnReview — content columns only).
+     *
+     * PM4-ENG-01: a CONDITIONAL write — the row must still carry the READ
+     * status and be undeleted. false = the review moved on (or was
+     * deleted) since the read: nothing was written.
      */
-    public function updateContent(Review $review): void;
+    public function updateContent(Review $review, ReviewStatus $expectedStatus): bool;
 
     /**
      * Moderation transition row (ModerateReview — status/reason/actor/
      * timestamp columns; the row is never deleted).
+     *
+     * PM4-ENG-01: a CONDITIONAL write — the row must still carry the READ
+     * status, be undeleted, AND hold exactly the content the moderator read
+     * (an owner edit landing between the read and the decision refuses the
+     * decision: nobody approves what they did not read). false = nothing
+     * was written.
      */
-    public function updateModeration(Review $review): void;
+    public function updateModeration(Review $review, ReviewStatus $expectedStatus): bool;
 
     /**
      * Soft-delete marker (DeleteOwnReview — sets deleted_at; the row and
      * its moderation evidence are preserved).
+     *
+     * PM4-ENG-01: false when the row was already deleted — nothing written.
      */
-    public function markDeleted(int $reviewId, string $deletedAt): void;
+    public function markDeleted(int $reviewId, string $deletedAt): bool;
 
     /**
      * Public listing page for one product (PRD §6.11: approved and

@@ -78,6 +78,7 @@ final class AnalyticsRepositoryTest extends TestCase
                 'correlation_id',
                 'payload',
                 'created_at',
+                'event_id', // PM4-ANA-01: the redelivery anchor, appended by AddAnalyticsEventId.
             ],
             $fields,
             'No updated_at: rows are append-only.',

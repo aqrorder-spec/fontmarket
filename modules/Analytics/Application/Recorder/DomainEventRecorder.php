@@ -62,6 +62,9 @@ final class DomainEventRecorder
                 $this->actorIdFrom($payload),
                 $event->occurredAt(),
                 $this->withEventMeta($event, $payload),
+                // PM4-ANA-01: a REPLAY carries the outbox row's event id — one
+                // id, one fact (the outbox delivers at least once).
+                $event->eventId(),
             );
         } catch (Throwable $failure) {
             log_message('error', '[analytics] domain-event record failed: {msg}', ['msg' => $failure->getMessage()]);

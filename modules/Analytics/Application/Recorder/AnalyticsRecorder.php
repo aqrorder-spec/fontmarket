@@ -49,6 +49,8 @@ final class AnalyticsRecorder implements AnalyticsRecorderInterface
      * are preserved; the row's created_at stamps the insert.
      *
      * @param array<string, mixed> $payload
+     * @param string|null          $eventId PM4-ANA-01: the replayed fact's outbox event id — the
+     *                                    sink's idempotency key (a redelivery is a no-op)
      */
     public function recordRow(
         string $analyticsEventName,
@@ -56,6 +58,7 @@ final class AnalyticsRecorder implements AnalyticsRecorderInterface
         ?int $actorId,
         DateTimeImmutable $occurredAt,
         array $payload,
+        ?string $eventId = null,
     ): void {
         try {
             $this->repository->insert(new AnalyticsEvent(
@@ -67,6 +70,7 @@ final class AnalyticsRecorder implements AnalyticsRecorderInterface
                 CorrelationId::current(),
                 $this->scrub($payload),
                 $this->now(),
+                $eventId,
             ));
         } catch (Throwable $failure) {
             log_message('error', '[analytics] record failed: {msg}', ['msg' => $failure->getMessage()]);

@@ -105,12 +105,16 @@ final class ReviewReportRepositoryTest extends TestCase
     {
         EngagementTestDatabase::user(136); // review buyer
         EngagementTestDatabase::user(137); // reporter (FK anchor)
+        EngagementTestDatabase::user(9);   // the resolving moderator (review_reports.moderated_by FK anchor — the lane used to ride on an earlier test's row)
         $reviewId = EngagementTestDatabase::review($this->productId, 136, 3, 'approved');
 
         $stored = $this->reports->insert(ReviewReport::file($reviewId, 137, 'Spam', null));
 
         $resolved = $stored->resolve(ReviewReportStatus::DISMISSED, 9, 'Not actionable', '2026-12-23 12:00:00');
-        $this->reports->updateResolution($resolved);
+
+        // PM4-ENG-01: the write carries the READ status and answers a verdict.
+        self::assertTrue($this->reports->updateResolution($resolved, $stored->status));
+        self::assertFalse($this->reports->updateResolution($resolved, $stored->status), 'a resolved report never resolves twice');
 
         $queue = $this->reports->listOpenQueue(1, 20);
 

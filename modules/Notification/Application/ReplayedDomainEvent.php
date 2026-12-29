@@ -26,6 +26,7 @@ final class ReplayedDomainEvent extends DomainEvent
         private readonly array $replayPayload,
         int $schemaVersion,
         DateTimeImmutable $occurredAt,
+        public readonly ?string $eventId = null,
     ) {
         parent::__construct($occurredAt);
         $this->schemaVersion = $schemaVersion;
@@ -41,6 +42,7 @@ final class ReplayedDomainEvent extends DomainEvent
             $event->payload,
             $event->schemaVersion,
             new DateTimeImmutable($event->occurredAt),
+            $event->eventId,
         );
     }
 
@@ -62,5 +64,11 @@ final class ReplayedDomainEvent extends DomainEvent
     public function payload(): array
     {
         return $this->replayPayload;
+    }
+
+    /** PM4-ANA-01: the outbox row's UNIQUE event id — the replayed fact's identity. */
+    public function eventId(): ?string
+    {
+        return $this->eventId;
     }
 }

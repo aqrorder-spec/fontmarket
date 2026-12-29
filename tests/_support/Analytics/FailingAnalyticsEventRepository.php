@@ -24,6 +24,11 @@ final class FailingAnalyticsEventRepository implements AnalyticsEventRepositoryI
         throw new RuntimeException('analytics sink down');
     }
 
+    public function findByEventId(string $eventId): ?AnalyticsEvent
+    {
+        return null;
+    }
+
     public function countByName(string $name, DateTimeImmutable $since): int
     {
         return 0;

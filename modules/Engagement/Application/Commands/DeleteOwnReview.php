@@ -10,6 +10,7 @@ use Common\Authorization\Authorizer;
 use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
 use Modules\Engagement\Domain\Contracts\ReviewRepositoryInterface;
+use Modules\Engagement\Domain\Exceptions\InvalidReviewStatus;
 use Modules\Engagement\Domain\Exceptions\ReviewNotFound;
 
 /**
@@ -57,7 +58,11 @@ final class DeleteOwnReview
         $db->transBegin();
 
         try {
-            $this->reviews->markDeleted($reviewId, (string) $deleted->deletedAt);
+            if (! $this->reviews->markDeleted($reviewId, (string) $deleted->deletedAt)) {
+                // PM4-ENG-01 (PM-AUD-04): the row was deleted between the read
+                // and the write — nothing lands twice.
+                throw InvalidReviewStatus::concurrentlyModified($reviewId, $review->status->value);
+            }
 
             if ($db->transStatus() === false) {
                 throw new \RuntimeException('reviews soft-delete failed inside the delete transaction.');

@@ -12,6 +12,7 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Pagination\PageRequest;
 use Common\State\InvalidTransitionException;
 use Modules\Engagement\Config\EngagementRules;
 use Modules\Engagement\Config\Services as EngagementServices;
@@ -41,7 +42,8 @@ use Throwable;
 final class AdminReviewModerationController extends Controller
 {
     /**
-     * Moderation queue: newest non-deleted reviews, status-filterable.
+     * Moderation queue: newest non-deleted reviews, status-filterable and
+     * paged (PM4-ENG-03).
      */
     public function index(): ResponseInterface|string
     {
@@ -61,16 +63,20 @@ final class AdminReviewModerationController extends Controller
         $filter = ReviewStatus::tryFrom($status);
         $statuses = $filter === null ? null : [$filter->value];
 
+        // PM4-ENG-03 (PM-AUD-04): both queues page through the kernel's
+        // PageRequest (page / reportsPage, bounds owned by the kernel). A
+        // hardcoded page 1 left the longest-waiting pending review off every
+        // page — reviews are PRE-moderated. The queue ORDER is unchanged.
+        $page        = $this->pageNumber('page');
+        $reportsPage = $this->pageNumber('reportsPage');
+
         try {
-            $queue = EngagementServices::adminReviewQuery()->queue(
-                $statuses,
-                1,
-                EngagementRules::MODERATION_PAGE_SIZE,
-            );
-            $openReports = EngagementServices::adminReviewQuery()->openReportQueue(
-                1,
-                EngagementRules::MODERATION_PAGE_SIZE,
-            );
+            $query = EngagementServices::adminReviewQuery();
+
+            $queue             = $query->queue($statuses, $page, EngagementRules::MODERATION_PAGE_SIZE);
+            $queueTotal        = $query->countQueue($statuses);
+            $openReports       = $query->openReportQueue($reportsPage, EngagementRules::MODERATION_PAGE_SIZE);
+            $openReportsTotal  = $query->countOpenReports();
         } catch (Throwable $failure) {
             log_message('error', '[engagement] moderation queue failed: {msg}', ['msg' => $failure->getMessage()]);
 
@@ -78,11 +84,31 @@ final class AdminReviewModerationController extends Controller
         }
 
         return view('admin/engagement/reviews', $this->viewModel([
-            'rows'       => $queue,
-            'reports'    => $openReports,
-            'status'     => $filter?->value,
-            'statuses'   => ReviewStatus::caseValues(),
+            'rows'          => $queue,
+            'reports'       => $openReports,
+            'status'        => $filter?->value,
+            'statuses'      => ReviewStatus::caseValues(),
+            'queuePager'    => $this->pager($page, $queueTotal),
+            'reportsPager'  => $this->pager($reportsPage, $openReportsTotal),
         ], null));
+    }
+
+    /** The clamped page number of one queue (PM4-ENG-03; the kernel owns the bounds). */
+    private function pageNumber(string $name): int
+    {
+        return PageRequest::fromQuery(['page' => $this->request->getGet($name)], [], '')->page;
+    }
+
+    /**
+     * @return array{page: int, total: int, totalPages: int}
+     */
+    private function pager(int $page, int $total): array
+    {
+        return [
+            'page'       => $page,
+            'total'      => $total,
+            'totalPages' => max(1, (int) ceil($total / EngagementRules::MODERATION_PAGE_SIZE)),
+        ];
     }
 
     /**
@@ -198,7 +224,7 @@ final class AdminReviewModerationController extends Controller
         }
 
         try {
-            EngagementServices::moderateReviewReport()->handle($actor, $reportId, $resolution, $reason);
+            EngagementServices::moderateReviewReport()->handle($actor, $reportId, $resolution, $reason, $reviewId);
         } catch (AuthorizationDeniedException $refused) {
             return redirect()->to('/admin')->with('error', $refused->getMessage());
         } catch (ReviewNotFound $missing) {

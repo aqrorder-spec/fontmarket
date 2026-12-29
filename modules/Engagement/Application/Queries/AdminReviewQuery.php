@@ -41,6 +41,12 @@ final class AdminReviewQuery
         return $this->reviews->listForModeration($statuses, $page, $perPage);
     }
 
+    /** PM4-ENG-03: the queue's row count — the pager's denominator. @param list<string>|null $statuses */
+    public function countQueue(?array $statuses): int
+    {
+        return $this->reviews->countForModeration($statuses);
+    }
+
     /** The full review row (evidence view — resolves soft-deleted rows too). */
     public function detail(int $reviewId): ?Review
     {
@@ -55,6 +61,12 @@ final class AdminReviewQuery
     public function openReportQueue(int $page, int $perPage): array
     {
         return $this->reports->listOpenQueue($page, $perPage);
+    }
+
+    /** PM4-ENG-03: the open-report count — the pager's denominator. */
+    public function countOpenReports(): int
+    {
+        return $this->reports->countOpenQueue();
     }
 
     /**

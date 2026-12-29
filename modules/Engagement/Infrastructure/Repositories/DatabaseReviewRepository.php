@@ -82,19 +82,49 @@ final class DatabaseReviewRepository implements ReviewRepositoryInterface
         return $stored;
     }
 
-    public function updateContent(Review $review): void
+    public function updateContent(Review $review, ReviewStatus $expectedStatus): bool
     {
+        // PM4-ENG-01 (PM-AUD-04): the owner-edit window rides the predicate,
+        // not the stale read. The predicate rides the model's own (cached)
+        // builder so the write keeps its field protection and timestamps.
+        $builder = $this->model->builder();
+        $builder->where('status', $expectedStatus->value)->where('deleted_at', null);
+
         $this->model->update((int) $review->id, $review->toContentUpdateRow());
+
+        return db()->affectedRows() === 1;
     }
 
-    public function updateModeration(Review $review): void
+    public function updateModeration(Review $review, ReviewStatus $expectedStatus): bool
     {
+        // PM4-ENG-01: the status AND the content the moderator read ride the
+        // predicate — an owner edit landing between the read and the
+        // decision (or another moderator's decision) refuses this write.
+        $builder = $this->model->builder();
+        $builder->where('status', $expectedStatus->value)
+            ->where('deleted_at', null)
+            ->where('rating', $review->rating)
+            ->where('body', $review->body);
+
+        if ($review->title === null) {
+            $builder->where('title', null);
+        } else {
+            $builder->where('title', $review->title);
+        }
+
         $this->model->update((int) $review->id, $review->toModerationRow());
+
+        return db()->affectedRows() === 1;
     }
 
-    public function markDeleted(int $reviewId, string $deletedAt): void
+    public function markDeleted(int $reviewId, string $deletedAt): bool
     {
+        $builder = $this->model->builder();
+        $builder->where('deleted_at', null);
+
         $this->model->update($reviewId, ['deleted_at' => $deletedAt]);
+
+        return db()->affectedRows() === 1;
     }
 
     public function listPublicForProduct(int $productId, int $page, int $perPage): array

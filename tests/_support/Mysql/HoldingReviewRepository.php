@@ -6,6 +6,7 @@ namespace Tests\Support\Mysql;
 
 use Modules\Engagement\Domain\Contracts\ReviewRepositoryInterface;
 use Modules\Engagement\Domain\Entities\Review;
+use Modules\Engagement\Domain\Enums\ReviewStatus;
 
 /**
  * PM4-REM-01: a read-holding decorator over the REAL review repository —
@@ -61,19 +62,19 @@ final class HoldingReviewRepository implements ReviewRepositoryInterface
         return $this->inner->insert($review);
     }
 
-    public function updateContent(Review $review): void
+    public function updateContent(Review $review, ReviewStatus $expectedStatus): bool
     {
-        $this->inner->updateContent($review);
+        return $this->inner->updateContent($review, $expectedStatus);
     }
 
-    public function updateModeration(Review $review): void
+    public function updateModeration(Review $review, ReviewStatus $expectedStatus): bool
     {
-        $this->inner->updateModeration($review);
+        return $this->inner->updateModeration($review, $expectedStatus);
     }
 
-    public function markDeleted(int $reviewId, string $deletedAt): void
+    public function markDeleted(int $reviewId, string $deletedAt): bool
     {
-        $this->inner->markDeleted($reviewId, $deletedAt);
+        return $this->inner->markDeleted($reviewId, $deletedAt);
     }
 
     public function listPublicForProduct(int $productId, int $page, int $perPage): array

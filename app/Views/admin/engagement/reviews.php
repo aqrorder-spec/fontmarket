@@ -13,6 +13,8 @@
  * @var string|null                $status
  * @var list<string>               $statuses
  * @var string|null                $error
+ * @var array{page: int, total: int, totalPages: int} $queuePager   (PM4-ENG-03)
+ * @var array{page: int, total: int, totalPages: int} $reportsPager (PM4-ENG-03)
  */
 $title    = $title ?? 'Review moderation';
 $rows     = $rows ?? null;
@@ -20,6 +22,17 @@ $reports  = $reports ?? null;
 $status   = $status ?? null;
 $statuses = $statuses ?? [];
 $error    = $error ?? null;
+$queuePager   = $queuePager ?? ['page' => 1, 'total' => 0, 'totalPages' => 1];
+$reportsPager = $reportsPager ?? ['page' => 1, 'total' => 0, 'totalPages' => 1];
+
+// PM4-ENG-03: one link builder for both pagers — keeps the status filter.
+$queueLink = static function (int $page, int $reportsPage) use ($status): string {
+    return site_url('admin/reviews') . '?' . http_build_query(array_filter([
+        'status'      => $status,
+        'page'        => $page > 1 ? $page : null,
+        'reportsPage' => $reportsPage > 1 ? $reportsPage : null,
+    ], static fn ($value) => $value !== null));
+};
 ?>
 
 <?= $this->extend('layouts/admin') ?>
@@ -84,6 +97,18 @@ $error    = $error ?? null;
                 <?php endforeach; ?>
                 </tbody>
             </table>
+            <?php if ($queuePager['totalPages'] > 1): ?>
+                <nav class="fm-admin__pager" aria-label="Review queue pages">
+                    <span>Page <?= esc((string) $queuePager['page']) ?> of <?= esc((string) $queuePager['totalPages']) ?>
+                        (<?= esc((string) $queuePager['total']) ?> reviews)</span>
+                    <?php if ($queuePager['page'] > 1): ?>
+                        <a rel="prev" href="<?= esc($queueLink($queuePager['page'] - 1, $reportsPager['page'])) ?>">Previous</a>
+                    <?php endif; ?>
+                    <?php if ($queuePager['page'] < $queuePager['totalPages']): ?>
+                        <a rel="next" href="<?= esc($queueLink($queuePager['page'] + 1, $reportsPager['page'])) ?>">Next</a>
+                    <?php endif; ?>
+                </nav>
+            <?php endif; ?>
         <?php endif; ?>
     </section>
 
@@ -120,6 +145,18 @@ $error    = $error ?? null;
                 <?php endforeach; ?>
                 </tbody>
             </table>
+            <?php if ($reportsPager['totalPages'] > 1): ?>
+                <nav class="fm-admin__pager" aria-label="Open report pages">
+                    <span>Page <?= esc((string) $reportsPager['page']) ?> of <?= esc((string) $reportsPager['totalPages']) ?>
+                        (<?= esc((string) $reportsPager['total']) ?> open reports)</span>
+                    <?php if ($reportsPager['page'] > 1): ?>
+                        <a rel="prev" href="<?= esc($queueLink($queuePager['page'], $reportsPager['page'] - 1)) ?>">Previous</a>
+                    <?php endif; ?>
+                    <?php if ($reportsPager['page'] < $reportsPager['totalPages']): ?>
+                        <a rel="next" href="<?= esc($queueLink($queuePager['page'], $reportsPager['page'] + 1)) ?>">Next</a>
+                    <?php endif; ?>
+                </nav>
+            <?php endif; ?>
         <?php endif; ?>
     </section>
 </div>

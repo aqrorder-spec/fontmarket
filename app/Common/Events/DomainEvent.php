@@ -37,4 +37,15 @@ abstract class DomainEvent
     {
         return $this->occurredAt;
     }
+
+    /**
+     * PM4-ANA-01 (PM-AUD-04): the durable identity of a REDELIVERED fact —
+     * the outbox row's event id on the replay carrier; null for a live
+     * event. Subscribers that append per-event facts (the analytics sink)
+     * use it as their idempotency key: the outbox delivers at least once.
+     */
+    public function eventId(): ?string
+    {
+        return null;
+    }
 }

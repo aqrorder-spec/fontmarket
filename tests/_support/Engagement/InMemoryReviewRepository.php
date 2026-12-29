@@ -65,19 +65,53 @@ class InMemoryReviewRepository implements ReviewRepositoryInterface
         return Review::fromRow($row);
     }
 
-    public function updateContent(Review $review): void
+    /**
+     * PM4-ENG-01: the conditional writes — the SQL repository's predicates
+     * mirrored here (READ status, undeleted, and for a decision the READ
+     * content); false = nothing written.
+     */
+    public function updateContent(Review $review, ReviewStatus $expectedStatus): bool
     {
+        if (! $this->statusMatches((int) $review->id, $expectedStatus)) {
+            return false;
+        }
+
         $this->replaceRow((int) $review->id, $review->toContentUpdateRow());
+
+        return true;
     }
 
-    public function updateModeration(Review $review): void
+    public function updateModeration(Review $review, ReviewStatus $expectedStatus): bool
     {
+        if (! $this->statusMatches((int) $review->id, $expectedStatus)) {
+            return false;
+        }
+
+        $row = $this->rowById((int) $review->id);
+
+        // The content the moderator read must still be the row's content.
+        if ((int) $row['rating'] !== $review->rating
+            || (string) ($row['body'] ?? '') !== $review->body
+            || ($row['title'] ?? null) !== $review->title) {
+            return false;
+        }
+
         $this->replaceRow((int) $review->id, $review->toModerationRow());
+
+        return true;
     }
 
-    public function markDeleted(int $reviewId, string $deletedAt): void
+    public function markDeleted(int $reviewId, string $deletedAt): bool
     {
+        $row = $this->rowById($reviewId);
+
+        if ($row === null || ($row['deleted_at'] ?? null) !== null) {
+            return false;
+        }
+
         $this->replaceRow($reviewId, ['deleted_at' => $deletedAt]);
+
+        return true;
     }
 
     public function listPublicForProduct(int $productId, int $page, int $perPage): array
@@ -143,6 +177,27 @@ class InMemoryReviewRepository implements ReviewRepositoryInterface
     /**
      * @param array<string, mixed> $patch
      */
+    /** @return array<string, mixed>|null */
+    private function rowById(int $reviewId): ?array
+    {
+        foreach ($this->rows as $row) {
+            if ((int) $row['id'] === $reviewId) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    private function statusMatches(int $reviewId, ReviewStatus $expectedStatus): bool
+    {
+        $row = $this->rowById($reviewId);
+
+        return $row !== null
+            && ($row['status'] ?? '') === $expectedStatus->value
+            && ($row['deleted_at'] ?? null) === null;
+    }
+
     private function replaceRow(int $reviewId, array $patch): void
     {
         foreach ($this->rows as $index => $row) {
