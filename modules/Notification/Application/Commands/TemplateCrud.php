@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Notification\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Notification\Domain\Contracts\NotificationTemplateRepositoryInterface;
 use Modules\Notification\Domain\Entities\NotificationTemplate;
 use Modules\Notification\Domain\Exceptions\TemplateNotFound;
@@ -42,52 +43,49 @@ final class TemplateCrud
         string $bodyHtml,
         bool $isActive = true,
     ): NotificationTemplate {
-        $latest = $this->templates->findLatest($templateKey);
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the versioned template
+        // writes and the audit row share ONE AtomicTransaction boundary
+        // — a failing audit write rolls the whole upsert back (before the
+        // fix the writes landed first and the audit row appended after).
+        return AtomicTransaction::run(
+            'notification.template_upsert#' . $templateKey,
+            function () use ($actorId, $templateKey, $name, $subject, $bodyHtml, $isActive): NotificationTemplate {
+                $latest = $this->templates->findLatest($templateKey);
 
-        if ($latest === null) {
-            $version = 1;
-            $locale  = 'en';
+                $version = 1;
 
-            $this->templates->insert(new NotificationTemplate(
-                id: null,
-                templateKey: $templateKey,
-                name: $name,
-                subject: $subject,
-                bodyHtml: $bodyHtml,
-                version: $version,
-                isActive: $isActive,
-                locale: $locale,
-            ));
-        } else {
-            $version = $latest->version + 1;
+                if ($latest !== null) {
+                    $version = $latest->version + 1;
 
-            // Superseded version: kept as inactive history (never deleted).
-            $this->templates->deactivate((int) $latest->id);
+                    // Superseded version: kept as inactive history (never deleted).
+                    $this->templates->deactivate((int) $latest->id);
+                }
 
-            $this->templates->insert(new NotificationTemplate(
-                id: null,
-                templateKey: $templateKey,
-                name: $name,
-                subject: $subject,
-                bodyHtml: $bodyHtml,
-                version: $version,
-                isActive: $isActive,
-                locale: $latest->locale,
-            ));
-        }
+                $this->templates->insert(new NotificationTemplate(
+                    id: null,
+                    templateKey: $templateKey,
+                    name: $name,
+                    subject: $subject,
+                    bodyHtml: $bodyHtml,
+                    version: $version,
+                    isActive: $isActive,
+                    locale: $latest?->locale ?? 'en',
+                ));
 
-        $persisted = $this->templates->findLatest($templateKey);
+                $persisted = $this->templates->findLatest($templateKey);
 
-        if ($persisted === null) {
-            throw new RuntimeException(sprintf('Template "%s" disappeared after upsert.', $templateKey));
-        }
+                if ($persisted === null) {
+                    throw new RuntimeException(sprintf('Template "%s" disappeared after upsert.', $templateKey));
+                }
 
-        $this->audit->record('notification.template_upserted', 'notification_template', $templateKey, [
-            'actor_id' => $actorId,
-            'version'  => $version,
-        ]);
+                $this->audit->record('notification.template_upserted', 'notification_template', $templateKey, [
+                    'actor_id' => $actorId,
+                    'version'  => $version,
+                ]);
 
-        return $persisted;
+                return $persisted;
+            },
+        );
     }
 
     /**
@@ -97,25 +95,33 @@ final class TemplateCrud
      */
     public function toggleActive(string $actorId, string $templateKey, bool $active): NotificationTemplate
     {
-        $latest = $this->templates->findLatest($templateKey);
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the flag flip and the audit
+        // row share ONE AtomicTransaction boundary — a failing audit
+        // write rolls the toggle back.
+        return AtomicTransaction::run(
+            'notification.template_toggle#' . $templateKey,
+            function () use ($actorId, $templateKey, $active): NotificationTemplate {
+                $latest = $this->templates->findLatest($templateKey);
 
-        if ($latest === null) {
-            throw TemplateNotFound::forKey($templateKey);
-        }
+                if ($latest === null) {
+                    throw TemplateNotFound::forKey($templateKey);
+                }
 
-        $this->templates->setActive((int) $latest->id, $active);
+                $this->templates->setActive((int) $latest->id, $active);
 
-        $persisted = $this->templates->findLatest($templateKey);
+                $persisted = $this->templates->findLatest($templateKey);
 
-        if ($persisted === null) {
-            throw new RuntimeException(sprintf('Template "%s" disappeared after toggle.', $templateKey));
-        }
+                if ($persisted === null) {
+                    throw new RuntimeException(sprintf('Template "%s" disappeared after toggle.', $templateKey));
+                }
 
-        $this->audit->record('notification.template_toggled', 'notification_template', $templateKey, [
-            'actor_id' => $actorId,
-            'active'   => $active,
-        ]);
+                $this->audit->record('notification.template_toggled', 'notification_template', $templateKey, [
+                    'actor_id' => $actorId,
+                    'active'   => $active,
+                ]);
 
-        return $persisted;
+                return $persisted;
+            },
+        );
     }
 }

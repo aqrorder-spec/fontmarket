@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\License\Application;
 
 use Common\Authorization\Permissions;
+use Common\Tx\AtomicTransaction;
 use Modules\License\Domain\Contracts\LicenseTemplateRepositoryInterface;
 use Modules\License\Domain\Exceptions\TemplateNotFound;
 
@@ -43,13 +44,21 @@ final class DeactivateTemplate
             return;
         }
 
-        $this->templates->update($template->deactivate());
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the deactivation and its
+        // audit row share ONE AtomicTransaction boundary — a failing
+        // audit write rolls the flag back.
+        AtomicTransaction::run(
+            'license.deactivate_template#' . $id,
+            function () use ($template, $id): void {
+                $this->templates->update($template->deactivate());
 
-        service('auditWriter')->record(
-            'license.template_deactivated',
-            'license_template',
-            $id,
-            ['name' => $template->name],
+                service('auditWriter')->record(
+                    'license.template_deactivated',
+                    'license_template',
+                    $id,
+                    ['name' => $template->name],
+                );
+            },
         );
     }
 }

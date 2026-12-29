@@ -6,6 +6,7 @@ namespace Modules\License\Application;
 
 use Common\Authorization\Permissions;
 use Common\Persistence\UniqueKeyViolation;
+use Common\Tx\AtomicTransaction;
 use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\License\Domain\Contracts\LicenseTemplateRepositoryInterface;
 use Modules\License\Domain\Exceptions\TemplateNameTaken;
@@ -67,32 +68,41 @@ final class UpdateTemplate
             throw TemplateNameTaken::forSlug($updated->slug);
         }
 
-        // PM2-LIC-03: the raced duplicate translation — both CI4 shapes,
-        // each VERIFIED by the anchor re-read (ignoring OUR row) before
-        // answering typed; every other failure rethrows unchanged.
-        try {
-            $this->templates->update($updated);
-        } catch (DatabaseException $collision) {
-            if (UniqueKeyViolation::onTable($collision, 'license_templates')) {
-                $this->assertAnchorsStillFree($updated, $id);
-            }
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the update and its audit row
+        // share ONE AtomicTransaction boundary — a failing audit write
+        // rolls the update back.
+        AtomicTransaction::run(
+            'license.update_template#' . $id,
+            function () use ($updated, $id): void {
+                // PM2-LIC-03: the raced duplicate translation — both CI4
+                // shapes, each VERIFIED by the anchor re-read (ignoring OUR
+                // row) before answering typed; every other failure
+                // rethrows unchanged.
+                try {
+                    $this->templates->update($updated);
+                } catch (DatabaseException $collision) {
+                    if (UniqueKeyViolation::onTable($collision, 'license_templates')) {
+                        $this->assertAnchorsStillFree($updated, $id);
+                    }
 
-            throw $collision;
-        } catch (\RuntimeException $guard) {
-            // The default production/child posture: the silent update
-            // failure surfacing as the repository's guard — no driver
-            // classification exists there, the anchor re-read is the only
-            // discriminator (fail-closed on a miss).
-            $this->assertAnchorsStillFree($updated, $id);
+                    throw $collision;
+                } catch (\RuntimeException $guard) {
+                    // The default production/child posture: the silent update
+                    // failure surfacing as the repository's guard — no driver
+                    // classification exists there, the anchor re-read is the
+                    // only discriminator (fail-closed on a miss).
+                    $this->assertAnchorsStillFree($updated, $id);
 
-            throw $guard;
-        }
+                    throw $guard;
+                }
 
-        service('auditWriter')->record(
-            'license.template_updated',
-            'license_template',
-            $id,
-            ['name' => $updated->name, 'slug' => $updated->slug],
+                service('auditWriter')->record(
+                    'license.template_updated',
+                    'license_template',
+                    $id,
+                    ['name' => $updated->name, 'slug' => $updated->slug],
+                );
+            },
         );
     }
 

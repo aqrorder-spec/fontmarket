@@ -79,6 +79,24 @@ final class ApprovePayoutBoundaryTest extends TestCase
 
     private function stageRequestedPayout(): int
     {
+        // payout_requests carries FKs to users (creator/requested/approved)
+        // — the creator row AND the approver row must exist (the CAS stamps
+        // approved_by; fixture hole the targeted run exposed; PM4 lesson-5
+        // pattern).
+        db()->table('users')->insert([
+            'id'         => 42,
+            'username'   => 'payout-approver-fixture',
+            'created_at' => '2026-12-29 12:00:00',
+            'updated_at' => '2026-12-29 12:00:00',
+        ]);
+
+        db()->table('users')->insert([
+            'id'         => self::APPROVER,
+            'username'   => 'payout-boundary-approver',
+            'created_at' => '2026-12-29 12:00:00',
+            'updated_at' => '2026-12-29 12:00:00',
+        ]);
+
         db()->table('payout_requests')->insert([
             'payout_ref'   => 'PR-PM5-BND-' . substr(bin2hex(random_bytes(4)), 0, 8),
             'creator_id'   => 42,

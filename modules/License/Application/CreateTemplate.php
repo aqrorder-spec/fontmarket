@@ -6,6 +6,7 @@ namespace Modules\License\Application;
 
 use Common\Authorization\Permissions;
 use Common\Persistence\UniqueKeyViolation;
+use Common\Tx\AtomicTransaction;
 use CodeIgniter\Database\Exceptions\DatabaseException;
 use Modules\License\Domain\Contracts\LicenseTemplateRepositoryInterface;
 use Modules\License\Domain\Entities\LicenseTemplate;
@@ -73,31 +74,41 @@ final class CreateTemplate
             throw TemplateNameTaken::forSlug($template->slug);
         }
 
-        // PM2-LIC-03: the raced duplicate translation — both CI4 shapes.
-        try {
-            $id = $this->templates->insert($template);
-        } catch (DatabaseException $collision) {
-            throw $this->translateRacedAnchor($collision, $template);
-        }
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the insert and its audit row
+        // share ONE AtomicTransaction boundary — a failing audit write
+        // rolls the template row back (before the fix the row committed
+        // FIRST and the audit row appended after: an audit failure left a
+        // committed, unaudited privileged mutation).
+        return AtomicTransaction::run(
+            'license.create_template#' . $template->slug,
+            function () use ($template): int {
+                // PM2-LIC-03: the raced duplicate translation — both CI4 shapes.
+                try {
+                    $id = $this->templates->insert($template);
+                } catch (DatabaseException $collision) {
+                    throw $this->translateRacedAnchor($collision, $template);
+                }
 
-        if ($id <= 0) {
-            // The default production/child posture: the insert failed
-            // SILENTLY (insertID 0). The anchor re-read is the only
-            // discriminator — a taken anchor answers typed, anything else
-            // fails loudly (never a silent success).
-            $this->assertAnchorsStillFree($template);
+                if ($id <= 0) {
+                    // The default production/child posture: the insert failed
+                    // SILENTLY (insertID 0). The anchor re-read is the only
+                    // discriminator — a taken anchor answers typed, anything else
+                    // fails loudly (never a silent success).
+                    $this->assertAnchorsStillFree($template);
 
-            throw new \RuntimeException('license_templates insert failed; no typed anchor matched.');
-        }
+                    throw new \RuntimeException('license_templates insert failed; no typed anchor matched.');
+                }
 
-        service('auditWriter')->record(
-            'license.template_created',
-            'license_template',
-            $id,
-            ['name' => $template->name, 'slug' => $template->slug],
+                service('auditWriter')->record(
+                    'license.template_created',
+                    'license_template',
+                    $id,
+                    ['name' => $template->name, 'slug' => $template->slug],
+                );
+
+                return $id;
+            },
         );
-
-        return $id;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace Modules\Settings\Application;
 use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Settings\Application\Contracts\SettingStoreInterface;
 use Modules\Settings\Application\Contracts\SettingsServiceInterface;
 use Modules\Settings\Config\SettingsCatalog;
@@ -104,22 +105,32 @@ final class SettingsService implements SettingsServiceInterface
         $normalized = $this->normalize($definition, $value); // InvalidSettingValue
         $old        = $this->typedCurrent($key);
 
-        $this->store->set($definition->qualifiedKey(), $normalized);
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the store write and its audit
+        // row share ONE AtomicTransaction boundary — a failing audit
+        // write rolls the setting back; the cache bump stays AFTER the
+        // boundary returns (every accessor sees the new value only once
+        // the write actually committed).
+        AtomicTransaction::run(
+            'settings.update#' . $definition->qualifiedKey(),
+            function () use ($definition, $actorId, $reason, $normalized, $old): void {
+                $this->store->set($definition->qualifiedKey(), $normalized);
 
-        $this->auditWriter()->record(
-            'settings.updated',
-            'marketplace_setting',
-            $definition->qualifiedKey(),
-            [
-                'actor_id'  => $actorId,
-                'reason'    => $reason,
-                'old_value' => $this->safeAuditValue($old),
-                'new_value' => $this->safeAuditValue($normalized),
-            ],
+                $this->auditWriter()->record(
+                    'settings.updated',
+                    'marketplace_setting',
+                    $definition->qualifiedKey(),
+                    [
+                        'actor_id'  => $actorId,
+                        'reason'    => $reason,
+                        'old_value' => $this->safeAuditValue($old),
+                        'new_value' => $this->safeAuditValue($normalized),
+                    ],
+                );
+            },
         );
 
         // PRD §13.2/§15.2: settings change ⇒ cache invalidation, AFTER the
-        // store write + audit row (an audit failure aborts before the bump).
+        // boundary (an audit failure aborts before the bump).
         CacheAside::invalidate(CacheNamespaces::SETTINGS);
     }
 

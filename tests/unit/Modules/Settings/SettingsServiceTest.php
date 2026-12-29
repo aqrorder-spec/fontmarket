@@ -314,11 +314,16 @@ final class LaneSettingStore implements \Modules\Settings\Application\Contracts\
 
     public function set(string $key, mixed $value): void
     {
+        // created_at/updated_at are NOT NULL on db_settings — the raw
+        // table insert must carry them (a fixture hole the targeted run
+        // exposed; PM4 lesson-5 pattern).
         db()->table('settings')->insert([
-            'class' => 'Marketplace',
-            'key'   => $this->bareKey($key),
-            'value' => (string) $value,
-            'type'  => 'string',
+            'class'      => 'Marketplace',
+            'key'        => $this->bareKey($key),
+            'value'      => (string) $value,
+            'type'       => 'string',
+            'created_at' => '2026-12-29 12:00:00',
+            'updated_at' => '2026-12-29 12:00:00',
         ]);
     }
 

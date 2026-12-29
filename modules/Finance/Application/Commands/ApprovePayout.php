@@ -9,6 +9,7 @@ use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Finance\Domain\Contracts\PayoutRequestRepositoryInterface;
 use Modules\Finance\Domain\Enums\PayoutRequestStatus;
 use Modules\Finance\Domain\Exceptions\PayoutRequestNotFound;
@@ -56,15 +57,44 @@ final class ApprovePayout
 
         $now = $this->clock->now();
 
-        // FIN-001 (wave 3): conditional transition — a payout raced past
-        // 'pending' by a parallel approver/worker moves NOTHING and
-        // surfaces the typed failure (the guard above and the
-        // compare-and-set agree).
-        $moved = $this->payoutRequests->updateStatus(
-            $request
-                ->withStatus(PayoutRequestStatus::Approved->value, $now)
-                ->withApprovedBy((int) $actor->userId, $now),
-            $request->status,
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the conditional transition
+        // and its audit row share ONE AtomicTransaction boundary — a
+        // failing audit write rolls the approval back (before the fix the
+        // CAS committed FIRST and the audit row appended after: an audit
+        // failure left an approved, unaudited payout).
+        $moved = AtomicTransaction::run(
+            'finance.approve_payout#' . $payoutRequestId,
+            function () use ($request, $actor, $payoutRequestId, $now): bool {
+                // FIN-001 (wave 3): conditional transition — a payout raced past
+                // 'pending' by a parallel approver/worker moves NOTHING and
+                // surfaces the typed failure (the guard above and the
+                // compare-and-set agree).
+                $moved = $this->payoutRequests->updateStatus(
+                    $request
+                        ->withStatus(PayoutRequestStatus::Approved->value, $now)
+                        ->withApprovedBy((int) $actor->userId, $now),
+                    $request->status,
+                );
+
+                if (! $moved) {
+                    return false;
+                }
+
+                // The audit row lands in the SAME boundary as the CAS — a
+                // failing audit write rolls the approval back with it.
+                $this->audit->record(
+                    'finance.payout_approved',
+                    'payout_request',
+                    $payoutRequestId,
+                    [
+                        'payout_ref'  => $request->payoutRef,
+                        'creator_id'  => $request->creatorId,
+                        'approved_by' => (int) $actor->userId,
+                    ],
+                );
+
+                return true;
+            },
         );
 
         if (! $moved) {
@@ -75,16 +105,5 @@ final class ApprovePayout
                 'the payout raced past the expected state (conditional update moved 0 rows)',
             );
         }
-
-        $this->audit->record(
-            'finance.payout_approved',
-            'payout_request',
-            $payoutRequestId,
-            [
-                'payout_ref'  => $request->payoutRef,
-                'creator_id'  => $request->creatorId,
-                'approved_by' => (int) $actor->userId,
-            ],
-        );
     }
 }

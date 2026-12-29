@@ -42,6 +42,11 @@ final class TemplateCommandsBoundaryTest extends TestCase
     {
         parent::setUp();
 
+        // The unit harness never fires pre_system — the module service
+        // registrar chain must run for service('auditWriter') to resolve
+        // (the standing harness gap idiom; registerModules is idempotent).
+        \Config\Services::registerModules();
+
         $this->actAsAdmin();
     }
 
