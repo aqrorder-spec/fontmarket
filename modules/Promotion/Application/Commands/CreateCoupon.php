@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Promotion\Domain\Contracts\CouponRepositoryInterface;
 use Modules\Promotion\Domain\Entities\Coupon;
 use Modules\Promotion\Domain\Enums\DiscountType;
@@ -71,30 +72,29 @@ final class CreateCoupon
             $isActive,
         );
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04f): the write and its audit row
+        // run under the AtomicTransaction boundary (TXN-001 — the bare
+        // transBegin/transCommit pair is gone): a failing audit write
+        // rolls the coupon row back.
+        return AtomicTransaction::run(
+            'promotion.create_coupon#' . $code,
+            function () use ($coupon, $actor): int {
+                $stored = $this->coupons->insert($coupon);
 
-        try {
-            $stored = $this->coupons->insert($coupon);
+                $this->audit->record(
+                    'promotion.coupon_created',
+                    'coupon',
+                    (int) $stored->id,
+                    [
+                        'code'           => $stored->code,
+                        'discount_type'  => $stored->discountType->value,
+                        'discount_value' => $stored->discountValue,
+                        'correlation_id' => $actor->correlationId,
+                    ],
+                );
 
-            $this->audit->record(
-                'promotion.coupon_created',
-                'coupon',
-                (int) $stored->id,
-                [
-                    'code'           => $stored->code,
-                    'discount_type'  => $stored->discountType->value,
-                    'discount_value' => $stored->discountValue,
-                    'correlation_id' => $actor->correlationId,
-                ],
-            );
-
-            $db->transCommit();
-
-            return (int) $stored->id;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                return (int) $stored->id;
+            },
+        );
     }
 }

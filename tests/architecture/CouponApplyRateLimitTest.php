@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Architecture;
 
+use CodeIgniter\Router\RouteCollection;
 use Tests\Support\TestCase;
 
 /**
@@ -22,9 +23,21 @@ final class CouponApplyRateLimitTest extends TestCase
 {
     public function testTheApplyRouteCarriesTheConfirmRoutesRateLimit(): void
     {
-        $routes = service('routes');
+        // The unit harness never routes a request — the shared
+        // service('routes') collection stays EMPTY. Materialize the
+        // REGISTERED table the way the aggregator does: a fresh
+        // collection + the Checkout module's routes file (the
+        // PaymentRoutesGatingTest idiom).
+        $routes = new RouteCollection(service('locator'), new \Config\Modules(), new \Config\Routing());
 
-        $filters = $routes->getFiltersForRoute('checkout/sessions/(:segment)/coupon', 'POST');
+        (static function () use ($routes): void {
+            require ROOTPATH . 'modules/Checkout/Config/Routes.php';
+        })();
+
+        // The options table keys the TRANSLATED pattern ((:segment) is
+        // rewritten to ([^/]+) at registration) — the registered form,
+        // never a hardcoded copy of the source pattern.
+        $filters = $routes->getFiltersForRoute('checkout/sessions/([^/]+)/coupon', 'POST');
 
         self::assertContains(
             'ratelimit:10,60',

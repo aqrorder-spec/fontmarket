@@ -14,6 +14,7 @@ use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Promotion\Application\Contracts\CartPromotionInterface;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
+use Common\Tx\AtomicTransaction;
 use Throwable;
 
 /**
@@ -84,25 +85,23 @@ final class ApplyCouponToCheckout
         $evaluation = $this->promotions->evaluate($couponCode, $userId, $subtotal, $templateIds);
 
         // (4) Dedicated write path: coupon code + display totals.
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04f): the conditional write runs
+        // under the AtomicTransaction boundary (TXN-001 — the bare
+        // transBegin/transCommit pair is gone).
         $updated = $session->withCoupon($evaluation->code, $evaluation->discountMinor);
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
-            $moved = $this->sessions->updateCoupon(
-                (int) $session->id,
-                CheckoutSessionStatus::INITIATED,
-                $evaluation->code,
-                $updated->discountMinor,
-                $updated->totalMinor,
-            );
-
-            $db->transCommit();
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+        $moved = AtomicTransaction::run(
+            'checkout.apply_coupon#' . $sessionRef,
+            function () use ($session, $evaluation, $updated): bool {
+                return $this->sessions->updateCoupon(
+                    (int) $session->id,
+                    CheckoutSessionStatus::INITIATED,
+                    $evaluation->code,
+                    $updated->discountMinor,
+                    $updated->totalMinor,
+                );
+            },
+        );
 
         if (! $moved) {
             // PM1-CHK-01 (2026-12-28): the conditional write refused — the

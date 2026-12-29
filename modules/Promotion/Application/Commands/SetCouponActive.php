@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Promotion\Domain\Contracts\CouponRepositoryInterface;
 use RuntimeException;
 
@@ -42,26 +43,24 @@ final class SetCouponActive
             throw new RuntimeException(sprintf('Coupon %d not found.', $couponId));
         }
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04f): the flag write and its audit
+        // row run under the AtomicTransaction boundary (TXN-001 — the
+        // bare transBegin/transCommit pair is gone).
+        AtomicTransaction::run(
+            'promotion.set_coupon_active#' . $couponId,
+            function () use ($couponId, $isActive, $current, $actor): void {
+                $this->coupons->updateActive($couponId, $isActive);
 
-        try {
-            $this->coupons->updateActive($couponId, $isActive);
-
-            $this->audit->record(
-                $isActive ? 'promotion.coupon_activated' : 'promotion.coupon_deactivated',
-                'coupon',
-                $couponId,
-                [
-                    'code'           => $current->code,
-                    'correlation_id' => $actor->correlationId,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                $this->audit->record(
+                    $isActive ? 'promotion.coupon_activated' : 'promotion.coupon_deactivated',
+                    'coupon',
+                    $couponId,
+                    [
+                        'code'           => $current->code,
+                        'correlation_id' => $actor->correlationId,
+                    ],
+                );
+            },
+        );
     }
 }

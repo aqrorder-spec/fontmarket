@@ -13,6 +13,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Money\Money;
+use Common\Pagination\PageRequest;
 use Modules\Promotion\Application\DTO\CouponView;
 use Modules\Promotion\Config\PromotionRules;
 use Modules\Promotion\Config\Services as PromotionServices;
@@ -55,7 +56,13 @@ final class AdminCouponsController extends Controller
         }
 
         try {
-            $coupons = PromotionServices::couponQuery()->list(1, PromotionRules::ADMIN_PAGE_SIZE);
+            // PM5-REM-02 (PM-AUD-05 PM5-PRO-04c): the admin coupon list
+            // pages through PageRequest — a bounded, validated `page`
+            // (rows past ADMIN_PAGE_SIZE are reachable), never a
+            // hardcoded page 1.
+            $page = PageRequest::fromQuery((array) service('request')->getGet(), [], 'newest');
+
+            $coupons = PromotionServices::couponQuery()->list($page->page, PromotionRules::ADMIN_PAGE_SIZE);
         } catch (Throwable $failure) {
             log_message('error', '[promotion] coupon list failed: {msg}', ['msg' => $failure->getMessage()]);
 
@@ -76,9 +83,19 @@ final class AdminCouponsController extends Controller
             return redirect()->to('/login');
         }
 
-        [$code, $type, $value, $limits, $window] = $this->readForm();
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04d): the permission gate runs
+        // BEFORE the form is read — a non-admin posting garbage never
+        // reaches DiscountType::from (the pre-fix shape parsed first and
+        // answered a \ValueError 500).
+        try {
+            Authorizer::forActor($actor)->requirePermission(Permissions::PROMOTIONS_COUPONS_MANAGE);
+        } catch (AuthorizationDeniedException $refused) {
+            return $this->backWithError($refused->getMessage());
+        }
 
         try {
+            [$code, $type, $value, $limits, $window] = $this->readForm();
+
             PromotionServices::createCoupon()->handle(
                 $actor,
                 $code,
@@ -115,9 +132,17 @@ final class AdminCouponsController extends Controller
             return redirect()->to('/login');
         }
 
-        [$code, $type, $value, $limits, $window] = $this->readForm();
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04d): the permission gate runs
+        // BEFORE the form is read (the same store() discipline).
+        try {
+            Authorizer::forActor($actor)->requirePermission(Permissions::PROMOTIONS_COUPONS_MANAGE);
+        } catch (AuthorizationDeniedException $refused) {
+            return $this->backWithError($refused->getMessage());
+        }
 
         try {
+            [$code, $type, $value, $limits, $window] = $this->readForm();
+
             PromotionServices::updateCoupon()->handle(
                 $actor,
                 $couponId,
@@ -179,9 +204,14 @@ final class AdminCouponsController extends Controller
         }
 
         try {
+            // PM5-REM-02 (PM-AUD-05 PM5-PRO-04c): the redemption ledger
+            // pages through PageRequest — the same bounded `page` as the
+            // coupon list.
+            $page = PageRequest::fromQuery((array) service('request')->getGet(), [], 'newest');
+
             $rows = PromotionServices::couponQuery()->redemptionsFor(
                 $couponId,
-                1,
+                $page->page,
                 PromotionRules::REDEMPTION_PAGE_SIZE,
             );
         } catch (Throwable $failure) {
@@ -259,7 +289,7 @@ final class AdminCouponsController extends Controller
 
         return [
             $code,
-            DiscountType::from($type)->value,
+            $type,
             $value,
             [
                 'global'    => $global,
@@ -278,13 +308,15 @@ final class AdminCouponsController extends Controller
     {
         $raw = trim((string) (service('request')->getPost($field) ?? ''));
 
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04e): null ONLY for an ABSENT/empty
+        // field — 0 and negatives reach the entity's < 1 refusal and
+        // surface as a form error (before the fix a 0 was erased to null:
+        // an admin's typo silently created an UNLIMITED coupon).
         if ($raw === '') {
             return null;
         }
 
-        $value = (int) $raw;
-
-        return $value > 0 ? $value : null;
+        return (int) $raw;
     }
 
     /**

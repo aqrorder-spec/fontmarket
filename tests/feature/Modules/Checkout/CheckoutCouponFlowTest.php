@@ -154,11 +154,13 @@ final class CheckoutCouponFlowTest extends TestCase
         $result->assertStatus(302);
         $result->assertRedirect();
 
-        // The flash carries the refusal reason (not_found).
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04a): the flash carries ONE
+        // buyer-safe message — the machine reason never reaches the
+        // buyer (it lands in the log lane instead).
         self::assertSame(
-            'Coupon refused: not_found.',
+            'This coupon code is not valid.',
             $_SESSION['error'] ?? null,
-            'The refusal reason reaches the buyer as a flash error.',
+            'The refusal is buyer-safe: one vocabulary, no machine reason.',
         );
 
         $row = $this->sessionRow();

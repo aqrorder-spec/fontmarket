@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Promotion\Domain\Contracts\CouponRepositoryInterface;
 use Modules\Promotion\Domain\Entities\Coupon;
 use Modules\Promotion\Domain\Enums\DiscountType;
@@ -83,29 +84,27 @@ final class UpdateCoupon
             $current->isActive,
         );
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-04f): the rules write and its audit
+        // row run under the AtomicTransaction boundary (TXN-001 — the
+        // bare transBegin/transCommit pair is gone).
+        AtomicTransaction::run(
+            'promotion.update_coupon#' . $couponId,
+            function () use ($couponId, $updated, $code, $discountType, $discountValue, $actor): void {
+                $this->coupons->updateRules($updated->withId($couponId));
 
-        try {
-            $this->coupons->updateRules($updated->withId($couponId));
-
-            $this->audit->record(
-                'promotion.coupon_updated',
-                'coupon',
-                $couponId,
-                [
-                    'code'           => $code,
-                    'discount_type'  => $discountType->value,
-                    'discount_value' => $discountValue,
-                    'correlation_id' => $actor->correlationId,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                $this->audit->record(
+                    'promotion.coupon_updated',
+                    'coupon',
+                    $couponId,
+                    [
+                        'code'           => $code,
+                        'discount_type'  => $discountType->value,
+                        'discount_value' => $discountValue,
+                        'correlation_id' => $actor->correlationId,
+                    ],
+                );
+            },
+        );
     }
 
 }

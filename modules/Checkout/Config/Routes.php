@@ -47,7 +47,10 @@ $routes->group('checkout', ['filter' => 'session', 'namespace' => 'Modules\Check
     // POST /checkout/sessions/{ref}/coupon — apply a coupon to the session
     // (PRD §6.10 MKT; server-side validation through the frozen Promotion
     // seam — the session page form posts the typed code here).
-    $routes->post('sessions/(:segment)/coupon', 'CheckoutController::applyCoupon/$1', ['as' => 'checkout-coupon-apply']);
+    // PM5-REM-02 (PM-AUD-05 PM5-PRO-04b): the apply route carries the
+    // confirm route's rate limit (10 / 60 s) — an unthrottled apply route
+    // lets a buyer enumerate coupon codes at network speed.
+    $routes->post('sessions/(:segment)/coupon', 'CheckoutController::applyCoupon/$1', ['as' => 'checkout-coupon-apply', 'filter' => 'ratelimit:10,60']);
 
     // POST /checkout/sessions/{ref}/coupon/remove — detach the coupon.
     $routes->post('sessions/(:segment)/coupon/remove', 'CheckoutController::removeCoupon/$1', ['as' => 'checkout-coupon-remove']);

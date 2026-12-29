@@ -221,8 +221,16 @@ final class CheckoutController extends Controller
             return redirect()->to('/checkout/' . $sessionRef)
                 ->with('error', 'This checkout session was already processed.');
         } catch (InvalidCoupon $refused) {
+            // PM5-REM-02 (PM-AUD-05 PM5-PRO-04a): the machine reason
+            // (not_found/expired/...) NEVER reaches the buyer — the flash
+            // carries ONE buyer-safe message, the log carries the reason.
+            log_message('info', '[checkout] coupon refused for {ref}: {reason}', [
+                'ref'    => $sessionRef,
+                'reason' => $refused->reason,
+            ]);
+
             return redirect()->to('/checkout/' . $sessionRef)
-                ->with('error', 'Coupon refused: ' . $refused->reason . '.');
+                ->with('error', 'This coupon code is not valid.');
         } catch (AuthorizationDeniedException $refused) {
             return redirect()->to('/cart')->with('error', $refused->getMessage());
         } catch (Throwable $failure) {
