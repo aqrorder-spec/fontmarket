@@ -114,7 +114,15 @@ final class DatabaseAuditWriterTest extends TestCase
             strlen($entry->contextJson),
             'Serialized context never exceeds the byte budget.',
         );
-        self::assertStringStartsWith('{"blob":"aaa', $entry->contextJson, 'Truncation keeps the prefix.');
+
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-02): the over-budget context now
+        // lands as the DECODABLE truncation envelope — the raw prefix
+        // moved inside "preview" (a split multibyte character would make
+        // MySQL strict mode reject the row).
+        $decoded = json_decode($entry->contextJson, true);
+        self::assertIsArray($decoded, 'The truncated context is decodable JSON.');
+        self::assertTrue($decoded['_truncated'] === true);
+        self::assertStringStartsWith('{"blob":"aaa', (string) $decoded['preview'], 'Truncation keeps the prefix.');
     }
 
     // ----------------------------------------------------------------

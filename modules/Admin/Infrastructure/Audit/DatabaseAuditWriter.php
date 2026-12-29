@@ -110,12 +110,46 @@ final class DatabaseAuditWriter implements AuditWriterInterface
                 ['bytes' => AdminRules::MAX_CONTEXT_BYTES, 'action' => $action],
             );
 
-            // Truncated prefix: no longer decodable JSON — AuditLogEntry::
-            // toArray() degrades to raw text for the viewer.
-            return substr($json, 0, AdminRules::MAX_CONTEXT_BYTES);
+            // PM5-REM-02 (PM-AUD-05 PM5-ADM-02): the stored value stays
+            // DECODABLE JSON on a CHARACTER boundary — an oversized
+            // context is re-encoded as the envelope
+            // {"_truncated": true, "preview": <mb_strcut prefix>}, the
+            // preview shrinking until the whole envelope fits the budget
+            // (a raw substr prefix could split a multibyte character and
+            // MySQL strict mode rejects that row with `Incorrect string
+            // value` — the audit row lost, the caller's transaction
+            // poisoned).
+            return self::truncateContext($json);
         }
 
         return $json;
+    }
+
+    /**
+     * Re-encode an over-budget context JSON as the decodable truncation
+     * envelope, shrinking the preview until the envelope fits the byte
+     * budget (mb_strcut never splits a character).
+     */
+    private static function truncateContext(string $json): string
+    {
+        $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+
+        $previewBytes = AdminRules::MAX_CONTEXT_BYTES - 64;
+
+        do {
+            try {
+                $envelope = (string) json_encode(
+                    ['_truncated' => true, 'preview' => mb_strcut($json, 0, $previewBytes, 'UTF-8')],
+                    $flags,
+                );
+            } catch (JsonException) {
+                return '{"_truncated":true,"preview":""}';
+            }
+
+            $previewBytes -= 64;
+        } while (strlen($envelope) > AdminRules::MAX_CONTEXT_BYTES && $previewBytes > 0);
+
+        return $envelope;
     }
 
     /**

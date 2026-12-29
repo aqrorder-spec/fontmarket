@@ -23,8 +23,10 @@ final class AdminRules
 
     /**
      * Hard byte budget for one serialized audit context. Oversized
-     * serializations are truncated to this length (stored text may then be
-     * a non-decodable JSON prefix; the viewer degrades to raw text).
+     * serializations are re-encoded as the DECODABLE envelope
+     * {"_truncated": true, "preview": …} with the preview shrinking
+     * until the whole envelope fits this budget — mb-safe, never a
+     * split multibyte character (MySQL strict mode rejects those).
      */
     public const MAX_CONTEXT_BYTES = 4096;
 
