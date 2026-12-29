@@ -10,6 +10,7 @@ use Modules\Promotion\Domain\Contracts\CouponRedemptionRepositoryInterface;
 use Modules\Promotion\Domain\Contracts\CouponRepositoryInterface;
 use Modules\Promotion\Domain\Entities\CouponRedemption;
 use Modules\Promotion\Domain\Exceptions\CouponExhausted;
+use Common\Time\Clock;
 
 /**
  * Redemption recording use case (PRD §6.10; implements the frozen
@@ -39,6 +40,7 @@ final class RecordCouponRedemption implements CouponRedemptionRecorderInterface
     public function __construct(
         private readonly CouponRedemptionRepositoryInterface $redemptions,
         private readonly CouponRepositoryInterface $coupons,
+        private readonly Clock $clock,
     ) {
     }
 
@@ -63,6 +65,18 @@ final class RecordCouponRedemption implements CouponRedemptionRecorderInterface
             // The coupon vanished between evaluation and claim (deleted
             // mid-flight): the claim refuses loudly.
             throw CouponExhausted::globalExhausted();
+        }
+
+        // PM5-REM-02 (PM-AUD-05 PM5-PRO-03d): the claim re-validates the
+        // LOCKED row — null + the two limits were never the whole gate.
+        // The coupon may have been deactivated, or its window closed,
+        // between the buyer's confirm-time evaluation and this claim.
+        if (! $coupon->isActive) {
+            throw CouponExhausted::inactive();
+        }
+
+        if (! $coupon->withinWindow($this->clock->nowString())) {
+            throw CouponExhausted::outOfWindow();
         }
 
         if ($coupon->usageLimitGlobal !== null

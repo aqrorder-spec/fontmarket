@@ -192,7 +192,14 @@ final class CouponClaimTest extends TestCase
 
     private function recorder(): RecordCouponRedemption
     {
-        return new RecordCouponRedemption($this->redemptions, $this->coupons);
+        // PM5-PRO-03d: the claim carries a Clock — the window re-check on
+        // the LOCKED row resolves against a fixed instant ('2026-12-29'),
+        // after the GONEWINDOW coupon's '2026-12-20 23:59:59' end.
+        return new RecordCouponRedemption(
+            $this->redemptions,
+            $this->coupons,
+            new \Tests\Support\Promotion\FixedClock(),
+        );
     }
 
     private function evaluation(): CouponEvaluation

@@ -35,4 +35,24 @@ final class CouponExhausted extends DomainException
     {
         return new self('user_exhausted');
     }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-03d): the claim re-validates the LOCKED
+     * row — the coupon was deactivated between the buyer's evaluation and
+     * the claim (ConfirmCheckout maps every CouponExhausted to the
+     * buyer-safe CouponNoLongerValid, the loud confirm-time refusal).
+     */
+    public static function inactive(): self
+    {
+        return new self('inactive');
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-03d): the coupon's redemption window
+     * closed between the buyer's evaluation and the claim.
+     */
+    public static function outOfWindow(): self
+    {
+        return new self('out_of_window');
+    }
 }

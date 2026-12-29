@@ -81,6 +81,7 @@ final class Services
             static fn (): CouponRedemptionRecorderInterface => new RecordCouponRedemption(
                 self::couponRedemptionRepository(),
                 self::couponRepository(),
+                service('clock'),
             ),
         );
 

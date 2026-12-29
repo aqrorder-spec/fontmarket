@@ -273,11 +273,20 @@ final class Coupon
     /**
      * Rules-update row (admin edit path; activation is separate).
      *
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-03c): the NINE rule columns only —
+     * `is_active` NEVER rides this row (the flag belongs to the separate
+     * SetCouponActive command alone; before the fix this returned the
+     * full insert row, so a rules edit racing a lifecycle toggle
+     * re-wrote the activation flag from a STALE read).
+     *
      * @return array<string, mixed>
      */
     public function toRulesUpdateRow(): array
     {
-        return $this->toInsertRow();
+        $row = $this->toInsertRow();
+        unset($row['is_active']);
+
+        return $row;
     }
 
     /**
