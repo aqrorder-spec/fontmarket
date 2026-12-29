@@ -32,7 +32,14 @@ final class GrantCreatorGroup
     /**
      * @return bool TRUE when the group was newly granted, FALSE when it was
      *             already present (or the user does not exist — callers treat
-     *             that as an idempotent no-op and log it).
+     *             that as an idempotent no-op and log it)
+     *
+     * @throws \RuntimeException when the grant did NOT land (PM5-REM-01,
+     *         PM-AUD-05 PM5-IDN-01): addToGroup swallows a failed statement
+     *         for its logging path, so the grant is verified here — a caller's
+     *         transaction must never carry an approval without its privilege.
+     *         Runs inside Creator's decision transaction; an applicant the FK
+     *         still guarantees is refused the same way (fail-closed).
      */
     public function handle(int $userId): bool
     {
@@ -46,8 +53,14 @@ final class GrantCreatorGroup
                 'group'  => 'creator',
                 'reason' => 'creator.application_approved',
             ]);
+
+            return true;
         }
 
-        return $added;
+        if (! $this->users->hasGroup($userId, 'creator')) {
+            throw new \RuntimeException(sprintf('The creator group grant failed for user #%d.', $userId));
+        }
+
+        return false;
     }
 }

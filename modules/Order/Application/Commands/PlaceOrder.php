@@ -25,6 +25,7 @@ use Modules\Order\Domain\Entities\Order;
 use Modules\Order\Domain\Entities\OrderItem;
 use Modules\Order\Domain\Entities\OrderStatusHistory;
 use Modules\Order\Domain\Events\OrderCreated;
+use Modules\Order\Domain\Exceptions\OrderIdempotencyConflict;
 use Modules\Order\Domain\Exceptions\OrderTotalsMismatch;
 use Modules\Order\Domain\ValueObjects\OrderNumber;
 
@@ -75,6 +76,7 @@ final class PlaceOrder implements PlaceOrderInterface
     /**
      * @throws AuthorizationDeniedException actor does not own the placement
      * @throws OrderTotalsMismatch         arithmetic validation failed
+     * @throws OrderIdempotencyConflict     the key belongs to a DIFFERENT order (PM5-PRO-02)
      */
     public function place(PlaceOrderRequest $request): OrderCreationResult
     {
@@ -88,6 +90,27 @@ final class PlaceOrder implements PlaceOrderInterface
         $existing = $this->orders->findByIdempotencyKey($request->idempotencyKey);
 
         if ($existing !== null) {
+            // PM5-REM-01 (PM-AUD-05 PM5-PRO-02): the replay is payload-aware.
+            // The key is the checkout session's, so a replay that carries a
+            // DIFFERENT buyer or different money is not a retry of the same
+            // order (the coupon was removed between attempts; another buyer's
+            // key) — answering it with the original would hand back a
+            // discounted order or another buyer's order number.
+            if (
+                $existing->buyerId !== $request->buyerId
+                || $existing->currency !== $request->currency
+                || $existing->subtotalMinor !== $request->subtotalMinor
+                || $existing->discountMinor !== $request->discountMinor
+                || $existing->totalMinor !== $request->totalMinor
+            ) {
+                log_message('error', '[order] idempotent replay refused for key {key}: payload differs from order {id}.', [
+                    'key' => $request->idempotencyKey,
+                    'id'  => $existing->id,
+                ]);
+
+                throw OrderIdempotencyConflict::forKey($request->idempotencyKey);
+            }
+
             log_message('info', '[order] idempotent replay for key {key} (order {id}).', [
                 'key' => $request->idempotencyKey,
                 'id'  => $existing->id,

@@ -15,6 +15,7 @@ use Modules\Creator\Application\UpdateStore;
 use Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface;
 use Modules\Creator\Domain\Contracts\CreatorPayoutProfileRepositoryInterface;
 use Modules\Creator\Domain\Contracts\CreatorStoreRepositoryInterface;
+use Modules\Creator\Infrastructure\IdentityCreatorGroupGranter;
 use Modules\Creator\Infrastructure\Repositories\CreatorApplicationRepository;
 use Modules\Creator\Infrastructure\Repositories\CreatorPayoutProfileRepository;
 use Modules\Creator\Infrastructure\Repositories\CreatorStoreRepository;
@@ -166,6 +167,7 @@ final class Services
                 service('outbox'),
                 service('auditWriter'),
                 service('clock'),
+                new IdentityCreatorGroupGranter(),
             );
         });
     }

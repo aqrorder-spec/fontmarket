@@ -21,6 +21,7 @@ use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Checkout\Domain\Exceptions\CouponNoLongerValid;
 use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
 use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
+use Modules\Order\Domain\Exceptions\OrderIdempotencyConflict;
 use Modules\Payment\Domain\Exceptions\GatewayUnavailable;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
 use Throwable;
@@ -156,6 +157,20 @@ final class CheckoutController extends Controller
             // — the price never changes silently (PRD §6.10).
             return redirect()->to('/checkout/' . $sessionRef)
                 ->with('error', $refused->getMessage());
+        } catch (OrderIdempotencyConflict $conflict) {
+            // PM5-REM-01 (PM-AUD-05 PM5-PRO-02): this session's key already
+            // placed an order with DIFFERENT contents (a crash between the
+            // placement and the session's confirmed move, then a changed
+            // cart) — a retry here can only refuse again, so the buyer is
+            // pointed at the order that exists; nothing new was placed.
+            // The key stays in the log lane only.
+            log_message('error', '[checkout] idempotent replay refused for {ref}: {msg}', [
+                'ref' => $sessionRef,
+                'msg' => $conflict->getMessage(),
+            ]);
+
+            return redirect()->route('orders-index')
+                ->with('error', 'An order for this checkout was already placed with different details. Nothing new was placed — please review it under your orders.');
         } catch (AuthorizationDeniedException $refused) {
             return redirect()->to('/cart')->with('error', $refused->getMessage());
         } catch (Throwable $failure) {

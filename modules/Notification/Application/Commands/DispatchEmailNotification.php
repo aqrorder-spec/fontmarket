@@ -7,6 +7,7 @@ namespace Modules\Notification\Application\Commands;
 use Common\Events\DomainEvent;
 use Common\Time\Clock;
 use Common\Contracts\EmailSenderInterface;
+use Modules\Notification\Application\Contracts\OrderRecipientQueryInterface;
 use Modules\Notification\Application\EmailComposer;
 use Modules\Notification\Application\ReplayedDomainEvent;
 use Modules\Notification\Config\NotificationRules;
@@ -24,7 +25,10 @@ use Throwable;
  * (explicit list, NOT a wildcard). Resolution order per event:
  *   1. template key from NotificationRules::MAP (event name → template key);
  *   2. recipient user id from the payload keys buyer_id | user_id |
- *      creator_id | actor_id (Identity UserQuery — cross-module seam);
+ *      creator_id | actor_id (Identity UserQuery — cross-module seam), or,
+ *      when the payload names an ORDER instead, the order's buyer through
+ *      OrderRecipientQueryInterface (PM5-REM-01: payment and refund events
+ *      carry only an order id and were `skipped` on every delivery);
  *   3. subject/body from the active template row, or the code-side neutral
  *      fallback when no row exists (DEC-013 — no invented business copy);
  *   4. transport via the EmailSenderInterface seam;
@@ -48,6 +52,7 @@ final class DispatchEmailNotification
         private readonly UserQueryInterface $users,
         private readonly EmailSenderInterface $email,
         private readonly Clock $clock,
+        private readonly OrderRecipientQueryInterface $orders,
     ) {
     }
 
@@ -78,11 +83,13 @@ final class DispatchEmailNotification
             return;
         }
 
-        $userId = $this->recipientIdFrom($event->payload());
+        $payload = $event->payload();
+        $userId  = $this->recipientIdFrom($payload)
+            ?? $this->buyerFromOrder($payload);
 
         if ($userId === null) {
             $this->record($event->outboxEventId, $templateKey, '', AttemptStatus::Skipped, sprintf(
-                'payload carries no recipient id key (%s)',
+                'payload carries no recipient id key (%s) and no resolvable order buyer',
                 implode('|', self::RECIPIENT_KEYS),
             ));
 
@@ -118,6 +125,19 @@ final class DispatchEmailNotification
             $sent ? AttemptStatus::Sent : AttemptStatus::Failed,
             $sent ? null : 'email transport rejected the message (see application logs)',
         );
+    }
+
+    /**
+     * PM5-REM-01 (PM5-NOT-03): an ORDER-derived payload names the order, not
+     * the addressee — the buyer behind that order is the recipient.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function buyerFromOrder(array $payload): ?int
+    {
+        $orderId = (int) ($payload['order_id'] ?? 0);
+
+        return $orderId > 0 ? $this->orders->buyerIdForOrder($orderId) : null;
     }
 
     /**

@@ -16,6 +16,7 @@ use Tests\Support\Notification\FixedClock;
 use Tests\Support\Notification\InMemoryAttemptRepository;
 use Tests\Support\Notification\InMemoryTemplateRepository;
 use Tests\Support\Notification\SpyEmail;
+use Tests\Support\Notification\StubOrderRecipientQuery;
 use Tests\Support\TestCase;
 
 /**
@@ -216,6 +217,7 @@ final class DispatchEmailTest extends TestCase
             $users ?? FakeUserQuery::withEmails([42 => 'buyer42@example.test', 7 => 'creator7@example.test']),
             $email,
             new FixedClock(),
+            new StubOrderRecipientQuery(),
         );
     }
 

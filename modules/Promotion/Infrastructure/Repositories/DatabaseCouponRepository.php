@@ -136,7 +136,11 @@ final class DatabaseCouponRepository implements CouponRepositoryInterface
             return $this->find($couponId);
         }
 
-        $compiled = $this->builder()
+        // PM5-REM-01 (PM-AUD-05 PM5-PRO-01): the MySQLi branch read
+        // `$this->builder()` — a method this class never had — and died on
+        // every coupon claim AFTER the order was placed; the SQLite lane
+        // returns above and never reached it (CouponClaimMySqlTest does).
+        $compiled = $this->model->builder()
             ->select(self::PROJECTION)
             ->where('id', $couponId)
             ->limit(1)

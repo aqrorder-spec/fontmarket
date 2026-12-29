@@ -35,7 +35,13 @@ use Tests\Support\TestCase;
  *   4. unknown provider — route refused pre-order (fail-closed, no
  *      adapter registered), no rows;
  *   5. double confirm on the fake route — idempotent: the second POST
- *      meets the already-processed refusal; still exactly ONE order.
+ *      meets the already-processed refusal; still exactly ONE order;
+ *   6. the crash window (PM5-REM-01, PM-AUD-05 PM5-PRO-02) — the
+ *      placement committed, the session's confirmed move never did, and
+ *      the live price moved since: the replay carries DIFFERENT money and
+ *      is refused typed — the buyer is pointed at the orders page, still
+ *      exactly ONE order (the original, at its original total), no
+ *      second payment attempt.
  *
  * Buyer-safety (P1): every flash message asserted PRESENT is domain
  * vocabulary; provider ids, capability lists, and transport internals
@@ -76,6 +82,11 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
         parent::setUp();
 
         $this->ensureModuleTables();
+
+        // The phpunit parent process never fires pre_system (PM5-REM-01):
+        // the REAL module DI below needs the module services registered —
+        // a targeted run otherwise leans on an earlier test having done it.
+        \Config\Services::registerModules();
 
         $this->loginRouteBuyer();
     }
@@ -279,6 +290,39 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
         $page = $this->followUpSessionPage($sessionRef);
         $page->assertSee('This checkout session was already processed.');
+    }
+
+    // ----------------------------------------------------------------
+    // (6) the crash window — a replay carrying different money
+    // ----------------------------------------------------------------
+
+    public function testAReplayCarryingDifferentMoneyIsRefusedAndPointsAtTheExistingOrder(): void
+    {
+        $this->setProvider('fake');
+
+        $sessionRef = $this->stageUsdSession('CO-ReplayMoney0000000001');
+
+        $this->postConfirm($sessionRef)->assertRedirect();
+
+        $order = $this->singleOrderRow($sessionRef);
+
+        // The crash window: the placement committed, the session's
+        // confirmed move never did — and the live price moved since.
+        $snapshot  = json_decode((string) $this->sessionRow($sessionRef)['cart_snapshot'], true);
+        $productId = (int) $snapshot['items'][0]['product_id'];
+
+        db()->table('checkout_sessions')->where('session_ref', $sessionRef)->update(['status' => 'initiated']);
+        db()->table('products')->where('id', $productId)->update(['price_amount_minor' => 3000]);
+
+        $replay = $this->postConfirm($sessionRef);
+        $replay->assertRedirect();
+        self::assertStringContainsString('/account/orders', (string) $replay->getRedirectUrl(), 'The buyer is pointed at the order that exists, not back into a refusing session.');
+
+        // Still EXACTLY the one original order at its original total, and
+        // no second payment attempt — the refused replay placed nothing.
+        self::assertSame(1, $this->orderCountForSession($sessionRef));
+        self::assertSame(2500, (int) $this->singleOrderRow($sessionRef)['total_minor']);
+        self::assertSame(1, $this->attemptCountForOrders([$order['id']]));
     }
 
     // ----------------------------------------------------------------

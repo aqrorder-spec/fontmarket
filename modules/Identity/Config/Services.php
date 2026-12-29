@@ -7,7 +7,6 @@ namespace Modules\Identity\Config;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\EmailSenderInterface;
 use Common\Contracts\OutboxInterface;
-use Common\Events\DomainEvent;
 use Common\Time\Clock;
 use Modules\Identity\Application\Commands\GrantCreatorGroup;
 use Modules\Identity\Application\Commands\RequestEmailVerification;
@@ -52,37 +51,16 @@ final class Services
     private static array $shared = [];
 
     /**
-     * Module bootstrap: registers domain-event subscriptions only — all
-     * shared services are lazy factories resolved on first use.
+     * Module bootstrap. PM5-REM-01 (PM-AUD-05 PM5-IDN-01): the former
+     * `creator.application_approved` subscription is GONE — the `creator`
+     * group is granted inside Creator's decision transaction through
+     * GrantCreatorGroup (a failed grant now fails the decision instead of
+     * being swallowed after the outbox row was marked processed). Identity
+     * registers no domain-event subscriptions; its shared services stay lazy
+     * factories resolved on first use.
      */
     public static function register(): void
     {
-        service('eventDispatcher')->subscribe(
-            'creator.application_approved',
-            static function (DomainEvent $event): void {
-                $payload   = $event->payload();
-                $userId = (int) ($payload['user_id'] ?? 0);
-
-                if ($userId <= 0) {
-                    log_message('error', '[identity] creator.application_approved without user_id (dropped).');
-
-                    return;
-                }
-
-                try {
-                    // Lazily resolved command — the Creator module is not
-                    // required for Identity's other services to load.
-                    self::grantCreatorGroup()->handle($userId);
-                } catch (Throwable $failure) {
-                    // Never break the dispatching module; the group grant
-                    // can be retried/reconciled (idempotent command).
-                    log_message('error', '[identity] creator group grant failed for user#{id}: {msg}', [
-                        'id'  => $userId,
-                        'msg' => $failure->getMessage(),
-                    ]);
-                }
-            },
-        );
     }
 
     // --------------------------------------------------------------------

@@ -27,6 +27,7 @@ use Modules\Checkout\Domain\Exceptions\PaymentHandoffFailed;
 use Modules\Checkout\Domain\Exceptions\PaymentRouteRefused;
 use Modules\License\Application\Contracts\LicenseOptionQueryInterface;
 use Modules\Order\Application\Contracts\PlaceOrderInterface;
+use Modules\Order\Application\DTO\OrderCreationResult;
 use Modules\Order\Application\DTO\PlaceOrderItemRequest;
 use Modules\Order\Application\DTO\PlaceOrderRequest;
 use Modules\Payment\Application\Contracts\InitiatePaymentInterface;
@@ -155,6 +156,7 @@ final class ConfirmCheckout
      * @throws CouponNoLongerValid                              attached coupon refused at LIVE re-evaluation
      * @throws PaymentRouteRefused                               provider x currency route unsupported BEFORE order placement
      * @throws PaymentHandoffFailed                             order placed, gateway could not open the payment session
+     * @throws OrderIdempotencyConflict                          the session's key already placed an order with different contents (PM5-PRO-02)
      * @throws \RuntimeException                                guarded seam unavailable / persistence failure
      */
     public function handle(int $userId, string $sessionRef): ConfirmCheckoutResult
@@ -277,20 +279,50 @@ final class ConfirmCheckout
             throw PaymentRouteRefused::forUnavailableProvider();
         }
 
-        // (7/8) Guarded placement — idempotency key = the session's
-        // initiation key: a replayed confirm returns the ORIGINAL order.
-        $creation = $this->placeOrder->place(new PlaceOrderRequest(
-            $userId,
-            $session->idempotencyKey,
-            $session->currency,
-            $subtotal,
-            $discount,
-            $fee,
-            $tax,
-            $total,
-            $orderItems,
-            $couponSnapshot,
-        ));
+        // (7/8) Guarded placement + the coupon claim — ONE boundary
+        // (PM5-REM-01, PM-AUD-05 PM5-PRO-02). Idempotency key = the session's
+        // initiation key: a replayed confirm returns the ORIGINAL order
+        // (PlaceOrder refuses a replay that carries different money). The
+        // claim used to run in step 10 — AFTER placement and the provider
+        // session — so a refused slot left a committed pending_payment order
+        // carrying the discount with no ledger row, and the retry booked it.
+        // Here the order row and its redemption row are one fact: a refused
+        // slot rolls the placement back and nothing reaches the provider.
+        // UNIQUE(order_id) + the recorder's idempotent arm keep a step-10
+        // retry single-counted.
+        $creation = AtomicTransaction::run(
+            'checkout_place#' . $sessionRef,
+            function () use ($session, $userId, $subtotal, $discount, $fee, $tax, $total, $orderItems, $couponSnapshot, $couponEvaluation): OrderCreationResult {
+                $creation = $this->placeOrder->place(new PlaceOrderRequest(
+                    $userId,
+                    $session->idempotencyKey,
+                    $session->currency,
+                    $subtotal,
+                    $discount,
+                    $fee,
+                    $tax,
+                    $total,
+                    $orderItems,
+                    $couponSnapshot,
+                ));
+
+                if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
+                    try {
+                        $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
+                    } catch (CouponExhausted $exhausted) {
+                        // MKT-001 (wave 3): the claim re-verified the limits
+                        // INSIDE the placement boundary and a concurrent
+                        // confirm took the last slot — the order rolls back
+                        // with it and the buyer gets the SAME loud
+                        // confirm-time refusal (never a silent price change,
+                        // never an orphan pending_payment order).
+                        throw CouponNoLongerValid::fromClaimExhaustion($exhausted);
+                    }
+                }
+
+                return $creation;
+            },
+        );
 
         // (9) Guarded payment initiation — the PAYMENT idempotency key is
         // the SESSION's initiation key (PAY-001, wave 3): one session =
@@ -328,13 +360,12 @@ final class ConfirmCheckout
             throw PaymentHandoffFailed::fromGatewayFailure($failure);
         }
 
-        // (10) Atomic persist + event (invariant 15) — the coupon
-        // redemption row joins the SAME three-valued-commit boundary
-        // through the idempotent recorder seam (UNIQUE(order_id): a
-        // replayed confirm never double-counts a usage slot).
+        // (10) Atomic persist + event (invariant 15) — the session's
+        // conditional move and CheckoutConfirmed share one boundary (the
+        // coupon claim moved into the placement boundary in step 7/8).
         AtomicTransaction::run(
             'checkout_sessions#' . (int) $session->id,
-            function () use ($session, $creation, $instruction, $couponEvaluation, $sessionRef, $total, $userId): void {
+            function () use ($session, $creation, $instruction, $sessionRef, $total): void {
                 // CHK-001 (wave 3): the conditional transition — a session
                 // raced past 'initiated' by a concurrent writer moves
                 // NOTHING and surfaces the typed transition failure.
@@ -353,19 +384,6 @@ final class ConfirmCheckout
                         'checkout_sessions#' . (string) $session->id,
                         'the session raced past the expected state (conditional update moved 0 rows)',
                     );
-                }
-
-                if ($couponEvaluation !== null && $this->redemptionRecorder !== null) {
-                    try {
-                        $this->redemptionRecorder->record($couponEvaluation, (int) $creation->orderId, $userId);
-                    } catch (CouponExhausted $exhausted) {
-                        // MKT-001 (wave 3): the claim re-verified the limits
-                        // INSIDE this boundary and a concurrent confirm took
-                        // the last slot — the whole boundary rolls back and
-                        // the buyer gets the SAME loud confirm-time refusal
-                        // vocabulary (never a silent price change).
-                        throw CouponNoLongerValid::fromClaimExhaustion($exhausted);
-                    }
                 }
 
                 $this->outbox->append(new CheckoutConfirmed(

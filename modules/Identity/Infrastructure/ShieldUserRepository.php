@@ -122,6 +122,17 @@ final class ShieldUserRepository
     }
 
     /**
+     * Whether the user holds the group — read FRESH from Shield (PM5-REM-01):
+     * the verification GrantCreatorGroup leans on after a swallowed grant.
+     */
+    public function hasGroup(int $userId, string $group): bool
+    {
+        $user = service('auth')->getProvider()->find($userId);
+
+        return $user !== null && $user->inGroup($group);
+    }
+
+    /**
      * @return string|null account email, null when the user does not exist
      */
     public function emailOf(int $userId): ?string

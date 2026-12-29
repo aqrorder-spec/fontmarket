@@ -160,8 +160,20 @@ class Services extends BaseService
      *   - subscribe handlers on service('eventDispatcher'),
      *   - rebind Common\Contracts\* implementations.
      */
+    /** PM5-REM-01: set by the first pass — pre_system (web) OR pre_command (CLI). */
+    private static bool $modulesRegistered = false;
+
     public static function registerModules(): void
     {
+        // Idempotent: pre_system fires once per request, but pre_command
+        // fires for EVERY command the Tasks runner executes in one process —
+        // a second pass would append every module's subscribers twice.
+        if (self::$modulesRegistered) {
+            return;
+        }
+
+        self::$modulesRegistered = true;
+
         $modules = config(Modules::class)->modules ?? [
             'Identity', 'Creator', 'License', 'Catalog', 'Asset', 'Search',
             'Cart', 'Order', 'Checkout', 'Payment', 'Delivery', 'Finance',

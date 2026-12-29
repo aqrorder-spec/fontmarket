@@ -91,3 +91,20 @@ Events::on('pre_system', static function (): void {
         }
     }
 });
+
+/*
+ * --------------------------------------------------------------------
+ * PM5-REM-01 (PM-AUD-05 PM5-NOT-01): module registration on the CLI path.
+ * --------------------------------------------------------------------
+ * pre_system fires in CodeIgniter::run() only — the web entry. Every spark
+ * command (the scheduler's cron lines, the Tasks runner) boots without it,
+ * so the module service registries and domain-event subscribers were never
+ * registered there: the outbox drain, for one, had no subscribers and no
+ * processor. pre_command fires inside CLI\Commands::run() before every
+ * command — the same dual-entry discipline the spark file uses for the two
+ * production guards. registerModules() is idempotent: the Tasks runner
+ * executes many commands in ONE process.
+ */
+Events::on('pre_command', static function (): void {
+    \Config\Services::registerModules();
+});

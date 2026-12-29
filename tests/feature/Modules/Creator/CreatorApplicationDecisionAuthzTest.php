@@ -21,6 +21,7 @@ use Tests\Support\Creator\SpyAuditWriter;
 use Tests\Support\Creator\SpyOutbox;
 use Tests\Support\TestCase;
 use Tests\Support\Creator\CreatorTestDatabase;
+use Tests\Support\Creator\SpyCreatorGroupGranter;
 
 /**
  * CRT-003 decision authorization + decision-history + outbox contract.
@@ -66,7 +67,7 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
 
         $applications   = new CreatorApplicationRepository(new FixedClock());
         $this->submit   = new SubmitApplication($applications, $this->outbox, $this->audit, new FixedClock());
-        $this->decide   = new DecideApplication($applications, $this->outbox, $this->audit, new FixedClock());
+        $this->decide   = new DecideApplication($applications, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter());
     }
 
     public function testOnlyDecidersMayDecide(): void

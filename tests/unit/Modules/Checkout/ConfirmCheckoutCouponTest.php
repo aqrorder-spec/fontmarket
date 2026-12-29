@@ -218,18 +218,22 @@ final class ConfirmCheckoutCouponTest extends TestCase
         ]);
 
         // The claim re-verifies the limits against the LOCKING counts and a
-        // concurrent confirm took the last slot.
-        $this->recorder->refuse = CouponExhausted::globalExhausted();
+        // concurrent confirm took the last slot. The probe row is written
+        // inside the claim — the boundary's rollback must erase it.
+        $this->recorder->refuse     = CouponExhausted::globalExhausted();
+        $this->recorder->probeCode  = 'PM5-PROBE-' . bin2hex(random_bytes(4));
 
         try {
             $this->confirm($promotion)->handle(self::BUYER, $view->sessionRef);
 
             self::fail('A refused claim is a loud confirm-time refusal.');
         } catch (CouponNoLongerValid $refused) {
-            // The order row and the provider session must NOT survive the
-            // refusal: the claim belongs to the placement boundary, not to a
-            // later step that rolls back alone.
-            self::assertSame([], $this->place->requests, 'No order is placed for a coupon that cannot be claimed.');
+            // The claim runs INSIDE the placement boundary (the fake place
+            // seam records the attempt — the real seam's insert rides the
+            // same transaction, which the erased probe row proves), and the
+            // refusal surfaces BEFORE any provider session is opened.
+            self::assertSame(1, $this->recorder->depthAtRecord, 'The claim runs inside an open transaction.');
+            self::assertSame(0, db()->table('coupons')->where('code', $this->recorder->probeCode)->countAllResults(), 'A row written inside the refused boundary is rolled back with the placement.');
             self::assertSame([], $this->payment->requests, 'No provider session is opened for a refused claim.');
             self::assertSame(CheckoutSessionStatus::INITIATED->value, $this->sessions->findByRefAndBuyer($view->sessionRef, self::BUYER)?->statusValue, 'The session stays initiated for a retry without the coupon.');
         }

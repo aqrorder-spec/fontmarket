@@ -73,11 +73,13 @@ final class CreatorApprovalGroupGrantTest extends TestCase
             CreatorServices::decideApplication()->handle($decider, $applicationId, ApplicationStatus::APPROVED, 'welcome');
 
             self::fail('A decision whose privilege grant fails must not commit.');
-        } catch (\Common\Tx\TransactionFailure $failure) {
+        } catch (\RuntimeException $failure) {
+            // TransactionFailure (the production posture: the poisoned boundary
+            // refuses to commit) or the grant's own refusal (exception posture).
             self::assertSame('under_review', $this->applicationStatus($applicationId), 'The application stays undecided.');
             self::assertSame(0, db()->table('creator_profiles')->where('user_id', $applicantId)->countAllResults(), 'No profile link row.');
-            self::assertSame(0, db()->table('outbox_events')->where('event_name', 'creator.application_approved')->countAllResults(), 'No approved event.');
-            self::assertSame(0, db()->table('audit_logs')->where('action', 'creator.application_decided')->countAllResults(), 'No decision audit row.');
+            self::assertSame(0, db()->table('outbox_events')->where('event_name', 'creator.application_approved')->where('aggregate_id', (string) $applicationId)->countAllResults(), 'No approved event for THIS application.');
+            self::assertSame(0, db()->table('audit_logs')->where('action', 'creator.application_decided')->where('target_id', (string) $applicationId)->like('context', '"to":"approved"')->countAllResults(), 'No approval audit row for THIS application.');
             self::assertSame(0, $this->groupRows($applicantId));
         } finally {
             db()->query('DROP TRIGGER IF EXISTS pm5_block_group');

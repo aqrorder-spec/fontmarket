@@ -16,6 +16,7 @@ use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
+use Modules\Creator\Application\Contracts\CreatorGroupGranterInterface;
 use Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface;
 use Modules\Creator\Domain\Entities\CreatorApplication;
 use Modules\Creator\Domain\Enums\ApplicationStatus;
@@ -53,6 +54,7 @@ final class DecideApplication
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly CreatorGroupGranterInterface $groupGranter,
     ) {
     }
 
@@ -119,6 +121,14 @@ final class DecideApplication
                     // Identity link row (creator_profiles) + cross-module event
                     // share the decision transaction (invariant 15).
                     $this->applications->provisionProfile($decided->userId, $decided->displayName);
+
+                    // PM5-REM-01 (PM-AUD-05 PM5-IDN-01): the `creator` group is
+                    // part of the approval — granted HERE, inside the decision's
+                    // transaction, so a failed grant fails the decision. It used
+                    // to ride an outbox subscriber that swallowed the failure while
+                    // the processor marked the row processed (approved without the
+                    // group, never retried).
+                    $this->groupGranter->grant($decided->userId);
 
                     $this->outbox->append(new CreatorApproved(
                         $decided->id ?? 0,

@@ -65,6 +65,7 @@ final class DatabaseProvider
             UserQueryProvider::userQuery(),
             self::emailSender(),
             service('clock'),
+            new OrderRecipientProvider(),
         );
     }
 

@@ -2,7 +2,15 @@
 
 The queue/outbox commands ship with the repository; the scheduler is the
 cron wiring that invokes them. Install these entries as the deploy user's
-crontab (OWNER). CI proves each command's behavior; cron proves cadence.
+crontab (OWNER). CI proves each command's behavior AND that the real
+`spark` entry can find and run it (PM5-REM-01, PM-AUD-05 PM5-NOT-01: the
+commands live in `modules/<M>/Commands/` — the console discovers
+`<psr4-root>/Commands/` only — and `app/Config/Events.php` registers the
+module services on `pre_command`, the same wiring the web path gets from
+`pre_system`; `tests/architecture/SparkCommandDiscoveryTest.php` runs the
+real `spark list` against every entry below, and
+`tests/mysql-concurrency/OutboxDrainSparkSmokeTest.php` drains one staged
+row through the real `php spark outbox:process`); cron proves cadence.
 
 ## Cron entries (OWNER)
 
@@ -46,6 +54,11 @@ Notes:
 
 ## Verifying the wiring (first 24h, OWNER)
 
+0. `php /<path>/spark list | grep -c outbox:process` — answers `1` before
+   the first cron tick; `Command not found` in cron.log means discovery
+   broke (a command moved out of `modules/<M>/Commands/`, or the
+   `pre_command` registration was removed) — fix that first, nothing else
+   in this list will move.
 1. `grep -c outbox writable/logs/cron.log` — grows every minute.
 2. `SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL` —
    oscillates near zero after each run.
