@@ -1627,6 +1627,145 @@ try {
                 ], 0);
             }
         })(),
+        'creator-submit' => (static function () use ($args): void {
+            // PM5-REM-02 (PM-AUD-05 PM5-CRE-01): the REAL SubmitApplication
+            // on THIS process's own MySQL connection — the duplicate-open-
+            // application race lane's driver. Two children submitting for
+            // the same user with NO prior row: the anchor leaves exactly
+            // one row; the loser answers the typed pending refusal.
+            //
+            // startGate: an optional barrier file — both children wait for
+            // it before running the command so their check-then-insert
+            // windows overlap deterministically (without the gate the
+            // children's pre-checks land seconds apart and the race never
+            // materializes).
+            $userId      = (int) ($args['userId'] ?? 0);
+            $displayName = (string) ($args['displayName'] ?? 'Race Foundry');
+            $portfolio   = ($args['portfolioUrl'] ?? null) !== null ? (string) $args['portfolioUrl'] : null;
+            $motivation  = ($args['motivation'] ?? null) !== null ? (string) $args['motivation'] : null;
+
+            $startGate = (string) ($args['startGate'] ?? '');
+            if ($startGate !== '') {
+                $deadline = time() + 30;
+
+                while (! is_file($startGate)) {
+                    if (time() >= $deadline) {
+                        emit(['ok' => false, 'mode' => 'creator-submit', 'error' => 'start gate timeout'], 4);
+                    }
+                    clearstatcache();
+                    usleep(2_000);
+                }
+
+                // Align the two children's arrivals INTO the check-then-
+                // insert window (~ms): both children wake within one 2 ms
+                // poll tick of the gate, then run after the same fixed
+                // delay — the arrival skew stays under the window width.
+                usleep(100_000);
+            }
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            try {
+                $application = \Modules\Creator\Config\Services::submitApplication()
+                    ->handle($actor, $displayName, $portfolio, $motivation);
+
+                emit([
+                    'ok'     => true,
+                    'mode'   => 'creator-submit',
+                    'stored' => true,
+                    'id'     => $application->id,
+                    'status' => $application->status->value,
+                ], 0);
+            } catch (\RuntimeException $pending) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'creator-submit',
+                    'stored'  => false,
+                    'raced'   => true,
+                    'class'   => $pending::class,
+                    'reason'  => $pending->getMessage(),
+                ], 0);
+            }
+        })(),
+        'creator-decide' => (static function () use ($args): void {
+            // PM5-REM-02 (PM-AUD-05 PM5-CRE-02): the REAL DecideApplication
+            // on THIS process's own MySQL connection — the two-decider race
+            // lane's driver. Two children deciding the SAME application:
+            // exactly one decision; the loser answers the typed CAS refusal.
+            //
+            // lockWaitTimeout: an optional SESSION-level
+            // innodb_lock_wait_timeout (the lock-hold lane's probing child
+            // sets 2 s so it dies fast on the held row lock; the server
+            // keeps the CI-default 50 s so the OTHER lanes' legitimate
+            // multi-second holds keep working).
+            $deciderId      = (int) ($args['deciderId'] ?? 0);
+            $applicationId  = (int) ($args['applicationId'] ?? 0);
+            $to             = (string) ($args['to'] ?? 'approve');
+            $note           = (string) ($args['note'] ?? '');
+            $lockWait       = (int) ($args['lockWaitTimeout'] ?? 0);
+
+            if ($lockWait > 0) {
+                db()->query(sprintf('SET SESSION innodb_lock_wait_timeout = %d', $lockWait));
+            }
+
+            $status = match ($to) {
+                'approve' => \Modules\Creator\Domain\Enums\ApplicationStatus::APPROVED,
+                'reject'  => \Modules\Creator\Domain\Enums\ApplicationStatus::REJECTED,
+                default   => \Modules\Creator\Domain\Enums\ApplicationStatus::UNDER_REVIEW,
+            };
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($deciderId);
+
+            try {
+                $decided = \Modules\Creator\Config\Services::decideApplication()
+                    ->handle($actor, $applicationId, $status, $note);
+
+                emit([
+                    'ok'     => true,
+                    'mode'   => 'creator-decide',
+                    'decided' => true,
+                    'to'     => $decided->status->value,
+                ], 0);
+            } catch (\Modules\Creator\Domain\Exceptions\InvalidApplicationState $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'creator-decide',
+                    'decided' => false,
+                    'raced'   => true,
+                    'class'   => $raced::class,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'creator-hold' => (static function () use ($args): void {
+            // PM5-REM-02 (PM-AUD-05 PM5-CRE-02a): hold the application row
+            // lock (the REAL lockForUpdate inside the REAL transaction
+            // boundary), touch the marker, sleep — the InnoDB row lock the
+            // second connection's decision must block on.
+            $applicationId = (int) ($args['applicationId'] ?? 0);
+            $seconds        = (int) ($args['seconds'] ?? 3);
+            $markerPath     = (string) ($args['markerPath'] ?? '');
+
+            \Common\Tx\AtomicTransaction::run(
+                'creator_hold#' . $applicationId,
+                static function () use ($applicationId, $seconds, $markerPath): void {
+                    $locked = \Modules\Creator\Config\Services::creatorApplicationRepository()
+                        ->lockForUpdate($applicationId);
+
+                    if ($locked === null) {
+                        emit(['ok' => false, 'mode' => 'creator-hold', 'error' => 'application not found'], 3);
+                    }
+
+                    if ($markerPath !== '') {
+                        file_put_contents($markerPath, (string) $applicationId);
+                    }
+
+                    sleep($seconds);
+                },
+            );
+
+            emit(['ok' => true, 'mode' => 'creator-hold', 'held' => $seconds], 0);
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {

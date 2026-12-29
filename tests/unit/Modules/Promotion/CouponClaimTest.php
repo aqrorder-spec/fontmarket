@@ -131,6 +131,65 @@ final class CouponClaimTest extends TestCase
         $this->assertCount(1, $this->redemptions->rows);
     }
 
+    // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-PRO-03d): the claim re-validates the
+    // LOCKED row — the coupon can be deactivated or its window closed
+    // between the buyer's evaluation and the claim.
+    // ----------------------------------------------------------------
+
+    public function testTheClaimRefusesACouponDeactivatedAfterEvaluation(): void
+    {
+        // The buyer's confirm-time evaluation read an ACTIVE coupon; an
+        // admin deactivated it before the claim locked the row.
+        $this->coupon = $this->coupons->insert(Coupon::fromRow([
+            'id'                => 0,
+            'code'              => 'DEADCOUPON',
+            'discount_type'     => 'fixed',
+            'discount_value'    => 450,
+            'usage_limit_global' => 10,
+            'usage_limit_per_user' => 10,
+            'min_cart_amount_minor' => null,
+            'eligible_template_ids' => null,
+            'starts_at'         => null,
+            'ends_at'           => null,
+            'is_active'         => 0,
+            'created_at'        => '2026-12-21 12:00:00',
+            'updated_at'        => '2026-12-21 12:00:00',
+        ]));
+
+        $this->expectException(CouponExhausted::class);
+        $this->expectExceptionMessage('inactive');
+
+        $this->recorder()->record($this->evaluation(), 901, 7);
+    }
+
+    public function testTheClaimRefusesACouponWhoseWindowClosedAfterEvaluation(): void
+    {
+        // The coupon's window closed between the evaluation and the claim
+        // (the buyer saw a live coupon; the claim locks a row whose window
+        // already ended).
+        $this->coupon = $this->coupons->insert(Coupon::fromRow([
+            'id'                => 0,
+            'code'              => 'GONEWINDOW',
+            'discount_type'     => 'fixed',
+            'discount_value'    => 450,
+            'usage_limit_global' => 10,
+            'usage_limit_per_user' => 10,
+            'min_cart_amount_minor' => null,
+            'eligible_template_ids' => null,
+            'starts_at'         => '2026-12-20 00:00:00',
+            'ends_at'           => '2026-12-20 23:59:59',
+            'is_active'         => 1,
+            'created_at'        => '2026-12-20 12:00:00',
+            'updated_at'        => '2026-12-20 12:00:00',
+        ]));
+
+        $this->expectException(CouponExhausted::class);
+        $this->expectExceptionMessage('out_of_window');
+
+        $this->recorder()->record($this->evaluation(), 901, 7);
+    }
+
     private function recorder(): RecordCouponRedemption
     {
         return new RecordCouponRedemption($this->redemptions, $this->coupons);

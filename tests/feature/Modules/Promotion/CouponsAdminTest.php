@@ -185,6 +185,147 @@ final class CouponsAdminTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-PRO-04): paged lists, gate before form
+    // parse, honest zeros
+    // ----------------------------------------------------------------
+
+    /**
+     * PM5-PRO-04(c): both admin coupon lists page — a coupon past the
+     * first page stays reachable (the single-page list silently hid
+     * coupons beyond page one).
+     */
+    public function testCouponsPagePastTwentyAreReachable(): void
+    {
+        $this->loginAs('admin');
+
+        // The target is staged FIRST (the OLDEST row — the list orders
+        // id DESC): with the page parameter honored it is ONLY reachable
+        // on page 2; a controller that ignores `page` shows page 1 twice
+        // and the target is unreachable.
+        $pageTwoId = $this->stageCoupon(['code' => 'PAGETWO']);
+
+        for ($i = 1; $i <= 20; $i++) {
+            $this->stageCoupon(['code' => 'FILLER' . str_pad((string) $i, 2, '0', STR_PAD_LEFT)]);
+        }
+
+        $result = $this->get('admin/promotions/coupons', ['page' => '2']);
+
+        $result->assertStatus(200);
+        $result->assertSee('PAGETWO', 'body');
+
+        $row = db()->table('coupons')->where('id', $pageTwoId)->get()->getRowArray();
+        self::assertNotNull($row, 'the staging row exists (page reachability is the assertion, not the row).');
+    }
+
+    public function testTheRedemptionsListPages(): void
+    {
+        $this->loginAs('admin');
+
+        // A dummy coupon keeps the target coupon's id OFF the collision
+        // course with the target order's id (the lane asserts on ids).
+        $this->stageCoupon(['code' => 'DUMMY']);
+        $couponId = $this->stageCoupon(['code' => 'PAGEDLEDGER']);
+        $buyerId  = $this->stageUser();
+
+        // 25 filler orders, then the target order LAST (its id is the
+        // lane's discriminating marker — the dummy coupon keeps the ids
+        // from colliding).
+        $fillerOrderIds = [];
+
+        for ($i = 1; $i <= 25; $i++) {
+            $fillerOrderIds[] = $this->stageOrder($buyerId, $i);
+        }
+
+        $targetOrder = $this->stageOrder($buyerId, 26);
+
+        // ...but the TARGET's redemption row is inserted FIRST (the OLDEST
+        // row — the ledger orders id DESC): with the page parameter honored
+        // it is ONLY reachable on page 2; 25 fillers (REDEMPTION_PAGE_SIZE)
+        // keep it off page 1.
+        db()->table('coupon_redemptions')->insert([
+            'coupon_id'       => $couponId,
+            'order_id'        => $targetOrder,
+            'buyer_id'       => $buyerId,
+            'code_snapshot'  => 'PAGEDLEDGER',
+            'discount_minor' => 450,
+            'coupon_snapshot' => '{"code":"PAGEDLEDGER"}',
+            'created_at'      => '2026-12-21 12:00:00',
+        ]);
+
+        foreach ($fillerOrderIds as $fillerOrderId) {
+            db()->table('coupon_redemptions')->insert([
+                'coupon_id'       => $couponId,
+                'order_id'        => $fillerOrderId,
+                'buyer_id'       => $buyerId,
+                'code_snapshot'  => 'PAGEDLEDGER',
+                'discount_minor' => 450,
+                'coupon_snapshot' => '{"code":"PAGEDLEDGER"}',
+                'created_at'      => '2026-12-21 12:00:00',
+            ]);
+        }
+
+        $result = $this->get("admin/promotions/coupons/{$couponId}/redemptions", ['page' => '2']);
+
+        $result->assertStatus(200);
+        $result->assertSee('#' . $targetOrder);
+    }
+
+    /**
+     * PM5-PRO-04(d): a NON-ADMIN posting a garbage discount_type is
+     * REFUSED (302/403) — never a \ValueError crash (500). Before the fix
+     * readForm() parsed the form BEFORE the permission gate.
+     */
+    public function testAGarbageDiscountTypeFromANonAdminIsRefusedNotCrashed(): void
+    {
+        $this->loginAs('buyer');
+
+        try {
+            $result = $this->post('admin/promotions/coupons', $this->withCsrf([
+                'code'           => 'GARBAGE',
+                'discount_type'  => 'garbage',
+                'discount_value' => 15,
+            ]));
+
+            $status = $result->response()->getStatusCode();
+
+            self::assertContains(
+                $status,
+                [302, 403],
+                sprintf('PM5-PRO-04(d): a non-admin is refused (302/403), never a crash — observed %d.', $status),
+            );
+        } catch (\ValueError $crash) {
+            self::fail('PM5-PRO-04(d): a garbage discount_type from a non-admin must be REFUSED, never a \ValueError 500: ' . $crash->getMessage());
+        }
+
+        self::assertSame(0, db()->table('coupons')->where('code', 'GARBAGE')->countAllResults(), 'no row lands for the refused create.');
+    }
+
+    /**
+     * PM5-PRO-04(e): `0` is an honest error, never "unlimited" — before
+     * the fix nullablePostInt() erased 0 to null (an admin's typo silently
+     * created an UNLIMITED coupon).
+     */
+    public function testAZeroUsageLimitIsAnErrorNotUnlimited(): void
+    {
+        $this->loginAs('admin');
+
+        $result = $this->post('admin/promotions/coupons', $this->withCsrf([
+            'code'              => 'ZEROFLAGS',
+            'discount_type'     => 'percentage',
+            'discount_value'    => 15,
+            'usage_limit_global' => '0',
+        ]));
+
+        $result->assertStatus(302);
+
+        self::assertSame(
+            0,
+            db()->table('coupons')->where('code', 'ZEROFLAGS')->countAllResults(),
+            'PM5-PRO-04(e): a zero usage limit never persists a row — the entity floor refuses it as a form error.',
+        );
+    }
+
+    // ----------------------------------------------------------------
     // Staging helpers
     // ----------------------------------------------------------------
 
@@ -236,10 +377,10 @@ final class CouponsAdminTest extends TestCase
         return (int) $users->getInsertID();
     }
 
-    private function stageOrder(int $buyerId): int
+    private function stageOrder(int $buyerId, int $sequence = 1): int
     {
         db()->table('orders')->insert([
-            'order_number'    => 'FM-CouponStage0001',
+            'order_number'    => 'FM-CouponStage' . str_pad((string) $sequence, 4, '0', STR_PAD_LEFT),
             'buyer_id'        => $buyerId,
             'status'          => 'paid',
             'currency'        => 'USD',
@@ -248,7 +389,7 @@ final class CouponsAdminTest extends TestCase
             'fee_minor'       => 0,
             'tax_minor'       => 0,
             'total_minor'     => 4050,
-            'idempotency_key' => 'coupon-stage-key',
+            'idempotency_key' => 'coupon-stage-key-' . $sequence,
             'placed_at'       => '2026-12-21 12:00:00',
             'paid_at'         => '2026-12-21 12:05:00',
             'created_at'      => '2026-12-21 12:00:00',

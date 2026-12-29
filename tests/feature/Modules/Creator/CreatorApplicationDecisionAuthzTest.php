@@ -10,6 +10,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Permissions;
 use Modules\Creator\Application\DecideApplication;
 use Modules\Creator\Application\SubmitApplication;
+use Modules\Creator\Domain\Entities\CreatorApplication;
 use Modules\Creator\Domain\Enums\ApplicationStatus;
 use Modules\Creator\Domain\Events\CreatorApproved;
 use Modules\Creator\Domain\Events\CreatorApplicationSubmitted;
@@ -216,13 +217,82 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
     // CRT-001 (wave 3): the decision race — the conditional write
     // ----------------------------------------------------------------
 
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-CRE-02a): the repository's CAS refusal arm
+     * — update() answers FALSE after a real lockForUpdate (the row moved
+     * under the lock between the canonical read and the conditional
+     * write): the command fails LOUD (InvalidApplicationState) and writes
+     * NOTHING (no history, no outbox, no audit, no profile).
+     */
+    public function testACompareAndSetMissWritesNothing(): void
+    {
+        $application = $this->submit->handle($this->applicant(), 'Ghost Foundry');
+
+        $holding = new HoldingCreatorApplicationRepository(new CreatorApplicationRepository(new FixedClock()));
+        $holding->answerUpdateWithFalse = true;
+        $holding->applicationId = (int) $application->id;
+
+        $decide = new DecideApplication($holding, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter());
+
+        try {
+            $decide->handle($this->moderator(), (int) $application->id, ApplicationStatus::UNDER_REVIEW);
+            self::fail('The CAS-miss decision must surface the typed failure.');
+        } catch (InvalidApplicationState $failure) {
+            self::assertStringContainsString('raced past the expected state', $failure->getMessage());
+        }
+
+        // NOTHING landed: the CAS refusal writes no row on any seam.
+        self::assertSame(['creator.application_submitted'], array_map(
+            static fn ($event): string => $event->eventName(),
+            $this->outbox->events,
+        ), 'the outbox still carries ONLY the submission event.');
+        self::assertNotContains('creator.application_decided', $this->audit->actions());
+        self::assertSame(0, db()->table('creator_profiles')->countAllResults());
+        self::assertSame('submitted', db()->table('creator_applications')->where('id', $application->id)->get()->getRowArray()['status']);
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-CRE-01): the duplicate-application shape is
+     * refused AS PENDING — the racing duplicate insert (classified through
+     * UniqueKeyViolation on creator_applications, verified by the re-read)
+     * answers the SAME pending refusal the check-then-insert window speaks,
+     * never a raw database error.
+     */
+    public function testADuplicateApplicationShapeIsRefusedAsPending(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('already pending');
+
+        $duplicateInserting = new DuplicateInsertCreatorApplicationRepository(new CreatorApplicationRepository(new FixedClock()));
+        $duplicateInserting->pendingRow = $this->applications->insert(new \Modules\Creator\Domain\Entities\CreatorApplication(
+            id: null,
+            userId: self::APPLICANT,
+            displayName: 'Ghost Foundry',
+            portfolioUrl: null,
+            motivation: null,
+            status: ApplicationStatus::SUBMITTED,
+            submittedAt: '2026-12-18 10:00:00',
+            decidedBy: null,
+            decidedAt: null,
+            decisionNote: null,
+            createdAt: null,
+            updatedAt: null,
+        ));
+
+        $submit = new SubmitApplication($duplicateInserting, $this->outbox, $this->audit, new FixedClock());
+
+        $submit->handle($this->applicant(), 'Ghost Foundry');
+    }
+
     public function testADecisionRacingAParallelDecisionFailsLoudAndWritesNothing(): void
     {
         $application = $this->submit->handle($this->applicant(), 'Ghost Foundry');
 
         // A parallel moderator's decision commits BETWEEN this command's
         // scan and its conditional write: the canonical state is already
-        // 'under_review'.
+        // 'under_review'. (The decision's row-level write discipline — the
+        // parallel decision itself is observable on the real engine by
+        // CreatorDecisionRaceMySqlTest.)
         db()->table('creator_applications')->where('id', $application->id)->update([
             'status'     => 'under_review',
             'decided_by' => self::BYSTANDER,
@@ -254,5 +324,138 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
             static fn ($event): string => $event->eventName(),
             $this->outbox->events,
         ));
+    }
+}
+
+/**
+ * PM5-REM-02 (PM5-CRE-02a) lane double: WRAPS the real repository (final —
+ * the 530febb lesson) whose conditional update() answers FALSE (the
+ * CAS-miss arm — the row raced past the expected state between the
+ * locked read and the write).
+ */
+final class HoldingCreatorApplicationRepository implements \Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface
+{
+    public bool $answerUpdateWithFalse = false;
+
+    public ?int $applicationId = null;
+
+    public function __construct(private readonly CreatorApplicationRepository $inner)
+    {
+    }
+
+    public function insert(CreatorApplication $application): CreatorApplication
+    {
+        return $this->inner->insert($application);
+    }
+
+    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool
+    {
+        if ($this->answerUpdateWithFalse && $application->id === $this->applicationId) {
+            return false;
+        }
+
+        return $this->inner->update($application, $expectedStatus);
+    }
+
+    public function lockForUpdate(int $applicationId): ?CreatorApplication
+    {
+        return $this->inner->lockForUpdate($applicationId);
+    }
+
+    public function findById(int $id): ?CreatorApplication
+    {
+        return $this->inner->findById($id);
+    }
+
+    public function findLatestByUserId(int $userId): ?CreatorApplication
+    {
+        return $this->inner->findLatestByUserId($userId);
+    }
+
+    public function listPending(\Common\Pagination\PageRequest $page): \Common\Pagination\PageResult
+    {
+        return $this->inner->listPending($page);
+    }
+
+    public function existsApprovedForUser(int $userId): bool
+    {
+        return $this->inner->existsApprovedForUser($userId);
+    }
+
+    public function provisionProfile(int $userId, string $displayName): void
+    {
+        $this->inner->provisionProfile($userId, $displayName);
+    }
+}
+
+/**
+ * PM5-REM-02 (PM5-CRE-01) lane double: WRAPS the real repository (final —
+ * the 530febb lesson) with the losing writer's interleaving — the pre-check
+ * reads the STALE null (no open application yet), the insert dies with the
+ * duplicate-key shape UniqueKeyViolation recognises on creator_applications
+ * (the racing writer committed first), and the command's re-read finds the
+ * pending row.
+ */
+final class DuplicateInsertCreatorApplicationRepository implements \Modules\Creator\Domain\Contracts\CreatorApplicationRepositoryInterface
+{
+    /** The pending row the racing writer committed (staged in the real store). */
+    public ?CreatorApplication $pendingRow = null;
+
+    private int $reads = 0;
+
+    public function __construct(private readonly CreatorApplicationRepository $inner)
+    {
+    }
+
+    public function insert(CreatorApplication $application): CreatorApplication
+    {
+        // The racing writer's row is already committed: the anchor fires.
+        throw new \CodeIgniter\Database\Exceptions\DatabaseException(
+            'UNIQUE constraint failed: db_creator_applications.open_user_id',
+        );
+    }
+
+    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool
+    {
+        return $this->inner->update($application, $expectedStatus);
+    }
+
+    public function lockForUpdate(int $applicationId): ?CreatorApplication
+    {
+        return $this->inner->lockForUpdate($applicationId);
+    }
+
+    public function findById(int $id): ?CreatorApplication
+    {
+        return $this->inner->findById($id);
+    }
+
+    public function findLatestByUserId(int $userId): ?CreatorApplication
+    {
+        ++$this->reads;
+
+        // First read (the command's pre-check): the STALE pre-race null.
+        if ($this->reads === 1) {
+            return null;
+        }
+
+        // Later reads (the verify re-read after the duplicate catch): the
+        // committed pending row.
+        return $this->pendingRow;
+    }
+
+    public function listPending(\Common\Pagination\PageRequest $page): \Common\Pagination\PageResult
+    {
+        return $this->inner->listPending($page);
+    }
+
+    public function existsApprovedForUser(int $userId): bool
+    {
+        return $this->inner->existsApprovedForUser($userId);
+    }
+
+    public function provisionProfile(int $userId, string $displayName): void
+    {
+        $this->inner->provisionProfile($userId, $displayName);
     }
 }

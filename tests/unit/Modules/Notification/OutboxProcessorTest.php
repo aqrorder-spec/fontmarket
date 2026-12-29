@@ -234,4 +234,143 @@ final class OutboxProcessorTest extends TestCase
             new DateTimeImmutable('2026-12-18 12:05:00'),
         ));
     }
+
+    // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-NOT-02b): the processor fences its
+    // terminal writes with its own lease
+    // ----------------------------------------------------------------
+
+    public function testAStaleDrainsTerminalWritesAreFencedOut(): void
+    {
+        $id = $this->appendRow('order.created', ['order_id' => 1]);
+
+        // Drain A claims the row under lease L1...
+        $l1 = new DateTimeImmutable('2026-12-18 12:00:00');
+        $this->assertTrue($this->events->claim($id, $l1, $l1->modify('+300 seconds')));
+
+        // ...the drain runs slower than its 300 s lease; the lease elapses;
+        // drain B re-claims the row under L2.
+        $l2Now = new DateTimeImmutable('2026-12-18 12:06:00');
+        $l2    = $l2Now->modify('+300 seconds');
+        $this->assertTrue($this->events->claim($id, $l2Now, $l2));
+
+        // Drain A (stale) reaches its terminal write with its EXPIRED lease:
+        // the fenced write must move NOTHING — the row belongs to drain B.
+        $this->assertFalse($this->events->markProcessed($id, $l1->modify('+300 seconds')));
+
+        $row = $this->events->findById($id);
+
+        $this->assertNotNull($row);
+        $this->assertSame(OutboxStatus::Processing, $row->status, 'the stale drain fenced out — the row still processing under the NEW lease.');
+        $this->assertSame($l2->format('Y-m-d H:i:s'), $row->nextAttemptAt);
+
+        // The stale reschedule is fenced out identically (it must not
+        // resurrect the row to pending under drain B's claim).
+        $this->assertFalse($this->events->reschedule(
+            $id,
+            1,
+            new DateTimeImmutable('2026-12-18 12:00:30'),
+            'stale drain attempted a reschedule',
+            $l1->modify('+300 seconds'),
+        ));
+
+        $row = $this->events->findById($id);
+
+        $this->assertNotNull($row);
+        $this->assertSame(OutboxStatus::Processing, $row->status);
+        $this->assertSame(0, $row->attempts, 'the stale reschedule moved nothing — no attempts change under a fenced-out lease.');
+    }
+
+    public function testAMarkProcessedFailureAbortsTheDrainLoudly(): void
+    {
+        $this->dispatcher->subscribe('order.created', static function (): void {
+            // The dispatch SUCCEEDED — only the terminal write fails.
+        });
+
+        $events = new MarkProcessedThrowingRepository();
+
+        $id = $events->insert(new OutboxEvent(
+            id: null,
+            eventId: 'OE-pm5n02-fence',
+            eventName: 'order.created',
+            aggregateId: '1001',
+            occurredAt: '2026-12-18 12:00:00',
+            sourceModule: 'order',
+            schemaVersion: 1,
+            payload: ['order_id' => 1],
+            status: OutboxStatus::Pending,
+            attempts: 0,
+        ));
+
+        $processor = new OutboxProcessor($events, $this->dispatcher, new FixedClock());
+
+        try {
+            $processor->process(10);
+            self::fail('A failing terminal write must abort the drain loudly.');
+        } catch (RuntimeException $failure) {
+            self::assertSame('markProcessed exploded', $failure->getMessage());
+        }
+
+        $row = $events->findById($id);
+
+        self::assertNotNull($row);
+        self::assertSame(0, $row->attempts, 'handleFailure never ran — a terminal-write failure is NOT a delivery failure; the row recovers by its lease.');
+        self::assertNotSame(OutboxStatus::Failed, $row->status);
+    }
+}
+
+/**
+ * PM5-REM-02 lane double: WRAPS the shared in-memory repository (the fake
+ * is final — the 530febb lesson); the terminal write markProcessed dies
+ * (a DB failure at the commit boundary), AFTER the dispatch already
+ * succeeded.
+ */
+final class MarkProcessedThrowingRepository implements \Modules\Notification\Domain\Contracts\OutboxEventRepositoryInterface
+{
+    /** @var array<int, array<string, mixed>> */
+    public array $rows = [];
+
+    private int $sequence = 0;
+
+    private InMemoryOutboxEventRepository $inner;
+
+    public function __construct()
+    {
+        $this->inner = new InMemoryOutboxEventRepository();
+    }
+
+    public function insert(OutboxEvent $event): int
+    {
+        return $this->inner->insert($event);
+    }
+
+    public function findById(int $id): ?OutboxEvent
+    {
+        return $this->inner->findById($id);
+    }
+
+    public function findDue(int $limit, DateTimeImmutable $now): array
+    {
+        return $this->inner->findDue($limit, $now);
+    }
+
+    public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
+    {
+        return $this->inner->claim($id, $now, $leaseUntil);
+    }
+
+    public function markProcessed(int $id): void
+    {
+        throw new RuntimeException('markProcessed exploded');
+    }
+
+    public function markFailed(int $id, int $attempts, string $lastError): void
+    {
+        $this->inner->markFailed($id, $attempts, $lastError);
+    }
+
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    {
+        $this->inner->reschedule($id, $attempts, $nextAttemptAt, $lastError);
+    }
 }

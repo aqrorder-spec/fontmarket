@@ -250,6 +250,15 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             // identity rows, child-first before users (FK users.id).
             'identity_tokens',
             'auth_identities',
+            // PM5-REM-02 lanes (2026-12-29): the outbox redelivery lane's
+            // email attempts BEFORE outbox_events (FK outbox_event_id
+            // RESTRICT), and the Creator pair's tables BEFORE users (FK
+            // user_id RESTRICT — the submit/decision race lanes). Same
+            // lesson class as F-06 above: every table a lane writes joins
+            // the teardown child-first.
+            'notification_attempts',
+            'creator_profiles',
+            'creator_applications',
             'outbox_events',
             'order_status_histories',
             // PM2-REM-01 lanes (2026-12-28): the fulfillment lanes' tables,

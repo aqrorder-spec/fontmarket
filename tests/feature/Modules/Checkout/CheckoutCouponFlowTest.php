@@ -168,6 +168,36 @@ final class CheckoutCouponFlowTest extends TestCase
         self::assertSame('4500', (string) $row['total_minor']);
     }
 
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-04a): the refusal the BUYER sees names
+     * NO machine reason — one buyer-safe message for every refusal cause
+     * (the reason is the enumeration oracle; it rides the LOG line only).
+     */
+    public function testARefusedCouponNamesNoReasonToTheBuyer(): void
+    {
+        $this->loginBuyer();
+
+        $result = $this->post(
+            'checkout/sessions/' . self::SESSION_REF . '/coupon',
+            $this->withCsrf(['coupon_code' => 'GHOST']),
+        );
+
+        $result->assertStatus(302);
+        $result->assertRedirect();
+
+        self::assertSame(
+            'This coupon code is not valid.',
+            $_SESSION['error'] ?? null,
+            'PM5-PRO-04(a): the flash never carries the machine reason (not_found/expired/...) — the buyer sees ONE buyer-safe message.',
+        );
+
+        $row = $this->sessionRow();
+
+        self::assertNull($row['coupon_code']);
+        self::assertSame('0', (string) $row['discount_minor']);
+        self::assertSame('4500', (string) $row['total_minor'], 'the session stays untouched by the refusal.');
+    }
+
     public function testBuyerRemovesTheAppliedCoupon(): void
     {
         $this->loginBuyer();

@@ -49,6 +49,34 @@ final class CouponClaimMySqlTest extends MysqlConcurrencyTestCase
         self::assertSame(1, $this->countRows('coupon_redemptions', ['order_id' => $orderIds[0]]));
     }
 
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-03d) on the REAL driver: the coupon is
+     * deactivated between the buyer's evaluation and the claim — the claim
+     * re-validates the LOCKED row and refuses typed (CouponExhausted
+     * 'inactive'), no ledger row. Before the fix the claim only re-checked
+     * null + the two usage limits, so a deactivated coupon's slot was
+     * still spent.
+     */
+    public function testACouponDeactivatedBetweenEvaluationAndClaimIsRefusedOnTheLockedRow(): void
+    {
+        $this->assertDriverIsMysql();
+
+        [$couponId, $orderIds, $buyerId] = $this->stage(orders: 1);
+
+        // The deactivation lands between evaluation and claim (the state
+        // the locked row must re-validate).
+        db()->table('coupons')->where('id', $couponId)->update(['is_active' => 0, 'updated_at' => date('Y-m-d H:i:s')]);
+
+        try {
+            $this->claim($couponId, $orderIds[0], $buyerId);
+            self::fail('The claim must refuse a coupon deactivated before the claim.');
+        } catch (\Modules\Promotion\Domain\Exceptions\CouponExhausted $refused) {
+            self::assertStringContainsString('inactive', $refused->getMessage());
+        }
+
+        self::assertSame(0, $this->countRows('coupon_redemptions', ['coupon_id' => $couponId]), 'no ledger row lands for the refused claim.');
+    }
+
     public function testTwoRacingClaimsForTheLastSlotLandOneRowAndTheLoserIsTyped(): void
     {
         $this->assertDriverIsMysql();

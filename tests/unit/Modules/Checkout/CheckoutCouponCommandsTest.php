@@ -17,6 +17,7 @@ use Modules\Checkout\Domain\Entities\CheckoutSession;
 use Modules\Checkout\Domain\Exceptions\CheckoutSessionNotFound;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
+use RuntimeException;
 use Tests\Support\Checkout\FakePaymentStatusQuery;
 use Tests\Support\Checkout\FixedClock;
 use Tests\Support\Checkout\InMemoryCheckoutSessionRepository;
@@ -147,6 +148,40 @@ final class CheckoutCouponCommandsTest extends TestCase
             ->handle(self::BUYER, $sessionRef, 'SAVE10');
     }
 
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-PRO-04f): the coupon write runs under ONE
+     * AtomicTransaction boundary — a repository write that fails mid-flight
+     * leaves the session WHOLE (no partial coupon column landed).
+     */
+    public function testAFailedCouponWriteLeavesTheSessionWhole(): void
+    {
+        $sessionRef = $this->initiate()->sessionRef;
+
+        $sessions = new FailingWriteSessionRepository($this->sessions);
+
+        $command = new ApplyCouponToCheckout(
+            $sessions,
+            $this->promotion(450),
+            Authorizer::forActor($this->actorContext(self::BUYER, ['buyer'], [Permissions::CHECKOUT_EXECUTE])),
+            new CheckoutSessionQuery($sessions, static fn (int $orderId): ?object => null),
+        );
+
+        try {
+            $command->handle(self::BUYER, $sessionRef, 'SAVE10');
+            self::fail('The failed session write must propagate.');
+        } catch (RuntimeException $failure) {
+            self::assertSame('updateCoupon exploded (boundary lane)', $failure->getMessage());
+        }
+
+        // The session carries no coupon: the write never landed.
+        $stored = $this->sessions->find(1);
+
+        self::assertInstanceOf(CheckoutSession::class, $stored);
+        self::assertNull($stored->couponCode);
+        self::assertSame(0, $stored->discountMinor);
+        self::assertSame(4500, $stored->totalMinor);
+    }
+
     // ----------------------------------------------------------------
     // Remove lane
     // ----------------------------------------------------------------
@@ -224,5 +259,72 @@ final class CheckoutCouponCommandsTest extends TestCase
         ];
 
         return new FakeCartPromotion($verdicts, $refusal);
+    }
+}
+
+/**
+ * PM5-REM-02 boundary lane double: WRAPS the shared in-memory repository
+ * (the fake is final — the 530febb lesson); every read delegates, the
+ * coupon WRITE dies (the mid-flight repository failure the
+ * AtomicTransaction discipline must survive untouched).
+ */
+final class FailingWriteSessionRepository implements \Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface
+{
+    public function __construct(private readonly InMemoryCheckoutSessionRepository $inner)
+    {
+    }
+
+    public function find(int $sessionId): ?CheckoutSession
+    {
+        return $this->inner->find($sessionId);
+    }
+
+    public function findByRefAndBuyer(string $sessionRef, int $buyerId): ?CheckoutSession
+    {
+        return $this->inner->findByRefAndBuyer($sessionRef, $buyerId);
+    }
+
+    public function findByIdempotencyKey(string $idempotencyKey): ?CheckoutSession
+    {
+        return $this->inner->findByIdempotencyKey($idempotencyKey);
+    }
+
+    public function insert(CheckoutSession $session): CheckoutSession
+    {
+        return $this->inner->insert($session);
+    }
+
+    public function updateStatus(
+        int $sessionId,
+        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $expectedFrom,
+        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $to,
+        ?int $orderId = null,
+        ?string $paymentAttemptRef = null,
+    ): bool {
+        return $this->inner->updateStatus($sessionId, $expectedFrom, $to, $orderId, $paymentAttemptRef);
+    }
+
+    public function updateCoupon(
+        int $sessionId,
+        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $expectedFrom,
+        string $couponCode,
+        int $discountMinor,
+        int $totalMinor,
+    ): bool {
+        throw new RuntimeException('updateCoupon exploded (boundary lane)');
+    }
+
+    public function clearCoupon(
+        int $sessionId,
+        \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $expectedFrom,
+        int $discountMinor,
+        int $totalMinor,
+    ): bool {
+        return $this->inner->clearCoupon($sessionId, $expectedFrom, $discountMinor, $totalMinor);
+    }
+
+    public function listExpired(\DateTimeImmutable $now, int $limit): array
+    {
+        return $this->inner->listExpired($now, $limit);
     }
 }

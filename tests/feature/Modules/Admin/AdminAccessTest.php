@@ -124,4 +124,74 @@ final class AdminAccessTest extends TestCase
         self::assertTrue($authorizer->can(Permissions::ADMIN_AUDIT_READ), 'Audit viewer access.');
         self::assertFalse($authorizer->can(Permissions::ADMIN_USERS_MANAGE), 'Users monitor still denied.');
     }
+
+    // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-ADM-03): a logged-in buyer on the three
+    // admin routes is denied with 403 SEMANTICS. The feature harness
+    // rethrows what production renders, so the caught denial must carry
+    // the HTTPExceptionInterface + code 403; if the harness ever renders
+    // instead, the lane accepts a 403 response — never a 500, never
+    // anything else.
+    // ----------------------------------------------------------------
+
+    /**
+     * @dataProvider provideAdminRoutes
+     */
+    public function testABuyerOnTheAdminRoutesIsDeniedWith403Semantics(string $route): void
+    {
+        $this->loginBuyer();
+
+        try {
+            $result = $this->get($route);
+
+            $status = $result->response()->getStatusCode();
+
+            self::assertSame(
+                403,
+                $status,
+                sprintf('PM5-ADM-03: the rendered denial is a 403 (observed %d on %s).', $status, $route),
+            );
+        } catch (AuthorizationDeniedException $denied) {
+            // The harness rethrows what production renders.
+            self::assertInstanceOf(
+                \CodeIgniter\Exceptions\HTTPExceptionInterface::class,
+                $denied,
+                'PM5-ADM-03: the uncaught denial carries HTTP semantics by construction.',
+            );
+            self::assertSame(403, $denied->getCode(), 'PM5-ADM-03: the uncaught denial renders 403 — never a 500.');
+        }
+    }
+
+    /**
+     * @return list<list<string>>
+     */
+    public static function provideAdminRoutes(): array
+    {
+        return [
+            ['admin'],
+            ['admin/audit'],
+            ['admin/users'],
+        ];
+    }
+
+    private function loginBuyer(): void
+    {
+        helper('auth');
+
+        $users  = model(\CodeIgniter\Shield\Models\UserModel::class);
+        $suffix = bin2hex(random_bytes(4));
+
+        $user = new \CodeIgniter\Shield\Entities\User();
+        $user->fill([
+            'username' => 'admin_route_buyer_' . $suffix,
+            'email'    => 'admin_route_buyer_' . $suffix . '@example.test',
+            'password' => 'Secret1234!',
+        ]);
+        $users->save($user);
+
+        $user = $users->findById($users->getInsertID());
+        $user->addGroup('buyer');
+
+        $this->loginShieldUser($user);
+    }
 }

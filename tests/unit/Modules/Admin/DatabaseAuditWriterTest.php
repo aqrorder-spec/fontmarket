@@ -117,6 +117,60 @@ final class DatabaseAuditWriterTest extends TestCase
         self::assertStringStartsWith('{"blob":"aaa', $entry->contextJson, 'Truncation keeps the prefix.');
     }
 
+    // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-ADM-02): the oversized truncation stays
+    // DECODABLE JSON on a character boundary — MySQL strict mode then
+    // accepts the row.
+    // ----------------------------------------------------------------
+
+    public function testAContextAtTheByteBudgetIsStoredWhole(): void
+    {
+        // A serialized context of EXACTLY the budget: `{"note":"aaa..."}` =
+        // 9 + N + 2 bytes — N = MAX_CONTEXT_BYTES - 11 lands on 4096 exactly.
+        $fill    = AdminRules::MAX_CONTEXT_BYTES - 11;
+        $context = ['note' => str_repeat('a', $fill)];
+
+        self::assertSame(AdminRules::MAX_CONTEXT_BYTES, strlen((string) json_encode($context)));
+
+        $this->writer($this->actorContext())->record('catalog.product_published', 'product', 42, $context);
+
+        $entry = $this->soleEntry();
+
+        self::assertNotNull($entry->contextJson);
+        self::assertSame(AdminRules::MAX_CONTEXT_BYTES, strlen($entry->contextJson), 'A context at exactly the budget is stored whole.');
+        self::assertIsArray(json_decode($entry->contextJson, true), 'stored verbatim as decodable JSON — no marker.');
+        self::assertSame($context['note'], json_decode($entry->contextJson, true)['note']);
+    }
+
+    public function testAnOversizedContextIsTruncatedOnACharacterBoundaryAsDecodableJson(): void
+    {
+        // The serialized JSON exceeds the budget AND a multibyte character
+        // (é = 2 bytes) straddles byte 4096: the stored value must be
+        // decodable JSON with the truncation marker, on a CHARACTER
+        // boundary (never a split multibyte char — MySQL strict mode
+        // rejects those rows with `Incorrect string value`).
+        $json = json_encode(['note' => str_repeat('é', 2100)], JSON_UNESCAPED_UNICODE);
+
+        self::assertGreaterThan(AdminRules::MAX_CONTEXT_BYTES, strlen($json));
+
+        $this->writer($this->actorContext())->record('catalog.product_published', 'product', 42, ['note' => str_repeat('é', 2100)]);
+
+        $entry = $this->soleEntry();
+
+        self::assertNotNull($entry->contextJson);
+        self::assertLessThanOrEqual(AdminRules::MAX_CONTEXT_BYTES, strlen($entry->contextJson), 'the envelope fits the byte budget.');
+
+        // Decodable JSON with the truncation marker.
+        $decoded = json_decode($entry->contextJson, true);
+        self::assertIsArray($decoded, 'the truncated context is decodable JSON, not a raw prefix.');
+        self::assertTrue($decoded['_truncated'] === true);
+        self::assertArrayHasKey('preview', $decoded);
+
+        // The preview itself is valid UTF-8 ending on a character boundary.
+        self::assertTrue(mb_check_encoding((string) $decoded['preview'], 'UTF-8'), 'the preview never splits a multibyte character.');
+        self::assertTrue(mb_check_encoding($entry->contextJson, 'UTF-8'), 'the whole stored context is valid UTF-8.');
+    }
+
     public function testActorContextIsCapturedFromTheCurrentActor(): void
     {
         $actor = $this->actorContext(7, ['admin', 'buyer'], [], 'req_test');

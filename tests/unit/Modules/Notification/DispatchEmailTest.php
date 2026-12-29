@@ -8,8 +8,10 @@ use Common\Events\DomainEvent;
 use DateTimeImmutable;
 use Modules\Notification\Application\Commands\DispatchEmailNotification;
 use Modules\Notification\Application\ReplayedDomainEvent;
+use Modules\Notification\Domain\Entities\NotificationAttempt;
 use Modules\Notification\Domain\Entities\NotificationTemplate;
 use Modules\Notification\Domain\Enums\AttemptStatus;
+use Modules\Notification\Domain\Exceptions\EmailTransportFailed;
 use RuntimeException;
 use Tests\Support\Notification\FakeUserQuery;
 use Tests\Support\Notification\FixedClock;
@@ -200,6 +202,63 @@ final class DispatchEmailTest extends TestCase
 
         $this->assertCount(0, $email->sent);
         $this->assertCount(0, $this->attempts->listForOutboxEvent(0));
+    }
+
+    // ----------------------------------------------------------------
+    // PM5-REM-02 (PM-AUD-05 PM5-NOT-02): the email subscriber is an
+    // idempotent consumer — a prior `sent` attempt for the outbox row
+    // dedupes the send; a transport failure reaches the processor's
+    // budget as the TYPED EmailTransportFailed.
+    // ----------------------------------------------------------------
+
+    public function testARedeliveredRowWithASentAttemptSendsNothing(): void
+    {
+        // The outbox row was already drained once and the email SENT — the
+        // at-least-once drain redelivers (a lease overrun / crash recovery
+        // re-scan) and the subscriber must NOT send again.
+        $this->attempts->insert(new NotificationAttempt(
+            id: null,
+            outboxEventId: 5,
+            recipient: 'buyer42@example.test',
+            status: AttemptStatus::Sent,
+            templateKey: 'email.payment_confirmation',
+            channel: 'email',
+            providerStatus: null,
+            error: null,
+            createdAt: '2026-12-18 12:00:00',
+        ));
+
+        $email = new SpyEmail();
+
+        $this->handler($email)->handle($this->replayed('payment.succeeded', ['buyer_id' => 42]));
+
+        $this->assertCount(0, $email->sent, 'A redelivered row with a prior sent attempt sends NOTHING.');
+        $this->assertCount(1, $this->attempts->listForOutboxEvent(5), 'The dedupe records no new attempt row.');
+    }
+
+    public function testATransportFailureRecordsTheAttemptAndThrowsTyped(): void
+    {
+        $email       = new SpyEmail();
+        $email->exception = new RuntimeException('SMTP connection refused');
+
+        $handler = $this->handler($email);
+
+        try {
+            $handler->handle($this->replayed('finance.payout_requested', ['creator_id' => 7]));
+            self::fail('The transport failure must reach the drain as the typed EmailTransportFailed.');
+        } catch (EmailTransportFailed $typed) {
+            self::assertSame(5, $typed->outboxEventId);
+            self::assertSame('SMTP connection refused', $typed->getMessage());
+            self::assertSame($email->exception, $typed->getPrevious(), 'The transport cause rides the typed failure.');
+        }
+
+        // The failure is still RECORDED as an attempt row (the operator's
+        // delivery log) before the typed rethrow.
+        $attempt = $this->lastAttempt();
+
+        $this->assertNotNull($attempt);
+        $this->assertSame(AttemptStatus::Failed, $attempt->status);
+        $this->assertSame('SMTP connection refused', $attempt->error);
     }
 
     // --------------------------------------------------------------------
