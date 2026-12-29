@@ -34,4 +34,22 @@ final class InMemoryAttemptRepository implements NotificationAttemptRepositoryIn
             static fn (NotificationAttempt $attempt): bool => $attempt->outboxEventId === $outboxEventId,
         ));
     }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-NOT-02a): the dedupe gate's in-memory
+     * mirror.
+     */
+    public function hasSent(int $outboxEventId): bool
+    {
+        foreach ($this->attempts as $attempt) {
+            if ($attempt->outboxEventId === $outboxEventId
+                && $attempt->channel === 'email'
+                && $attempt->status === \Modules\Notification\Domain\Enums\AttemptStatus::Sent
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -6,6 +6,7 @@ namespace Modules\Notification\Application;
 
 use Common\Events\EventDispatcher;
 use Common\Time\Clock;
+use DateTimeImmutable;
 use Modules\Notification\Config\NotificationRules;
 use Modules\Notification\Domain\Contracts\OutboxEventRepositoryInterface;
 use Throwable;
@@ -14,16 +15,26 @@ use Throwable;
  * Outbox drain processor (ADR-0011; PRD §6.13, invariant 15).
  *
  * `process()` is the body of `spark outbox:process` (scheduled everyMinute
- * in Config\Tasks): it selects due rows, replays each one to the in-process
- * EventDispatcher under its ORIGINAL event name (subscribers — License
- * issuance, Notification email dispatch, Analytics — see the same contract
- * they would on a live dispatch), and records the outcome:
+ * in Config\Tasks): it selects due rows, claims each with its own lease,
+ * replays each one to the in-process EventDispatcher under its ORIGINAL
+ * event name (subscribers — License issuance, Notification email dispatch,
+ * Analytics — see the same contract they would on a live dispatch), and
+ * records the outcome:
  *
  *   success  → status 'processed' (terminal);
  *   failure  → attempts++ and either 'failed' (terminal, after
  *              OUTBOX_MAX_ATTEMPTS tries) or back to 'pending' with
  *              next_attempt_at = now + BACKOFF_BASE_SECONDS^attempts seconds
  *              (exponential backoff); last_error truncated to 500 chars.
+ *
+ * PM5-REM-02 (PM-AUD-05 PM5-NOT-02b): the three terminal writes are
+ * FENCED with the claimant's lease (`WHERE status='processing' AND
+ * next_attempt_at = <this drain's lease>`) — a stale drain slower than
+ * its 300 s lease whose rows were re-claimed by a newer drain moves
+ * NOTHING, and markProcessed runs OUTSIDE the dispatch try: a DB failure
+ * there ABORTS the drain loudly (never a handleFailure miscount) and the
+ * row recovers by its lease — the email subscriber's dedupe gate makes
+ * that recovery safe (a double dispatch lands no second email).
  *
  * Crash recovery: a row claimed by a drain that died mid-flight stays in
  * 'processing' with a lease (next_attempt_at); once the lease elapses the
@@ -73,26 +84,47 @@ final class OutboxProcessor
             try {
                 $replayed = ReplayedDomainEvent::fromOutboxEvent($event);
                 $this->dispatcher->dispatch($replayed);
-
-                $this->events->markProcessed($id);
-                $processed++;
             } catch (Throwable $failure) {
                 // Subscriber failure is the row's failure: retried with
                 // backoff until the attempts budget is exhausted.
-                $this->handleFailure($id, $event->attempts + 1, $failure);
+                $this->handleFailure($id, $event->attempts + 1, $failure, $leaseUntil);
+
+                continue;
             }
+
+            // PM5-REM-02 (PM5-NOT-02b): the terminal write runs OUTSIDE the
+            // dispatch try — a DB failure here ABORTS the drain loudly (the
+            // row recovers by its lease; the dedupe gates make that safe),
+            // and the write itself is FENCED with this claim's lease: a
+            // stale drain fenced out moves NOTHING (a newer claim owns the
+            // row) and the row is skipped this pass, never re-counted.
+            if (! $this->events->markProcessed($id, $leaseUntil)) {
+                log_message(
+                    'warning',
+                    '[outbox] row {id} fenced out at its terminal write: a newer claim owns it',
+                    ['id' => $id],
+                );
+
+                continue;
+            }
+
+            $processed++;
         }
 
         return $processed;
     }
 
-    private function handleFailure(int $id, int $attempts, Throwable $failure): void
+    private function handleFailure(int $id, int $attempts, Throwable $failure, DateTimeImmutable $lease): void
     {
         // VARCHAR(500) column budget; mb-safe truncation.
         $lastError = mb_substr($failure->getMessage(), 0, 500);
 
         if ($attempts >= NotificationRules::OUTBOX_MAX_ATTEMPTS) {
-            $this->events->markFailed($id, $attempts, $lastError);
+            $this->fencedWrite(
+                $this->events->markFailed($id, $attempts, $lastError, $lease),
+                $id,
+                'markFailed',
+            );
 
             return;
         }
@@ -100,6 +132,26 @@ final class OutboxProcessor
         $backoffSeconds = NotificationRules::BACKOFF_BASE_SECONDS ** $attempts;
         $nextAttemptAt  = $this->clock->now()->modify(sprintf('+%d seconds', $backoffSeconds));
 
-        $this->events->reschedule($id, $attempts, $nextAttemptAt, $lastError);
+        $this->fencedWrite(
+            $this->events->reschedule($id, $attempts, $nextAttemptAt, $lastError, $lease),
+            $id,
+            'reschedule',
+        );
+    }
+
+    /**
+     * PM5-REM-02 (PM5-NOT-02b): a fenced-out failure write (a newer claim
+     * owns the row) is a WARNING, never an exception — the row stays with
+     * its new owner and this pass simply stops touching it.
+     */
+    private function fencedWrite(bool $moved, int $id, string $write): void
+    {
+        if (! $moved) {
+            log_message(
+                'warning',
+                '[outbox] row {id} fenced out at {write}: a newer claim owns it',
+                ['id' => $id, 'write' => $write],
+            );
+        }
     }
 }

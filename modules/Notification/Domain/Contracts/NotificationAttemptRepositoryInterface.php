@@ -23,4 +23,12 @@ interface NotificationAttemptRepositoryInterface
      * @return list<NotificationAttempt>
      */
     public function listForOutboxEvent(int $outboxEventId): array;
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-NOT-02a): has a `sent` attempt already
+     * landed for this outbox row on the email channel? The email
+     * subscriber's dedupe gate — an at-least-once redelivery of a row
+     * whose email already landed must NOT send again.
+     */
+    public function hasSent(int $outboxEventId): bool;
 }

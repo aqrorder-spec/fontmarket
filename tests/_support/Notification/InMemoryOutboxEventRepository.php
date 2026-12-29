@@ -92,43 +92,59 @@ final class InMemoryOutboxEventRepository implements OutboxEventRepositoryInterf
         return true;
     }
 
-    public function markProcessed(int $id): void
+    public function markProcessed(int $id, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Processed->value,
             'next_attempt_at' => null,
-        ]);
+        ], $lease);
     }
 
-    public function markFailed(int $id, int $attempts, string $lastError): void
+    public function markFailed(int $id, int $attempts, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Failed->value,
             'attempts'        => $attempts,
             'next_attempt_at' => null,
             'last_error'      => mb_substr($lastError, 0, 500),
-        ]);
+        ], $lease);
     }
 
-    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Pending->value,
             'attempts'        => $attempts,
             'next_attempt_at' => $nextAttemptAt->format('Y-m-d H:i:s'),
             'last_error'      => mb_substr($lastError, 0, 500),
-        ]);
+        ], $lease);
     }
 
     /**
+     * PM5-REM-02 (PM5-NOT-02b): the fenced conditional — the write lands
+     * only while the row still holds THIS claimant's lease (status
+     * 'processing' + next_attempt_at = the lease), mirroring the SQL
+     * predicate. A missing row still throws OutboxRowNotFound.
+     *
      * @param array<string, mixed> $changes
      */
-    private function mutate(int $id, array $changes): void
+    private function mutate(int $id, array $changes, DateTimeImmutable $lease): bool
     {
         if (! isset($this->rows[$id])) {
             throw OutboxRowNotFound::forId($id);
         }
 
-        $this->rows[$id] = array_merge($this->rows[$id], $changes);
+        $row = $this->rows[$id];
+
+        $fencedOut = ($row['status'] ?? null) !== OutboxStatus::Processing->value
+            || ($row['next_attempt_at'] ?? null) !== $lease->format('Y-m-d H:i:s');
+
+        if ($fencedOut) {
+            return false;
+        }
+
+        $this->rows[$id] = array_merge($row, $changes);
+
+        return true;
     }
 }

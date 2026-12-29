@@ -159,7 +159,7 @@ final class OutboxProcessorTest extends TestCase
     {
         $this->expectException(OutboxRowNotFound::class);
 
-        $this->events->markProcessed(999);
+        $this->events->markProcessed(999, new DateTimeImmutable('2026-12-18 12:05:00'));
     }
 
     private function processor(): OutboxProcessor
@@ -224,14 +224,19 @@ final class OutboxProcessorTest extends TestCase
     {
         $id = $this->appendRow('order.created', ['order_id' => 1]);
 
-        $this->events->markProcessed($id);
+        // PM5-REM-02: the terminal write rides a claim (the fenced
+        // discipline; a stale lease moves nothing).
+        $lease = new DateTimeImmutable('2026-12-18 12:05:00');
+
+        $this->assertTrue($this->events->claim($id, new DateTimeImmutable('2026-12-18 12:00:00'), $lease));
+        $this->assertTrue($this->events->markProcessed($id, $lease));
 
         // A processed row is terminal: the claim refuses it even though a
         // stale scan snapshot still holds it.
         $this->assertFalse($this->events->claim(
             $id,
             new DateTimeImmutable('2026-12-18 12:00:00'),
-            new DateTimeImmutable('2026-12-18 12:05:00'),
+            new DateTimeImmutable('2026-12-18 12:06:00'),
         ));
     }
 
@@ -359,18 +364,18 @@ final class MarkProcessedThrowingRepository implements \Modules\Notification\Dom
         return $this->inner->claim($id, $now, $leaseUntil);
     }
 
-    public function markProcessed(int $id): void
+    public function markProcessed(int $id, DateTimeImmutable $lease): bool
     {
         throw new RuntimeException('markProcessed exploded');
     }
 
-    public function markFailed(int $id, int $attempts, string $lastError): void
+    public function markFailed(int $id, int $attempts, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->inner->markFailed($id, $attempts, $lastError);
+        return $this->inner->markFailed($id, $attempts, $lastError, $lease);
     }
 
-    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->inner->reschedule($id, $attempts, $nextAttemptAt, $lastError);
+        return $this->inner->reschedule($id, $attempts, $nextAttemptAt, $lastError, $lease);
     }
 }

@@ -43,12 +43,29 @@ interface OutboxEventRepositoryInterface
      */
     public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool;
 
-    /** Publish succeeded — terminal. */
-    public function markProcessed(int $id): void;
+    /**
+     * Publish succeeded — terminal. FENCED (PM5-REM-02, PM-AUD-05
+     * PM5-NOT-02b): the write moves the row ONLY while it still holds
+     * THIS claim (status 'processing' AND the claimant's lease) — a stale
+     * drain whose lease was taken over by a newer claim moves NOTHING.
+     *
+     * @return bool true when this drain's claim moved the row to processed
+     */
+    public function markProcessed(int $id, DateTimeImmutable $lease): bool;
 
-    /** Terminal failure after OUTBOX_MAX_ATTEMPTS delivery tries. */
-    public function markFailed(int $id, int $attempts, string $lastError): void;
+    /**
+     * Terminal failure after OUTBOX_MAX_ATTEMPTS delivery tries. FENCED
+     * with the claimant's lease like markProcessed.
+     *
+     * @return bool true when this drain's claim moved the row to failed
+     */
+    public function markFailed(int $id, int $attempts, string $lastError, DateTimeImmutable $lease): bool;
 
-    /** Failure retry: back to pending with an exponential-backoff deadline. */
-    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void;
+    /**
+     * Failure retry: back to pending with an exponential-backoff deadline.
+     * FENCED with the claimant's lease like markProcessed.
+     *
+     * @return bool true when this drain's claim moved the row to pending
+     */
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError, DateTimeImmutable $lease): bool;
 }

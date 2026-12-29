@@ -15,6 +15,7 @@ use Modules\Notification\Domain\Contracts\NotificationAttemptRepositoryInterface
 use Modules\Notification\Domain\Contracts\NotificationTemplateRepositoryInterface;
 use Modules\Notification\Domain\Entities\NotificationAttempt;
 use Modules\Notification\Domain\Enums\AttemptStatus;
+use Modules\Notification\Domain\Exceptions\EmailTransportFailed;
 use Modules\Identity\Application\Contracts\UserQueryInterface;
 use Throwable;
 
@@ -35,11 +36,15 @@ use Throwable;
  *   5. EVERY outcome is recorded as a notification_attempts row
  *      (sent / failed / skipped).
  *
- * Dispatch resilience: email failures are recorded attempts — they are NEVER
- * re-thrown into the OutboxProcessor, so one bad recipient can never re-fail
- * (and re-deliver) an outbox row. The only exception class that escapes is a
- * repository failure while recording the attempt itself (a DB-level problem
- * the drain should legitimately retry).
+ * Dispatch resilience (PM5-REM-02, PM-AUD-05 PM5-NOT-02a — the idempotent
+ * consumer): the outbox delivers AT LEAST ONCE, so a prior `sent` attempt
+ * for the row DEDUPES the send (no second email across redeliveries), and
+ * a transport failure is RECORDED and then RETHROWN as the typed
+ * EmailTransportFailed so the failure reaches the processor's bounded
+ * retry budget — the same no-swallow posture Finance's subscribers run
+ * under (PD-01). The only non-typed escapes left are a repository failure
+ * while recording the attempt itself (a DB-level problem the drain
+ * should legitimately retry).
  */
 final class DispatchEmailNotification
 {
@@ -66,6 +71,18 @@ final class DispatchEmailNotification
                 'debug',
                 '[notification] email skipped for non-replayed event: {name}',
                 ['name' => $event->eventName()],
+            );
+
+            return;
+        }
+
+        // PM5-REM-02 (PM5-NOT-02a): the dedupe gate — an at-least-once
+        // redelivery of a row whose email already landed sends NOTHING.
+        if ($this->attempts->hasSent($event->outboxEventId)) {
+            log_message(
+                'info',
+                '[notification] email suppressed for outbox row {id}: a prior sent attempt already delivered it',
+                ['id' => $event->outboxEventId],
             );
 
             return;
@@ -112,10 +129,12 @@ final class DispatchEmailNotification
         try {
             $sent = $this->email->send($user->email, $subject, $bodyHtml);
         } catch (Throwable $failure) {
-            // Transport exception: recorded, never re-thrown into the drain.
+            // PM5-REM-02 (PM5-NOT-02a): recorded, then RETHROWN typed — the
+            // failure must reach the processor's retry budget (the Finance
+            // subscribers' no-swallow posture), never a silent processed row.
             $this->record($event->outboxEventId, $templateKey, $user->email, AttemptStatus::Failed, self::truncate($failure->getMessage()));
 
-            return;
+            throw EmailTransportFailed::forEvent($event->outboxEventId, $failure);
         }
 
         $this->record(

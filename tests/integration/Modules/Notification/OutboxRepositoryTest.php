@@ -103,7 +103,7 @@ final class OutboxRepositoryTest extends TestCase
         $doneId    = $this->events->insert($this->newOutboxRow('OE-done-1', 'payment.failed'));
         $secondId  = $this->events->insert($this->newOutboxRow('OE-due-2', 'order.paid'));
 
-        $this->events->markProcessed($doneId);
+        $this->drainToProcessed($doneId);
 
         $due = $this->events->findDue(50, new DateTimeImmutable('2026-12-18 12:00:00'));
 
@@ -136,7 +136,8 @@ final class OutboxRepositoryTest extends TestCase
         // A lease still in the future shields the row from re-selection.
         $this->assertCount(0, $this->events->findDue(50, new DateTimeImmutable('2026-12-18 12:01:00')));
 
-        $this->events->markProcessed($id);
+        // PM5-REM-02: the terminal write carries the claimant's lease.
+        $this->assertTrue($this->events->markProcessed($id, new DateTimeImmutable('2026-12-18 12:05:00')));
 
         $this->assertSame(OutboxStatus::Processed, $this->events->findById($id)?->status);
         $this->assertNull($this->events->findById($id)?->nextAttemptAt);
@@ -146,7 +147,13 @@ final class OutboxRepositoryTest extends TestCase
     {
         $id = $this->events->insert($this->newOutboxRow('OE-retry-1'));
 
-        $this->events->reschedule($id, 1, new DateTimeImmutable('2026-12-18 12:00:02'), 'subscriber exploded');
+        // PM5-REM-02: every terminal write rides a CLAIM (claim → fenced
+        // reschedule → re-claim → fenced markFailed — the processor's own
+        // discipline, mirrored by the lane).
+        $leaseA = new DateTimeImmutable('2026-12-18 12:05:00');
+        $this->assertTrue($this->events->claim($id, new DateTimeImmutable('2026-12-18 12:00:00'), $leaseA));
+
+        $this->assertTrue($this->events->reschedule($id, 1, new DateTimeImmutable('2026-12-18 12:00:02'), 'subscriber exploded', $leaseA));
 
         $retried = $this->events->findById($id);
 
@@ -155,7 +162,10 @@ final class OutboxRepositoryTest extends TestCase
         $this->assertSame('2026-12-18 12:00:02', $retried?->nextAttemptAt);
         $this->assertSame('subscriber exploded', $retried?->lastError);
 
-        $this->events->markFailed($id, 5, 'persistent failure');
+        $leaseB = new DateTimeImmutable('2026-12-18 13:05:00');
+        $this->assertTrue($this->events->claim($id, new DateTimeImmutable('2026-12-18 13:00:00'), $leaseB));
+
+        $this->assertTrue($this->events->markFailed($id, 5, 'persistent failure', $leaseB));
 
         $failed = $this->events->findById($id);
 
@@ -168,7 +178,19 @@ final class OutboxRepositoryTest extends TestCase
     {
         $this->expectException(\Modules\Notification\Domain\Exceptions\OutboxRowNotFound::class);
 
-        $this->events->markProcessed(999999);
+        $this->events->markProcessed(999999, new DateTimeImmutable('2026-12-18 12:05:00'));
+    }
+
+    /**
+     * PM5-REM-02 helper: claim under a lease, then the fenced terminal
+     * write (the processor's own discipline).
+     */
+    private function drainToProcessed(int $id): void
+    {
+        $lease = new DateTimeImmutable('2026-12-18 12:05:00');
+
+        $this->assertTrue($this->events->claim($id, new DateTimeImmutable('2026-12-18 12:00:00'), $lease));
+        $this->assertTrue($this->events->markProcessed($id, $lease));
     }
 
     public function testAttemptRepositoryRoundTripAndForeignKey(): void

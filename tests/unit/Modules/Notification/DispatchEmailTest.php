@@ -152,6 +152,8 @@ final class DispatchEmailTest extends TestCase
 
         $handler = $this->handler($email);
 
+        // A soft rejection (send() answers false) is a recorded failed
+        // attempt — no exception was thrown, none is rethrown.
         $handler->handle($this->replayed('finance.refund_processed', ['buyer_id' => 42]));
 
         $attempt = $this->lastAttempt();
@@ -168,7 +170,16 @@ final class DispatchEmailTest extends TestCase
 
         $handler = $this->handler($email);
 
-        $handler->handle($this->replayed('finance.payout_requested', ['creator_id' => 7]));
+        // PM5-REM-02 (PM5-NOT-02a): the thrown transport failure is
+        // recorded AND rethrown typed (the processor's retry budget) —
+        // the pre-fix lane pinned the swallowed posture this batch removes.
+        try {
+            $handler->handle($this->replayed('finance.payout_requested', ['creator_id' => 7]));
+            $this->fail('The transport exception must reach the drain as the typed EmailTransportFailed.');
+        } catch (EmailTransportFailed $typed) {
+            $this->assertSame('SMTP connection refused', $typed->getMessage());
+            $this->assertSame($email->exception, $typed->getPrevious());
+        }
 
         $attempt = $this->lastAttempt();
 

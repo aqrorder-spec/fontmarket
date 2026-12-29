@@ -8,6 +8,7 @@ use CodeIgniter\Database\BaseConnection;
 use Common\Time\Clock;
 use Modules\Notification\Domain\Contracts\NotificationAttemptRepositoryInterface;
 use Modules\Notification\Domain\Entities\NotificationAttempt;
+use Modules\Notification\Domain\Enums\AttemptStatus;
 
 /**
  * Query-Builder repository for notification_attempts (insert + read-only
@@ -45,5 +46,19 @@ final class NotificationAttemptRepository implements NotificationAttemptReposito
             static fn (array $row): NotificationAttempt => NotificationAttempt::fromRow($row),
             $rows,
         );
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-NOT-02a): the email subscriber's dedupe
+     * gate — one bounded existence read.
+     */
+    public function hasSent(int $outboxEventId): bool
+    {
+        return $this->db->table('notification_attempts')
+            ->where('outbox_event_id', $outboxEventId)
+            ->where('channel', 'email')
+            ->where('status', AttemptStatus::Sent->value)
+            ->limit(1)
+            ->countAllResults() > 0;
     }
 }

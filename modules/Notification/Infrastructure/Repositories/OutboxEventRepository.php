@@ -98,38 +98,44 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
         return $this->db->affectedRows() > 0;
     }
 
-    public function markProcessed(int $id): void
+    public function markProcessed(int $id, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Processed->value,
             'next_attempt_at' => null,
-        ]);
+        ], $lease);
     }
 
-    public function markFailed(int $id, int $attempts, string $lastError): void
+    public function markFailed(int $id, int $attempts, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Failed->value,
             'attempts'        => $attempts,
             'next_attempt_at' => null,
             'last_error'      => mb_substr($lastError, 0, 500),
-        ]);
+        ], $lease);
     }
 
-    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError): void
+    public function reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError, DateTimeImmutable $lease): bool
     {
-        $this->mutate($id, [
+        return $this->mutate($id, [
             'status'          => OutboxStatus::Pending->value,
             'attempts'        => $attempts,
             'next_attempt_at' => $nextAttemptAt->format('Y-m-d H:i:s'),
             'last_error'      => mb_substr($lastError, 0, 500),
-        ]);
+        ], $lease);
     }
 
     /**
+     * PM5-REM-02 (PM-AUD-05 PM5-NOT-02b): every terminal write is FENCED
+     * with the claimant's lease — `WHERE id = ? AND status = 'processing'
+     * AND next_attempt_at = <the claimant's lease>` — so a stale drain
+     * (its lease taken over by a newer claim) moves NOTHING. A missing
+     * row still throws OutboxRowNotFound (the explicit existence read).
+     *
      * @param array<string, mixed> $changes
      */
-    private function mutate(int $id, array $changes): void
+    private function mutate(int $id, array $changes, DateTimeImmutable $lease): bool
     {
         $exists = $this->db->table('outbox_events')
             ->select('id')
@@ -143,6 +149,12 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
 
         $changes['updated_at'] = $this->clock->now()->format('Y-m-d H:i:s');
 
-        $this->db->table('outbox_events')->where('id', $id)->update($changes);
+        $this->db->table('outbox_events')
+            ->where('id', $id)
+            ->where('status', OutboxStatus::Processing->value)
+            ->where('next_attempt_at', $lease->format('Y-m-d H:i:s'))
+            ->update($changes);
+
+        return $this->db->affectedRows() > 0;
     }
 }
