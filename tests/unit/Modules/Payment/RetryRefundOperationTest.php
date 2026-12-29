@@ -172,6 +172,29 @@ final class RetryRefundOperationTest extends TestCase
     // requested + window open: the EXACT replay
     // ----------------------------------------------------------------
 
+    protected function tearDown(): void
+    {
+        // PM5-REM-02 (the full-suite boundary-lane lesson): the scripted
+        // commit-failure lane leaves CI4's transDepth at 1 — a failed
+        // transCommit() never decrements the counter, and the
+        // commit-ambiguous arm deliberately never claims a rollback (the
+        // outcome may have landed; the production process dies at the
+        // request boundary instead). In THIS long-lived phpunit process a
+        // poisoned depth turns every later AtomicTransaction into a nested
+        // no-op BEGIN (no physical rollback) — the PM5-REM-02 boundary
+        // lanes then observed rows landing that their audit failure had
+        // "rolled back". Close any leaked open transaction after every lane
+        // of this class so later lanes keep physical transaction semantics
+        // (the PM4 lesson-6 class, observed on the full suite first).
+        $db = db_connect();
+
+        while ($db->transDepth > 0) {
+            $db->transRollback();
+        }
+
+        parent::tearDown();
+    }
+
     public function testRetryReplaysTheExactOperationOntoTheSameReservation(): void
     {
         $seeded = $this->seedOpenReservation();
