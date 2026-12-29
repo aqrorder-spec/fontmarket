@@ -77,25 +77,28 @@ final class ApprovePayoutBoundaryTest extends TestCase
         );
     }
 
+    private function stageUserIfMissing(int $id, string $username): void
+    {
+        if (db()->table('users')->select('id')->where('id', $id)->limit(1)->get()->getRowArray() !== null) {
+            return;
+        }
+
+        db()->table('users')->insert([
+            'id'         => $id,
+            'username'   => $username,
+            'created_at' => '2026-12-29 12:00:00',
+            'updated_at' => '2026-12-29 12:00:00',
+        ]);
+    }
+
     private function stageRequestedPayout(): int
     {
         // payout_requests carries FKs to users (creator/requested/approved)
         // — the creator row AND the approver row must exist (the CAS stamps
-        // approved_by; fixture hole the targeted run exposed; PM4 lesson-5
-        // pattern).
-        db()->table('users')->insert([
-            'id'         => 42,
-            'username'   => 'payout-approver-fixture',
-            'created_at' => '2026-12-29 12:00:00',
-            'updated_at' => '2026-12-29 12:00:00',
-        ]);
-
-        db()->table('users')->insert([
-            'id'         => self::APPROVER,
-            'username'   => 'payout-boundary-approver',
-            'created_at' => '2026-12-29 12:00:00',
-            'updated_at' => '2026-12-29 12:00:00',
-        ]);
+        // approved_by). Idempotent staging: another lane in the same process
+        // may already have landed the row (PM4 lesson-5 pattern).
+        $this->stageUserIfMissing(42, 'payout-approver-fixture');
+        $this->stageUserIfMissing(self::APPROVER, 'payout-boundary-approver');
 
         db()->table('payout_requests')->insert([
             'payout_ref'   => 'PR-PM5-BND-' . substr(bin2hex(random_bytes(4)), 0, 8),

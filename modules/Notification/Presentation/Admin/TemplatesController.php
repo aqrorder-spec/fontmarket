@@ -95,8 +95,17 @@ final class TemplatesController extends \CodeIgniter\Controller
 
         $post = $this->postedData();
 
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the command owns the gate —
+        // the upsert takes the ACTOR CONTEXT (a bare actorId string
+        // carried no groups).
+        $actor = service('actorContext');
+
+        if ($actor === null) {
+            return redirect()->to('/login');
+        }
+
         NotificationServices::templateCrud()->upsert(
-            actorId: $this->actorId(),
+            actor: $actor,
             templateKey: (string) ($post['template_key'] ?? ''),
             name: (string) ($post['name'] ?? ''),
             subject: (string) ($post['subject'] ?? ''),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Modules\Settings;
 
+use Common\Authorization\ActorContext;
 use CodeIgniter\Test\DatabaseTestTrait;
 use CodeIgniter\Test\FeatureTestTrait;
 use Modules\Settings\Config\Services as SettingsServices;
@@ -39,7 +40,7 @@ final class SiteNameRenderingTest extends TestCase
     protected function tearDown(): void
     {
         try {
-            SettingsServices::settingsService()->update('siteName', 'FontMarket', 0, 'lane teardown');
+            SettingsServices::settingsService()->update(self::admin(), 'siteName', 'FontMarket', 'lane teardown');
         } catch (\Throwable $failure) {
             // The lane never depended on a persisted row in that case.
         }
@@ -49,7 +50,7 @@ final class SiteNameRenderingTest extends TestCase
 
     public function testThePersistedSiteNameRendersInTitlesHeaderAndFooter(): void
     {
-        SettingsServices::settingsService()->update('siteName', 'Wave Four Foundry', 1, 'SET-001 rendering lane');
+        SettingsServices::settingsService()->update(self::admin(), 'siteName', 'Wave Four Foundry', 'SET-001 rendering lane');
 
         // Any public-layout page carries the brand; the 404 page is the
         // cheapest deterministic one.
@@ -64,5 +65,20 @@ final class SiteNameRenderingTest extends TestCase
             'the page title suffix renders the persisted site name',
         );
         self::assertStringContainsString('©', $body, 'the footer carries the brand line');
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the settings update takes the
+     * ACTOR CONTEXT — the lane stages the admin the service gate needs.
+     */
+    private static function admin(): ActorContext
+    {
+        return new ActorContext(
+            1,
+            'admin@example.test',
+            ['admin'],
+            [\Common\Authorization\Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_settings_lane',
+        );
     }
 }

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\Notification\Application\Commands;
 
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Tx\AtomicTransaction;
 use Modules\Notification\Domain\Contracts\NotificationTemplateRepositoryInterface;
@@ -33,23 +36,29 @@ final class TemplateCrud
     /**
      * Create the first version of a key, or a new version of an existing one.
      *
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the command OWNS its permission
+     * gate — NOTIFICATION_TEMPLATES_MANAGE from the actor context (a
+     * bare actorId string carried no groups).
+     *
      * @return NotificationTemplate the persisted latest row
      */
     public function upsert(
-        string $actorId,
+        ActorContext $actor,
         string $templateKey,
         string $name,
         string $subject,
         string $bodyHtml,
         bool $isActive = true,
     ): NotificationTemplate {
+        Authorizer::forActor($actor)->requirePermission(Permissions::NOTIFICATION_TEMPLATES_MANAGE);
+
         // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the versioned template
         // writes and the audit row share ONE AtomicTransaction boundary
         // — a failing audit write rolls the whole upsert back (before the
         // fix the writes landed first and the audit row appended after).
         return AtomicTransaction::run(
             'notification.template_upsert#' . $templateKey,
-            function () use ($actorId, $templateKey, $name, $subject, $bodyHtml, $isActive): NotificationTemplate {
+            function () use ($actor, $templateKey, $name, $subject, $bodyHtml, $isActive): NotificationTemplate {
                 $latest = $this->templates->findLatest($templateKey);
 
                 $version = 1;
@@ -79,7 +88,7 @@ final class TemplateCrud
                 }
 
                 $this->audit->record('notification.template_upserted', 'notification_template', $templateKey, [
-                    'actor_id' => $actorId,
+                    'actor_id' => $actor->userId,
                     'version'  => $version,
                 ]);
 
@@ -93,14 +102,18 @@ final class TemplateCrud
      *
      * @return NotificationTemplate the persisted latest row
      */
-    public function toggleActive(string $actorId, string $templateKey, bool $active): NotificationTemplate
+    public function toggleActive(ActorContext $actor, string $templateKey, bool $active): NotificationTemplate
     {
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the command owns the gate —
+        // the same NOTIFICATION_TEMPLATES_MANAGE discipline as upsert.
+        Authorizer::forActor($actor)->requirePermission(Permissions::NOTIFICATION_TEMPLATES_MANAGE);
+
         // PM5-REM-02 (PM-AUD-05 PM5-ADM-01): the flag flip and the audit
         // row share ONE AtomicTransaction boundary — a failing audit
         // write rolls the toggle back.
         return AtomicTransaction::run(
             'notification.template_toggle#' . $templateKey,
-            function () use ($actorId, $templateKey, $active): NotificationTemplate {
+            function () use ($actor, $templateKey, $active): NotificationTemplate {
                 $latest = $this->templates->findLatest($templateKey);
 
                 if ($latest === null) {
@@ -116,7 +129,7 @@ final class TemplateCrud
                 }
 
                 $this->audit->record('notification.template_toggled', 'notification_template', $templateKey, [
-                    'actor_id' => $actorId,
+                    'actor_id' => $actor->userId,
                     'active'   => $active,
                 ]);
 

@@ -37,10 +37,15 @@ interface SettingsServiceInterface
      * old/new safe values, reason; timestamp comes from the audit row —
      * PRD §13.2 last bullet).
      *
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the update owns its permission
+     * gate — ADMIN_SETTINGS_MANAGE from the actor context (a bare actorId
+     * carried no groups).
+     *
+     * @throws \Common\Authorization\AuthorizationDeniedException actor lacks ADMIN_SETTINGS_MANAGE
      * @throws \Modules\Settings\Domain\Exceptions\SettingKeyNotFound  unknown key
      * @throws \Modules\Settings\Domain\Exceptions\InvalidSettingValue   value fails catalog rules
      */
-    public function update(string $key, mixed $value, int $actorId, string $reason): void;
+    public function update(\Common\Authorization\ActorContext $actor, string $key, mixed $value, string $reason): void;
 
     /** Typed current value for one catalog key (admin query use). */
     public function typedCurrent(string $key): mixed;

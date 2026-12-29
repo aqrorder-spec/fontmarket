@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\Settings\Application;
 
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
@@ -92,8 +95,15 @@ final class SettingsService implements SettingsServiceInterface
     // Audited updates
     // ----------------------------------------------------------------
 
-    public function update(string $key, mixed $value, int $actorId, string $reason): void
+    public function update(ActorContext $actor, string $key, mixed $value, string $reason): void
     {
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the service OWNS its permission
+        // gate — ADMIN_SETTINGS_MANAGE from the actor context, BEFORE any
+        // validation or write (a bare actorId carried no groups; the
+        // controller's duplicate check is gone; the audit's actor id is
+        // THIS actor's).
+        Authorizer::forActor($actor)->requirePermission(Permissions::ADMIN_SETTINGS_MANAGE);
+
         $definition = SettingsCatalog::definition($key); // SettingKeyNotFound
 
         $reason = trim($reason);
@@ -112,7 +122,7 @@ final class SettingsService implements SettingsServiceInterface
         // the write actually committed).
         AtomicTransaction::run(
             'settings.update#' . $definition->qualifiedKey(),
-            function () use ($definition, $actorId, $reason, $normalized, $old): void {
+            function () use ($definition, $actor, $reason, $normalized, $old): void {
                 $this->store->set($definition->qualifiedKey(), $normalized);
 
                 $this->auditWriter()->record(
@@ -120,7 +130,7 @@ final class SettingsService implements SettingsServiceInterface
                     'marketplace_setting',
                     $definition->qualifiedKey(),
                     [
-                        'actor_id'  => $actorId,
+                        'actor_id'  => $actor->userId,
                         'reason'    => $reason,
                         'old_value' => $this->safeAuditValue($old),
                         'new_value' => $this->safeAuditValue($normalized),

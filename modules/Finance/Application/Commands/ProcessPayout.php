@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Application\Commands;
 
+use Common\Authorization\ActorContext;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
@@ -84,12 +87,19 @@ final class ProcessPayout
     }
 
     /**
+     * @throws \Common\Authorization\AuthorizationDeniedException actor lacks FINANCE_PAYOUTS_APPROVE
      * @throws PayoutRequestNotFound unknown id
      * @throws InvalidTransitionException illegal state change (also when the
      *                                     canonical post-lock state raced past approved)
      */
-    public function handle(int $payoutRequestId, ?string $providerRef = null): void
+    public function handle(ActorContext $actor, int $payoutRequestId, ?string $providerRef = null): void
     {
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the command OWNS its permission
+        // gate — FINANCE_PAYOUTS_APPROVE from the actor context, BEFORE any
+        // read or write (the controller's duplicate check is gone; the
+        // audit's actor is THIS actor).
+        Authorizer::forActor($actor)->requirePermission(Permissions::FINANCE_PAYOUTS_APPROVE);
+
         $request = $this->payoutRequests->find($payoutRequestId);
 
         if ($request === null) {

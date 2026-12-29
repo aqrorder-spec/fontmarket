@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration\Modules\Settings;
 
+use Common\Authorization\ActorContext;
 use CodeIgniter\Settings\Config\Settings as VendorSettingsConfig;
 use CodeIgniter\Settings\Settings as VendorSettings;
 use CodeIgniter\Test\DatabaseTestTrait;
@@ -110,7 +111,7 @@ final class SettingsDatabasePersistenceTest extends TestCase
     {
         $service = new SettingsService(self::persistentStore(), new SpyAuditWriter());
 
-        $service->update('siteName', 'Reboot Survivor', 7, 'w5 persistence lane');
+        $service->update(self::admin(), 'siteName', 'Reboot Survivor', 'w5 persistence lane');
 
         // Full re-instantiation: new service, new store adapter, NEW vendor
         // Settings + DatabaseHandler (a "process restart" in miniature).
@@ -124,7 +125,7 @@ final class SettingsDatabasePersistenceTest extends TestCase
         $audit  = new SpyAuditWriter();
         $service = new SettingsService(self::persistentStore(), $audit);
 
-        $service->update('siteName', 'Audited Change', 9, 'w5 audit lane');
+        $service->update(self::admin(), 'siteName', 'Audited Change', 'w5 audit lane');
 
         $this->assertCount(1, $audit->records);
         $this->assertSame('settings.updated', $audit->records[0]['action']);
@@ -133,7 +134,7 @@ final class SettingsDatabasePersistenceTest extends TestCase
         // Catalog validation is orthogonal to the storage backend.
         $this->expectException(InvalidSettingValue::class);
 
-        $service->update('siteName', '   ', 9, 'must reject blank');
+        $service->update(self::admin(), 'siteName', '   ', 'must reject blank');
     }
 
     /**
@@ -180,5 +181,20 @@ final class SettingsDatabasePersistenceTest extends TestCase
                 $this->settings->set($key, $value);
             }
         };
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the settings update takes the
+     * ACTOR CONTEXT — the lane stages the admin the service gate needs.
+     */
+    private static function admin(): ActorContext
+    {
+        return new ActorContext(
+            7,
+            'admin@example.test',
+            ['admin'],
+            [\Common\Authorization\Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_settings_persistence',
+        );
     }
 }

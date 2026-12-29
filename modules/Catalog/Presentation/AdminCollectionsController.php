@@ -44,7 +44,9 @@ final class AdminCollectionsController extends Controller
 
         $canManage = service('authorizer')->can(Permissions::CATALOG_COLLECTIONS_MANAGE);
 
-        $collections = service('collectionsQuery')->listVisible();
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04c): the list fetches only when
+        // the actor may manage it.
+        $collections = $canManage ? service('collectionsQuery')->listVisible() : [];
 
         return view('admin/catalog/collections', [
             'title'            => 'Collections',

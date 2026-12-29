@@ -102,6 +102,14 @@ final class AdminTemplatesController extends \CodeIgniter\Controller
 
     public function store(): string|ResponseInterface
     {
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04, the behavioral gate lane's
+        // exposure): the permission gate runs BEFORE the form is validated
+        // — a non-admin's POST never renders the 200 form back (the
+        // pre-fix shape validated first and answered HTTP 200).
+        if (! $this->canManage()) {
+            return $this->renderDenied();
+        }
+
         if (! $this->validate($this->templateRules)) {
             return view('admin/licenses/form', $this->formViewModel(
                 $this->formValues($this->postedData(), null),
@@ -154,6 +162,12 @@ final class AdminTemplatesController extends \CodeIgniter\Controller
 
     public function update(int $id): string|ResponseInterface
     {
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04, the behavioral gate lane's
+        // exposure): the same gate-before-validate discipline as store().
+        if (! $this->canManage()) {
+            return $this->renderDenied();
+        }
+
         if (! $this->validate($this->templateRules)) {
             return view('admin/licenses/form', $this->formViewModel(
                 $this->formValues($this->postedData(), null),

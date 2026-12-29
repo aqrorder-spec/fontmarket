@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration\Modules\Finance;
 
+use Common\Authorization\ActorContext;
+use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Events\DomainEvent;
@@ -83,7 +85,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         $requestId = $this->approvedPayout();
 
         try {
-            $this->command(outbox: new ThrowingOutbox())->handle($requestId, 'PROV-REF-1');
+            $this->command(outbox: new ThrowingOutbox())->handle(self::approver(), $requestId, 'PROV-REF-1');
 
             self::fail('The in-boundary failure must surface.');
         } catch (\RuntimeException) {
@@ -114,7 +116,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         ]);
 
         try {
-            $this->command()->handle($requestId, 'PROV-REF-2');
+            $this->command()->handle(self::approver(), $requestId, 'PROV-REF-2');
 
             self::fail('The raced payout must surface the typed transition failure.');
         } catch (InvalidTransitionException $failure) {
@@ -133,7 +135,7 @@ final class ProcessPayoutSerializationTest extends TestCase
 
         $outbox = new CapturingOutbox();
 
-        $this->command(outbox: $outbox)->handle($requestId, 'PROV-REF-3');
+        $this->command(outbox: $outbox)->handle(self::approver(), $requestId, 'PROV-REF-3');
 
         // The outbound movement + the ledger anchor + the request move all
         // persisted together.
@@ -182,7 +184,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         ]);
 
         try {
-            $this->command()->handle($requestId, 'PROV-REF-OVERDRAWN');
+            $this->command()->handle(self::approver(), $requestId, 'PROV-REF-OVERDRAWN');
 
             self::fail('The overdrawn processing must refuse.');
         } catch (\Modules\Finance\Domain\Exceptions\PayoutOverdrawn $refused) {
@@ -217,7 +219,7 @@ final class ProcessPayoutSerializationTest extends TestCase
         );
 
         try {
-            $this->command()->handle($requestId, 'PROV-REF-EUR');
+            $this->command()->handle(self::approver(), $requestId, 'PROV-REF-EUR');
 
             self::fail('An unsupported stored currency must refuse processing (fail closed).');
         } catch (\RuntimeException $refused) {
@@ -296,6 +298,21 @@ final class ProcessPayoutSerializationTest extends TestCase
             $outbox ?? new CapturingOutbox(),
             new NullAudit(),
             $this->clock,
+        );
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): ProcessPayout owns its gate —
+     * the lane drives it with a FINANCE_PAYOUTS_APPROVE approver.
+     */
+    private static function approver(): ActorContext
+    {
+        return new ActorContext(
+            99,
+            'finance-approver@example.test',
+            ['finance'],
+            [Permissions::FINANCE_PAYOUTS_APPROVE],
+            'req_payout_serialization',
         );
     }
 }

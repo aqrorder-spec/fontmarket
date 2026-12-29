@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Common;
 
+use Common\Authorization\ActorContext;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
 use Modules\Catalog\Application\Queries\CollectionsQuery;
@@ -294,7 +295,7 @@ final class CacheAsideInvalidationTest extends TestCase
         self::assertSame($before, $service->siteName());
 
         // The write use case: audited update + namespace bump.
-        $service->update('siteName', 'Phase Six Site', 1, 'phase-6 cache-aside evidence');
+        $service->update(self::admin(), 'siteName', 'Phase Six Site', 'phase-6 cache-aside evidence');
 
         self::assertSame('Phase Six Site', $service->siteName(), 'an update must invalidate the settings cache immediately');
     }
@@ -344,5 +345,20 @@ final class CacheAsideInvalidationTest extends TestCase
         }
 
         self::fail(sprintf('collection "%s" not found in the index', $slug));
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the settings update takes the
+     * ACTOR CONTEXT — the lane stages the admin the service gate needs.
+     */
+    private static function admin(): ActorContext
+    {
+        return new ActorContext(
+            1,
+            'admin@example.test',
+            ['admin'],
+            [\Common\Authorization\Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_cache_aside_lane',
+        );
     }
 }

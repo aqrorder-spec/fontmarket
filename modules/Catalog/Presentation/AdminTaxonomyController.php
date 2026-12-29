@@ -43,7 +43,10 @@ final class AdminTaxonomyController extends Controller
 
         $canManage = service('authorizer')->can(Permissions::CATALOG_TAXONOMY_MANAGE);
 
-        $taxonomy = service('taxonomyQuery')->listForAdmin(true);
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04c): the list fetches only when
+        // the actor may manage it — a denied viewer never pays the query
+        // (and never sees data the gate refuses).
+        $taxonomy = $canManage ? service('taxonomyQuery')->listForAdmin(true) : ['categories' => [], 'tags' => []];
 
         return view('admin/catalog/taxonomy', [
             'title'            => 'Catalog taxonomy',

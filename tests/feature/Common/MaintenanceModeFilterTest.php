@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Common;
 
+use Common\Authorization\ActorContext;
 use CodeIgniter\Test\DatabaseTestTrait;
 use CodeIgniter\Test\FeatureTestTrait;
 use Modules\Settings\Config\Services as SettingsServices;
@@ -46,7 +47,7 @@ final class MaintenanceModeFilterTest extends TestCase
     {
         // Leave the shared settings store in the off posture.
         try {
-            SettingsServices::settingsService()->update('maintenanceMode', false, 0, 'lane teardown');
+            SettingsServices::settingsService()->update(self::admin(), 'maintenanceMode', false, 'lane teardown');
         } catch (\Throwable $failure) {
             // The lane never depended on a persisted row in that case.
         }
@@ -56,7 +57,7 @@ final class MaintenanceModeFilterTest extends TestCase
 
     public function testMaintenanceOnServesTheShoppingSurfacesAFriendly503AndKeepsAuthReachable(): void
     {
-        SettingsServices::settingsService()->update('maintenanceMode', true, 1, 'maintenance drill (lane)');
+        SettingsServices::settingsService()->update(self::admin(), 'maintenanceMode', true, 'maintenance drill (lane)');
 
         $storefront = $this->get('catalog/products');
         $storefront->assertStatus(503);
@@ -79,7 +80,7 @@ final class MaintenanceModeFilterTest extends TestCase
 
     public function testMaintenanceOffLeavesTheStorefrontOpen(): void
     {
-        SettingsServices::settingsService()->update('maintenanceMode', false, 1, 'maintenance drill (lane)');
+        SettingsServices::settingsService()->update(self::admin(), 'maintenanceMode', false, 'maintenance drill (lane)');
 
         $storefront = $this->get('catalog/products');
         self::assertNotSame(503, $storefront->response()->getStatusCode());
@@ -87,5 +88,20 @@ final class MaintenanceModeFilterTest extends TestCase
         // The root landing re-opens with the storefront (FM-ST-01).
         $root = $this->get('/');
         self::assertNotSame(503, $root->response()->getStatusCode());
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the settings update takes the
+     * ACTOR CONTEXT — the lane stages the admin the service gate needs.
+     */
+    private static function admin(): ActorContext
+    {
+        return new ActorContext(
+            1,
+            'admin@example.test',
+            ['admin'],
+            [\Common\Authorization\Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_maintenance_lane',
+        );
     }
 }

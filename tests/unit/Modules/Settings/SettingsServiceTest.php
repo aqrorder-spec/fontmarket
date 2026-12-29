@@ -63,7 +63,7 @@ final class SettingsServiceTest extends TestCase
         $service = new SettingsService(new LaneSettingStore(), new ThrowingSettingsAuditWriter());
 
         try {
-            $service->update('siteName', 'Should Not Land', 7, 'boundary lane');
+            $service->update($this->admin(), 'siteName', 'Should Not Land', 'boundary lane');
             self::fail('The failing audit write must roll the setting back.');
         } catch (\RuntimeException $failure) {
             self::assertSame('audit_logs insert failed (boundary lane)', $failure->getMessage());
@@ -103,7 +103,7 @@ final class SettingsServiceTest extends TestCase
 
     public function testUpdateIsReadThroughOnNextCall(): void
     {
-        $this->service->update('siteName', 'Font Bazaar', 7, 'rebrand');
+        $this->service->update($this->admin(), 'siteName', 'Font Bazaar', 'rebrand');
 
         $this->assertSame('Font Bazaar', $this->service->siteName());
         $this->assertSame('Font Bazaar', $this->store->raw()['Marketplace.siteName']);
@@ -123,7 +123,7 @@ final class SettingsServiceTest extends TestCase
         $this->expectException(InvalidSettingValue::class);
         $this->expectExceptionMessage('siteName');
 
-        $this->service->update('siteName', '   ', 7, 'rename');
+        $this->service->update($this->admin(), 'siteName', '   ', 'rename');
     }
 
     public function testUpdateSiteNameTooLongThrows(): void
@@ -131,12 +131,12 @@ final class SettingsServiceTest extends TestCase
         $this->expectException(InvalidSettingValue::class);
         $this->expectExceptionMessage('longer than 191');
 
-        $this->service->update('siteName', str_repeat('a', 192), 7, 'rename');
+        $this->service->update($this->admin(), 'siteName', str_repeat('a', 192), 'rename');
     }
 
     public function testPlatformFeePercentEmptyMeansOff(): void
     {
-        $this->service->update('platformFeePercent', '', 7, 'disable fee');
+        $this->service->update($this->admin(), 'platformFeePercent', '', 'disable fee');
 
         $this->assertNull($this->service->platformFeePercent());
         $this->assertNull($this->store->raw()['Marketplace.platformFeePercent']);
@@ -144,7 +144,7 @@ final class SettingsServiceTest extends TestCase
 
     public function testPlatformFeePercentRoundTripsAsFloatWithDecimalStorage(): void
     {
-        $this->service->update('platformFeePercent', '12.5', 7, 'set fee');
+        $this->service->update($this->admin(), 'platformFeePercent', '12.5', 'set fee');
 
         $this->assertSame(12.5, $this->service->platformFeePercent());
         $this->assertSame('12.50', $this->store->raw()['Marketplace.platformFeePercent']);
@@ -152,12 +152,12 @@ final class SettingsServiceTest extends TestCase
 
     public function testPlatformFeePercentBounds(): void
     {
-        $this->service->update('platformFeePercent', 0, 7, 'floor');   // 0 is allowed
-        $this->service->update('platformFeePercent', 100, 7, 'cap');  // 100 is allowed
+        $this->service->update($this->admin(), 'platformFeePercent', 0, 'floor');   // 0 is allowed
+        $this->service->update($this->admin(), 'platformFeePercent', 100, 'cap');  // 100 is allowed
 
         foreach (['-0.01', 100.01, 125, 'abc', true] as $bad) {
             try {
-                $this->service->update('platformFeePercent', $bad, 7, 'invalid');
+                $this->service->update($this->admin(), 'platformFeePercent', $bad, 'invalid');
                 $this->fail(sprintf('platformFeePercent "%s" must be rejected', var_export($bad, true)));
             } catch (InvalidSettingValue $invalid) {
                 $this->assertStringContainsString('platformFeePercent', $invalid->getMessage());
@@ -167,15 +167,15 @@ final class SettingsServiceTest extends TestCase
 
     public function testDownloadUrlTtlSecondsBounds(): void
     {
-        $this->service->update('downloadUrlTtlSeconds', 30, 7, 'floor');
+        $this->service->update($this->admin(), 'downloadUrlTtlSeconds', 30, 'floor');
         $this->assertSame(30, $this->service->downloadUrlTtlSeconds());
 
-        $this->service->update('downloadUrlTtlSeconds', 3600, 7, 'cap');
+        $this->service->update($this->admin(), 'downloadUrlTtlSeconds', 3600, 'cap');
         $this->assertSame(3600, $this->service->downloadUrlTtlSeconds());
 
         foreach ([29, 3601, 300.5, ''] as $bad) {
             try {
-                $this->service->update('downloadUrlTtlSeconds', $bad, 7, 'invalid');
+                $this->service->update($this->admin(), 'downloadUrlTtlSeconds', $bad, 'invalid');
                 $this->fail(sprintf('ttl "%s" must be rejected', var_export($bad, true)));
             } catch (InvalidSettingValue $invalid) {
                 $this->assertStringContainsString('downloadUrlTtlSeconds', $invalid->getMessage());
@@ -185,34 +185,34 @@ final class SettingsServiceTest extends TestCase
 
     public function testDownloadAttemptLimitZeroMeansUncapped(): void
     {
-        $this->service->update('downloadAttemptLimit', 0, 7, 'uncap');
+        $this->service->update($this->admin(), 'downloadAttemptLimit', 0, 'uncap');
         $this->assertSame(0, $this->service->downloadAttemptLimit());
 
-        $this->service->update('downloadAttemptLimit', '5', 7, 'cap attempts');
+        $this->service->update($this->admin(), 'downloadAttemptLimit', '5', 'cap attempts');
         $this->assertSame(5, $this->service->downloadAttemptLimit());
 
         $this->expectException(InvalidSettingValue::class);
-        $this->service->update('downloadAttemptLimit', -1, 7, 'invalid');
+        $this->service->update($this->admin(), 'downloadAttemptLimit', -1, 'invalid');
     }
 
     public function testDefaultCurrencyAllowList(): void
     {
-        $this->service->update('defaultCurrency', 'IDR', 7, 'localize');
+        $this->service->update($this->admin(), 'defaultCurrency', 'IDR', 'localize');
 
         $this->assertSame('IDR', $this->service->defaultCurrency());
 
         $this->expectException(InvalidSettingValue::class);
         $this->expectExceptionMessage('IDR, USD');
 
-        $this->service->update('defaultCurrency', 'XXX', 7, 'invalid');
+        $this->service->update($this->admin(), 'defaultCurrency', 'XXX', 'invalid');
     }
 
     public function testActivePaymentProvidersAcceptsCommaStringAndArray(): void
     {
-        $this->service->update('activePaymentProviders', 'fake,xendit', 7, 'enable xendit');
+        $this->service->update($this->admin(), 'activePaymentProviders', 'fake,xendit', 'enable xendit');
         $this->assertSame(['fake', 'xendit'], $this->service->activePaymentProviders());
 
-        $this->service->update('activePaymentProviders', ['stripe'], 7, 'swap to stripe');
+        $this->service->update($this->admin(), 'activePaymentProviders', ['stripe'], 'swap to stripe');
         $this->assertSame(['stripe'], $this->service->activePaymentProviders());
     }
 
@@ -220,7 +220,7 @@ final class SettingsServiceTest extends TestCase
     {
         foreach ([[], '', 'fake,fake', [42], ['   ']] as $bad) {
             try {
-                $this->service->update('activePaymentProviders', $bad, 7, 'invalid');
+                $this->service->update($this->admin(), 'activePaymentProviders', $bad, 'invalid');
                 $this->fail(sprintf('providers %s must be rejected', var_export($bad, true)));
             } catch (InvalidSettingValue $invalid) {
                 $this->assertStringContainsString('activePaymentProviders', $invalid->getMessage());
@@ -230,14 +230,14 @@ final class SettingsServiceTest extends TestCase
 
     public function testMaintenanceModeCoercion(): void
     {
-        $this->service->update('maintenanceMode', '1', 7, 'turn on');
+        $this->service->update($this->admin(), 'maintenanceMode', '1', 'turn on');
         $this->assertTrue($this->service->maintenanceMode());
 
-        $this->service->update('maintenanceMode', '0', 7, 'turn off');
+        $this->service->update($this->admin(), 'maintenanceMode', '0', 'turn off');
         $this->assertFalse($this->service->maintenanceMode());
 
         $this->expectException(InvalidSettingValue::class);
-        $this->service->update('maintenanceMode', 'maybe', 7, 'invalid');
+        $this->service->update($this->admin(), 'maintenanceMode', 'maybe', 'invalid');
     }
 
     public function testUpdateUnknownKeyThrows(): void
@@ -245,7 +245,7 @@ final class SettingsServiceTest extends TestCase
         $this->expectException(SettingKeyNotFound::class);
         $this->expectExceptionMessage('stripeSecretKey');
 
-        $this->service->update('stripeSecretKey', 'nope', 7, 'never');
+        $this->service->update($this->admin(), 'stripeSecretKey', 'nope', 'never');
     }
 
     public function testUpdateWithoutReasonThrows(): void
@@ -253,12 +253,12 @@ final class SettingsServiceTest extends TestCase
         $this->expectException(InvalidSettingValue::class);
         $this->expectExceptionMessage('alasan');
 
-        $this->service->update('siteName', 'Name', 7, '  ');
+        $this->service->update($this->admin(), 'siteName', 'Name', '  ');
     }
 
     public function testUpdateAuditsActorOldNewAndReason(): void
     {
-        $this->service->update('siteName', 'Font Bazaar', 7, 'rebrand');
+        $this->service->update($this->admin(), 'siteName', 'Font Bazaar', 'rebrand');
 
         $records = $this->audit->recordsFor('Marketplace.siteName');
         $this->assertCount(1, $records);
@@ -274,10 +274,26 @@ final class SettingsServiceTest extends TestCase
 
     public function testEveryChangeIsAudited(): void
     {
-        $this->service->update('defaultCurrency', 'IDR', 7, 'currency switch');
-        $this->service->update('maintenanceMode', '1', 7, 'maintenance window');
+        $this->service->update($this->admin(), 'defaultCurrency', 'IDR', 'currency switch');
+        $this->service->update($this->admin(), 'maintenanceMode', '1', 'maintenance window');
 
         $this->assertSame(['settings.updated', 'settings.updated'], $this->audit->actions());
+    }
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the update takes the ACTOR
+     * CONTEXT — the admin actor carrying ADMIN_SETTINGS_MANAGE (the
+     * service owns the gate now).
+     */
+    private function admin(): ActorContext
+    {
+        return new ActorContext(
+            7,
+            'admin@example.test',
+            ['admin'],
+            [Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_settings_unit',
+        );
     }
 }
 

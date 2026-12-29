@@ -49,7 +49,7 @@ final class TemplateCrudBoundaryTest extends TestCase
         $crud = new TemplateCrud($this->templates(), new ThrowingCrudAuditWriter());
 
         try {
-            $crud->upsert('7', self::KEY, 'Boundary lane', 'Subject', '<p>Body</p>', true);
+            $crud->upsert(self::admin(), self::KEY, 'Boundary lane', 'Subject', '<p>Body</p>', true);
             self::fail('The failing audit write must roll the upsert back.');
         } catch (RuntimeException $failure) {
             self::assertSame('audit_logs insert failed (boundary lane)', $failure->getMessage());
@@ -69,7 +69,7 @@ final class TemplateCrudBoundaryTest extends TestCase
         $crud = new TemplateCrud($this->templates(), new ThrowingCrudAuditWriter());
 
         try {
-            $crud->toggleActive('7', self::KEY, false);
+            $crud->toggleActive(self::admin(), self::KEY, false);
             self::fail('The failing audit write must roll the toggle back.');
         } catch (RuntimeException $failure) {
             self::assertSame('audit_logs insert failed (boundary lane)', $failure->getMessage());
@@ -124,6 +124,22 @@ final class TemplateCrudBoundaryTest extends TestCase
     // ----------------------------------------------------------------
     // Fixtures
     // ----------------------------------------------------------------
+
+    /**
+     * PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the commands take the ACTOR
+     * CONTEXT — the lane stages the admin the command gate needs
+     * (NOTIFICATION_TEMPLATES_MANAGE).
+     */
+    private static function admin(): ActorContext
+    {
+        return new ActorContext(
+            7,
+            'admin@example.test',
+            ['admin'],
+            [Permissions::NOTIFICATION_TEMPLATES_MANAGE],
+            'req_crud_boundary',
+        );
+    }
 
     private function templates(): NotificationTemplateRepository
     {

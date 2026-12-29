@@ -116,7 +116,7 @@ final class StubSettingsService implements SettingsServiceInterface
         return 'USD';
     }
 
-    public function update(string $key, mixed $value, int $actorId, string $reason): void
+    public function update(\Common\Authorization\ActorContext $actor, string $key, mixed $value, string $reason): void
     {
         // Inert: the policy lane never writes.
     }

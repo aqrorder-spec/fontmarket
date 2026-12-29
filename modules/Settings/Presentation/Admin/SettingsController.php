@@ -74,7 +74,15 @@ final class SettingsController extends \CodeIgniter\Controller
 
         $post   = $this->postedData();
         $reason = trim((string) ($post['reason'] ?? ''));
-        $actorId = $this->actorId();
+
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the service owns the gate —
+        // the update takes the ACTOR CONTEXT (a bare actorId carried no
+        // groups); the controller's duplicate check is gone.
+        $actor = service('actorContext');
+
+        if ($actor === null) {
+            return redirect()->to('/login');
+        }
 
         $failures = [];
 
@@ -82,7 +90,7 @@ final class SettingsController extends \CodeIgniter\Controller
             $value = $this->fieldValue($post, $key);
 
             try {
-                SettingsServices::settingsService()->update($key, $value, $actorId, $reason);
+                SettingsServices::settingsService()->update($actor, $key, $value, $reason);
             } catch (InvalidSettingValue $invalid) {
                 $failures[] = $invalid->getMessage();
             }

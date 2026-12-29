@@ -150,13 +150,10 @@ final class FinanceController extends Controller
             return redirect()->route('auth-login');
         }
 
-        // Workflow gate (FINANCE_PAYOUTS_APPROVE) mirrors the approve step.
-        try {
-            Authorizer::forActor($actor)->requirePermission(Permissions::FINANCE_PAYOUTS_APPROVE);
-        } catch (AuthorizationDeniedException) {
-            return $this->renderDeniedRedirect('You do not have permission to process payouts.');
-        }
-
+        // PM5-REM-02 (PM-AUD-05 PM5-ADM-04): the workflow gate moved INTO
+        // ProcessPayout::handle — the controller's duplicate check is gone;
+        // the command gates FINANCE_PAYOUTS_APPROVE from THIS actor before
+        // any read or write.
         if (! $this->validate(['provider_ref' => ['label' => 'Provider reference', 'rules' => 'permit_empty|max_length[191]']])) {
             return $this->redirectError('Please check the provider reference and try again.');
         }
@@ -165,7 +162,7 @@ final class FinanceController extends Controller
         $providerRef = $providerRef === '' ? null : $providerRef;
 
         try {
-            FinanceServices::processPayout()->handle($payoutRequestId, $providerRef);
+            FinanceServices::processPayout()->handle($actor, $payoutRequestId, $providerRef);
         } catch (PayoutRequestNotFound $exception) {
             return $this->redirectError($exception->getMessage());
         } catch (\Common\State\InvalidTransitionException $exception) {

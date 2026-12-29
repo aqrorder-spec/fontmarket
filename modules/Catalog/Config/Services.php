@@ -23,6 +23,7 @@ use Modules\Catalog\Application\Commands\ResolveSuspension;
 use Modules\Catalog\Application\Commands\SaveFontMetadata;
 use Modules\Catalog\Application\Commands\SetProductPricing;
 use Modules\Catalog\Application\Commands\SubmitProductForReview;
+use Modules\Catalog\Application\Commands\SuspendProduct;
 use Modules\Catalog\Application\Commands\UpdateCollection;
 use Modules\Catalog\Application\Commands\UpdateProduct;
 use Modules\Catalog\Application\Commands\UpdateTaxonomyValue;
