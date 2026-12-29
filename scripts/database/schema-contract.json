@@ -2799,6 +2799,6 @@
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php": "adeb3a1af285917d01904ce9f113fd228578f077",
     "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php": "10c75e00269329301b716ec27eb0bebe30143eb2",
     "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80",
-    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "685b414f61aafc7462d04d2d159e682750bc6c28"
+    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a"
   }
 }

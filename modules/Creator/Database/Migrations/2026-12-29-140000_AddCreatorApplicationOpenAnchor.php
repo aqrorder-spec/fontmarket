@@ -58,9 +58,13 @@ final class AddCreatorApplicationOpenAnchor extends Migration
             if ($this->db->DBDriver === 'MySQLi') {
                 // MySQL 8 / MariaDB 11: generated column, VIRTUAL (nothing
                 // stored; the UNIQUE index is maintained on the fly).
+                // Nullable BY DEFAULT — the explicit NULL tail is portable
+                // on MySQL but a SYNTAX ERROR on MariaDB 11.4 (observed on
+                // the Schema Contract Matrix's MariaDB leg: "right syntax
+                // to use near 'NULL'"), so no NULL token rides the ALTER.
                 $this->db->query(
                     'ALTER TABLE ' . $table
-                    . ' ADD COLUMN ' . $column . ' BIGINT UNSIGNED GENERATED ALWAYS AS (' . self::EXPRESSION . ') VIRTUAL NULL',
+                    . ' ADD COLUMN ' . $column . ' BIGINT UNSIGNED GENERATED ALWAYS AS (' . self::EXPRESSION . ') VIRTUAL',
                 );
             } else {
                 // SQLite 3.31+: VIRTUAL generated column; no NULL token in
