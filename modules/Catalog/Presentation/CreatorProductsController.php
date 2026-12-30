@@ -89,7 +89,7 @@ final class CreatorProductsController extends Controller
         return view('creator/products/form', $this->formViewModel(
             $this->formValues(null),
             [],
-            'creator/products',
+            '/creator/products',
             null,
         ));
     }
@@ -141,10 +141,14 @@ final class CreatorProductsController extends Controller
             return redirect()->to('creator/products');
         }
 
+        // The edit query hands over the ProductDetail DTO; the form helpers
+        // take its ViewModel-safe array form (F-15: this used to fatal).
+        $detail = $detail->toArray();
+
         return view('creator/products/form', $this->formViewModel(
             $this->formValues($detail),
             [],
-            'creator/products/' . $productId . '/update',
+            '/creator/products/' . $productId . '/update',
             $productId,
             $detail,
         ));

@@ -10,6 +10,11 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "agent-browser": "0.45.1",
     "vite": "^6.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "agent-browser@0.45.1": true
   }
 }

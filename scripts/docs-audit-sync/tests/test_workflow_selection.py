@@ -22,9 +22,18 @@ WORKFLOW_REGISTRY = json.load(open(os.path.join(REPO, ".github/audit/workflow-re
 
 
 class Applicability(unittest.TestCase):
-    def test_identity_change_expects_only_ci(self):
+    # WO Phase 5: the Browser Agent Smoke runs on every application change
+    # (its lanes see what PHPUnit cannot: rendered pages, real navigation).
+    def test_identity_change_expects_ci_and_browser_smoke(self):
         ids = reg.applicable_workflows(["modules/Identity/Controllers/Auth.php"], WORKFLOW_REGISTRY)
-        self.assertEqual(ids, ["engineering-ci"])
+        self.assertEqual(sorted(ids), ["browser-agent-smoke", "engineering-ci"])
+
+    def test_browser_smoke_change_expects_ci_and_browser_smoke(self):
+        ids = reg.applicable_workflows(["tests/browser-agent/scenarios/buyer.sh"], WORKFLOW_REGISTRY)
+        self.assertEqual(sorted(ids), ["browser-agent-smoke", "engineering-ci"])
+
+    def test_docs_change_does_not_fire_browser_smoke(self):
+        self.assertEqual(reg.applicable_workflows(["docs/MEMORY.md"], WORKFLOW_REGISTRY), ["engineering-ci"])
 
     def test_harness_change_expects_ci_and_harn09(self):
         ids = reg.applicable_workflows(["scripts/harness/harn09-compose-proof.sh"], WORKFLOW_REGISTRY)
@@ -32,11 +41,11 @@ class Applicability(unittest.TestCase):
 
     def test_migration_change_expects_ci_and_schema_matrix(self):
         ids = reg.applicable_workflows(["modules/Catalog/Database/Migrations/0010_x.php"], WORKFLOW_REGISTRY)
-        self.assertEqual(sorted(ids), ["engineering-ci", "schema-contract-matrix"])
+        self.assertEqual(sorted(ids), ["browser-agent-smoke", "engineering-ci", "schema-contract-matrix"])
 
     def test_asset_storage_change_expects_ci_and_local_proof(self):
         ids = reg.applicable_workflows(["modules/Asset/Infrastructure/Adapters/Storage/S3SigV4Adapter.php"], WORKFLOW_REGISTRY)
-        self.assertEqual(sorted(ids), ["asset-s3-local-proof", "engineering-ci"])
+        self.assertEqual(sorted(ids), ["asset-s3-local-proof", "browser-agent-smoke", "engineering-ci"])
 
     def test_workflow_yaml_change_fires_that_workflow(self):
         ids = reg.applicable_workflows([".github/workflows/harness-harn09.yml"], WORKFLOW_REGISTRY)

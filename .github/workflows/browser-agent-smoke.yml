@@ -1,0 +1,143 @@
+name: Browser Agent Smoke (WO Phase 5)
+
+# WO Phase 5 (§8, §12.1): the Agent Browser smoke against the REAL application
+# served by scripts/browser-agent/router.php on an isolated TEST database
+# (fontmarket_browser — name-guarded, seeded with fictional identities).
+# These are the lanes PHPUnit cannot see: rendered pages, real navigation in a
+# browser, responsive overflow, state that dies with the request.
+#
+# Exit policy (scripts/browser-agent/smoke.sh): 1 on any FAILED step. A
+# KNOWN-FAIL step reproduces a recorded finding (inventory §15) and does not
+# fail the run; the day the missing control appears the step FAILS and the
+# lane must be removed. Published evidence is summary.json + steps.tsv +
+# screenshots of seeded fictional pages — never seed.json (it carries the
+# seeded test password).
+#
+# ponytail: no VLM review in CI — the visual checkpoints are reviewed
+# selectively and reported apart (summary.json: vlm_visual_review=NOT_RUN).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "modules/**"
+      - "resources/**"
+      - "tests/browser-agent/**"
+      - "tests/_support/CommerceE2E/**"
+      - "scripts/browser-agent/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.js"
+      - "composer.json"
+      - "composer.lock"
+      - ".github/workflows/browser-agent-smoke.yml"
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: "PHP 8.4 / agent-browser — five journeys on the isolated app"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: fontmarket_browser
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      SMOKE_DB_HOST: 127.0.0.1
+      SMOKE_DB_PORT: '3306'
+      SMOKE_DB_NAME: fontmarket_browser
+      SMOKE_DB_USER: root
+      SMOKE_DB_PASS: root
+      SMOKE_BASE_URL: http://127.0.0.1:8089/
+      SMOKE_CI_ENV: testing
+      ENVIRONMENT: ci
+      # agent-browser on a GitHub runner: no sandbox user, shared memory is small.
+      AB_ARGS: "--no-sandbox,--disable-dev-shm-usage,--disable-gpu"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, sqlite3, pdo_sqlite, curl, mysqli
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist
+          npm ci
+
+      - name: Frontend build (the pages under smoke load the built CSS/JS)
+        run: npm run build
+
+      # The browser binary is version-keyed: the cache is reused only for the
+      # exact agent-browser version pinned in package.json.
+      - name: Cache the browser binary (keyed on the pinned agent-browser version)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agent-browser
+          key: agent-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install the browser (the documented installer; system libraries included)
+        run: npx agent-browser install --with-deps
+
+      - name: Migrate the isolated database
+        run: php scripts/browser-agent/console.php migrate --all
+
+      - name: Seed the isolated database (production journey paths, fictional identities)
+        env:
+          FONTMARKET_MYSQL_HOST: 127.0.0.1
+          FONTMARKET_MYSQL_PORT: '3306'
+          FONTMARKET_MYSQL_DB: fontmarket_browser
+          FONTMARKET_MYSQL_USER: root
+          FONTMARKET_MYSQL_PASSWORD: root
+          FONTMARKET_BROWSER_SEED: '1'
+        run: |
+          set -o pipefail
+          mkdir -p build/browser-agent
+          php vendor/bin/phpunit --filter SmokeSeedTest 2>&1 | tee build/browser-agent/seed.log
+          grep -E '^(OK|Tests:|FAILURES|ERRORS)' build/browser-agent/seed.log | tail -2 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Serve the isolated application (one process — in-memory sandbox state is per request)
+        run: |
+          setsid php -S 127.0.0.1:8089 -t public scripts/browser-agent/router.php > build/browser-agent/server.log 2>&1 &
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8089/ || true)
+            [ "$code" = 200 ] && break
+            sleep 0.5
+          done
+          echo "server answered $code after $i probes" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 200 ]
+
+      - name: "Agent Browser smoke — guest, buyer, creator, access, responsive"
+        run: |
+          set -o pipefail
+          scripts/browser-agent/smoke.sh 2>&1 | tee build/browser-agent/smoke.log
+          status=${PIPESTATUS[0]}
+          grep -E '^steps:' build/browser-agent/smoke.log | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: "Upload the smoke evidence (summary, steps, screenshots of seeded fictional pages; never seed.json)"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-agent-smoke-evidence
+          path: |
+            build/browser-agent/
+            artifacts/browser-agent/runs/
+          if-no-files-found: warn

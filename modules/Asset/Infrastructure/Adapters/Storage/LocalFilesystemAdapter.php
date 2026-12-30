@@ -38,11 +38,12 @@ final class LocalFilesystemAdapter implements StorageAdapterInterface
 
     /**
      * @param string|null $baseDir override for tests; defaults to
-     *                              writable/uploads/assets (WRITABLEPATH)
+     *                              writable/uploads/assets (WRITEPATH — the
+     *                              framework's WRITABLEPATH no longer exists)
      */
     public function __construct(?string $baseDir = null)
     {
-        $this->baseDir = rtrim($baseDir ?? (defined('WRITABLEPATH') ? WRITABLEPATH . 'uploads/assets' : sys_get_temp_dir() . '/fontmarket-assets'), '/');
+        $this->baseDir = rtrim($baseDir ?? (defined('WRITEPATH') ? WRITEPATH . 'uploads/assets' : sys_get_temp_dir() . '/fontmarket-assets'), '/');
         $this->ensureRoots();
     }
 

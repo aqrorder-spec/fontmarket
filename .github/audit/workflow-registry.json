@@ -105,6 +105,37 @@
       "registry_note": "Registered by the DOCS-AUDIT-SYNC batch: this fourth source workflow exists in the live tree but predates/escapes the work-order §1/§7 baseline table; without a registry entry its runs would surface as UNMAPPED_WORKFLOW."
     },
     {
+      "id": "browser-agent-smoke",
+      "workflow_name": "Browser Agent Smoke (WO Phase 5)",
+      "workflow_file": ".github/workflows/browser-agent-smoke.yml",
+      "events": [
+        "push",
+        "workflow_dispatch"
+      ],
+      "required_for": [
+        "browser_smoke_change"
+      ],
+      "path_rules": [
+        "app/**",
+        "modules/**",
+        "resources/**",
+        "tests/browser-agent/**",
+        "tests/_support/CommerceE2E/**",
+        "scripts/browser-agent/**",
+        "package.json",
+        "package-lock.json",
+        "vite.config.js",
+        "composer.json",
+        "composer.lock",
+        ".github/workflows/browser-agent-smoke.yml"
+      ],
+      "evidence_classes": [
+        "browser_agent_smoke",
+        "browser_agent_artifact"
+      ],
+      "registry_note": "WO Phase 5 (2026-12-30): the Agent Browser smoke on the isolated application (scripts/browser-agent/router.php, database fontmarket_browser). KNOWN-FAIL steps reproduce recorded findings (inventory section 15) by finding id and do not fail the run; the summary.json totals carry them separately."
+    },
+    {
       "id": "docs-audit-sync",
       "workflow_name": "Docs Audit Sync",
       "workflow_file": ".github/workflows/docs-audit-sync.yml",

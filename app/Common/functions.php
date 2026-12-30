@@ -65,8 +65,10 @@ if (! function_exists('auth')) {
 
 if (! function_exists('asset')) {
     /**
-     * Vite manifest asset URL (ADR-0003). Falls back to /resources path
-     * when the manifest is absent (pre-build dev).
+     * Vite manifest asset URL (ADR-0003). Entries are written relative to
+     * the resources/ root ('resources/css/app.css' or 'css/app.css' alike):
+     * the Vite manifest is keyed without that root. Falls back to the
+     * /resources path when the manifest is absent (pre-build dev).
      */
     function asset(string $entry): string
     {
@@ -78,9 +80,10 @@ if (! function_exists('asset')) {
             $manifest = json_decode((string) file_get_contents($manifestPath), true) ?: [];
         }
 
-        $file = $manifest[$entry]['file'] ?? null;
+        $key  = preg_replace('@\Aresources/@', '', $entry) ?? $entry;
+        $file = $manifest[$key]['file'] ?? null;
 
-        return $file === null ? '/resources/' . $entry : '/build/' . $file;
+        return $file === null ? '/resources/' . $key : '/build/' . $file;
     }
 }
 

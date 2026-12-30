@@ -58,6 +58,9 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
 
     private static bool $repointed = false;
 
+    /** The password of every user {@see actor()} creates (a seeded test identity). */
+    public const ACTOR_PASSWORD = 'CommerceE2e!2345';
+
     private string $assetBaseDir = '';
 
     protected function setUp(): void
@@ -85,7 +88,7 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
 
         $this->assertSame('MySQLi', $db->DBDriver, 'CommerceE2E runs on the MySQLi driver — the production engine.');
         $this->assertMatchesRegularExpression(
-            '/\A(?:fontmarket_)?(?:ci|e2e|test)\z/',
+            '/\A(?:fontmarket_)?(?:ci|e2e|test|browser)\z/',
             (string) $db->query('SELECT DATABASE() AS db')->getRowArray()['db'],
             'The lane wipes rows: it refuses any database whose name does not declare itself a test database.',
         );
@@ -103,7 +106,7 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
         // The asset bindings are re-asserted from the environment first (the
         // registrar's own per-request gesture), so a scanner a previous lane
         // swapped in never leaks.
-        $this->assetBaseDir = sys_get_temp_dir() . '/fontmarket-e2e-' . bin2hex(random_bytes(4));
+        $this->assetBaseDir = $this->assetStorageDirectory();
         AssetServices::register();
         AssetServices::reset();
         $this->pointStorageAt($this->assetBaseDir);
@@ -127,10 +130,19 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
     {
         $this->restoreProvider();
 
-        if (MysqlLane::envPresent()) {
-            $this->wipeRows();
+        if ($this->cleansUpAfterTest()) {
+            if (MysqlLane::envPresent()) {
+                $this->wipeRows();
+            }
+
+            $this->removeStorageDirectory();
         }
 
+        parent::tearDown();
+    }
+
+    private function removeStorageDirectory(): void
+    {
         if ($this->assetBaseDir !== '' && is_dir($this->assetBaseDir)) {
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->assetBaseDir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST) as $path) {
                 $path->isDir() ? rmdir($path->getPathname()) : unlink($path->getPathname());
@@ -138,8 +150,6 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
 
             rmdir($this->assetBaseDir);
         }
-
-        parent::tearDown();
     }
 
     /** Messages the application handed the mail transport during this test. */
@@ -174,7 +184,7 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
         $user->fill([
             'username' => $prefix . '-' . $suffix,
             'email'    => $prefix . '-' . $suffix . '@example.test',
-            'password' => 'CommerceE2e!2345',
+            'password' => self::ACTOR_PASSWORD,
         ]);
         $users->save($user);
 
@@ -553,6 +563,21 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
             ->where('status', 'pending')
             ->where('next_attempt_at IS NOT NULL', null, false)
             ->update(['next_attempt_at' => date('Y-m-d H:i:s')]);
+    }
+
+    /** The directory the REAL local adapter stores this test's objects in. */
+    protected function assetStorageDirectory(): string
+    {
+        return sys_get_temp_dir() . '/fontmarket-e2e-' . bin2hex(random_bytes(4));
+    }
+
+    /**
+     * Whether tearDown wipes the rows and removes the storage directory. A
+     * seed lane turns this off: its rows and bytes are the point.
+     */
+    protected function cleansUpAfterTest(): bool
+    {
+        return true;
     }
 
     private function wipeRows(): void

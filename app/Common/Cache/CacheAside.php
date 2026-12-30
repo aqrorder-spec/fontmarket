@@ -84,6 +84,13 @@ final class CacheAside
     /**
      * Invalidate namespaces after a write commits: bump each namespace
      * version, orphaning every entry written under the previous one.
+     *
+     * The counter must outlive the entries written under it. The file
+     * handler's increment() gives a MISSING counter a 60 s TTL — shorter
+     * than the entry TTLs — so after a quiet minute the counter had
+     * expired, the next bump restarted at v1 and every orphaned v1 entry
+     * was hit again (F-21). A missing counter is created without expiry;
+     * increment() then keeps that TTL.
      */
     public static function invalidate(string ...$namespaces): void
     {
@@ -94,13 +101,24 @@ final class CacheAside
         $cache = self::cache();
 
         foreach ($namespaces as $namespace) {
-            $cache->increment(self::versionKey($namespace));
+            $key = self::versionKey($namespace);
+
+            if ($cache->get($key) === null) {
+                $cache->save($key, 0, 0);
+            }
+
+            $cache->increment($key);
         }
     }
 
     /**
      * Flush every kernel entry + version (test seam; file handler also
      * supports deleteMatching for owner-side ops tooling).
+     *
+     * deleteMatching() is not portable: the file and mock handlers match
+     * the pattern against names that already carry the configured key
+     * prefix, the Redis handler adds the prefix itself. Both spellings are
+     * issued; the one a handler does not expect matches nothing (F-22).
      */
     public static function flush(): void
     {
@@ -108,7 +126,10 @@ final class CacheAside
             return;
         }
 
-        self::cache()->deleteMatching(self::PREFIX . '*');
+        $cache = self::cache();
+
+        $cache->deleteMatching(self::PREFIX . '*');
+        $cache->deleteMatching(config('Cache')->prefix . self::PREFIX . '*');
     }
 
     /**

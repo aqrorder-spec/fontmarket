@@ -136,3 +136,6 @@ tests/_support/Asset/*.err
 /writable/fm-backup-*.sqlite
 /writable/fm-restored.sqlite
 /writable/loadtest.sqlite
+
+# WO Phase 5: ephemeral Agent Browser output (seed.json carries the seeded test password)
+/artifacts/

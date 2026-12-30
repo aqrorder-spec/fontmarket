@@ -61,16 +61,21 @@ final class OutboxDrainSparkSmokeTest extends MysqlConcurrencyTestCase
      */
     private function runSpark(string ...$args): array
     {
-        $lane   = MysqlLane::env();
+        $lane = MysqlLane::env();
+
+        // F-23: a child PHP process never receives dotted environment names,
+        // so the old `database.default.*` pinning was a no-op and the child
+        // drained whatever .env pointed at (locally: the developer's own
+        // database). The isolated console overrides the LOADED database
+        // configuration from SMOKE_DB_* — the same entry the browser smoke uses.
         $env    = MysqlLane::childEnv() + [
-            // The child boots from .env; pin it to THIS lane's engine explicitly.
-            'database.default.hostname' => $lane['host'],
-            'database.default.port'     => $lane['port'],
-            'database.default.database' => $lane['database'],
-            'database.default.username' => $lane['username'],
-            'database.default.password' => $lane['password'],
+            'SMOKE_DB_HOST' => $lane['host'],
+            'SMOKE_DB_PORT' => $lane['port'],
+            'SMOKE_DB_NAME' => $lane['database'],
+            'SMOKE_DB_USER' => $lane['username'],
+            'SMOKE_DB_PASS' => $lane['password'],
         ];
-        $cmd    = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(ROOTPATH . 'spark')
+        $cmd    = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(ROOTPATH . 'scripts/browser-agent/console.php')
             . ' ' . implode(' ', array_map('escapeshellarg', $args));
         $pipes  = [];
         $proc   = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
