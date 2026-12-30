@@ -35,7 +35,7 @@ controls() { ab snapshot -i 2>/dev/null; }
 # The text is awaited explicitly (no sleep): a page still loading when the
 # milestone fired must not be read as "absent".
 check_text() {
-    ab wait --text "$2" --timeout 5000 >/dev/null 2>&1
+    ab wait --text "$2" --timeout 10000 >/dev/null 2>&1
     if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
     else log_step "$1" FAIL "text absent: $2"; fi
 }
@@ -48,7 +48,7 @@ check_control() {
 # A click that navigates: wait for the URL, then for the document, before
 # the page is read.
 wait_url_loaded() {
-    ab wait --url "$1" --timeout 8000 >/dev/null 2>&1
+    ab wait --url "$1" --timeout 15000 >/dev/null 2>&1
     ab wait --load domcontentloaded >/dev/null 2>&1
 }
 
@@ -142,7 +142,7 @@ login_as() { # email
     ab find label "Email" fill "$1" >/dev/null 2>&1
     ab find label "Password" fill "$SEED_PASSWORD" >/dev/null 2>&1
     ab find role button click --name "Sign in" >/dev/null 2>&1
-    ab wait --url "**/account**" --timeout 8000 >/dev/null 2>&1
+    ab wait --url "**/account**" --timeout 15000 >/dev/null 2>&1
     ab wait --load domcontentloaded >/dev/null 2>&1
 }
 

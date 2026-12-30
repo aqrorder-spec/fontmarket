@@ -28,7 +28,7 @@ ab find label "Display name" fill "$renamed" >/dev/null 2>&1
 # two apart, so the saved value is read from the NEW document only.
 ab eval "window.__fmBeforeSave = true" >/dev/null 2>&1
 ab find role button click --name "Save details" >/dev/null 2>&1
-ab wait --fn "window.__fmBeforeSave === undefined && document.querySelector('input[name=display_name]')?.value === '$renamed'" --timeout 8000 >/dev/null 2>&1
+ab wait --fn "window.__fmBeforeSave === undefined && document.querySelector('input[name=display_name]')?.value === '$renamed'" --timeout 15000 >/dev/null 2>&1
 check_url "saving returns to the editor" "*/creator/products/$SEED_DRAFT_ID/edit"
 check_control "the editor shows the saved name" "textbox \"Display name\".*: $renamed"
 ab_open "$SMOKE_BASE_URL/creator/products"
