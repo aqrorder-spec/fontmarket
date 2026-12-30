@@ -128,6 +128,66 @@ final class SettingsAccessTest extends TestCase
             $response->assertSee('Reason');
     }
 
+    /**
+     * PM7-REM-01 (PM-AUD-07 PM7-SET-04): a POST that OMITS an optional
+     * key is OFF-CONTRACT (the bulk form always posts all inputs) — the
+     * omission must be a NO-OP, never a silent reset of the stored value.
+     * The staged fee must survive an omission POST untouched.
+     */
+    public function testAnOmittedOptionalFieldLeavesTheStoredValueUnchanged(): void
+    {
+        \Config\Services::registerModules(); // the standing harness gap (PM4 lesson-5)
+
+        $this->loginAs('admin');
+
+        // Stage the operator's deliberate live fee first.
+        $this->settingsService()->update(self::stagingAdmin(), 'platformFeePercent', '12.5', 'pm7-rem-01 lane staging');
+
+        $payload = $this->validPayload();
+        unset($payload['platformFeePercent']); // the off-contract omission
+
+        $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
+
+        self::assertSame(12.5, $this->settingsService()->platformFeePercent());
+    }
+
+    /**
+     * PM7-REM-01 (PM7-SET-04 pin): the real form's EXPLICIT empty box
+     * still means fee OFF (TBD DEC-010) — the omission no-op and the
+     * explicit-empty semantics stay distinct.
+     */
+    public function testAnExplicitlyEmptyFeeStillMeansOff(): void
+    {
+        \Config\Services::registerModules(); // the standing harness gap (PM4 lesson-5)
+
+        $this->loginAs('admin');
+
+        $this->settingsService()->update(self::stagingAdmin(), 'platformFeePercent', '12.5', 'pm7-rem-01 lane staging');
+
+        $payload = $this->validPayload();
+        $payload['platformFeePercent'] = ''; // the real form's explicit empty box
+
+        $this->post('admin/settings', $this->withCsrf($payload))->assertRedirect();
+
+        self::assertNull($this->settingsService()->platformFeePercent());
+    }
+
+    private function settingsService(): \Modules\Settings\Application\Contracts\SettingsServiceInterface
+    {
+        return \Modules\Settings\Config\Services::settingsService();
+    }
+
+    private static function stagingAdmin(): \Common\Authorization\ActorContext
+    {
+        return new \Common\Authorization\ActorContext(
+            1,
+            'admin@example.test',
+            ['admin'],
+            [\Common\Authorization\Permissions::ADMIN_SETTINGS_MANAGE],
+            'req_pm7_rem_01',
+        );
+    }
+
     // --------------------------------------------------------------------
     // Helpers
     // --------------------------------------------------------------------
