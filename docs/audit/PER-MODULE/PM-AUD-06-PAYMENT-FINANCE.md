@@ -106,3 +106,27 @@ The ledger's only production entry path is the wiring in `Finance/Config/Service
 ## 5. Closure status
 
 READ-ONLY audit batch: zero code/schema/workflow paths; the probe lanes were deleted before this document was written and the tree verified clean. The remediation is a separate batch (PM6-REM-01, plan next). Next per the recorded sequencing after PM6-REM-01: **Settings (28), the last PRESENT row without a deep audit** — then the per-module series is complete (18 roots / 28 rows dispositioned).
+
+---
+
+## 6. Remediation closure — PM6-REM-01 (append-only, 2026-12-30 — GREEN `4254ec3`)
+
+The user's work order carried the remediation ("audit + remediasi"): every PM-AUD-06 finding is remediated in the SAME session, as its own batch per the series' §2.2 discipline — plan `docs/plans/2026-12-30-pm6-rem-01-late-recovery-retry-gates-finance-wiring.md`, RED `1632cfd` (every lane observed RED locally first, quoted in the commit), GREEN `4254ec3`, ZERO migration paths:
+
+| Finding | Disposition |
+|---|---|
+| PM6-PAY-01 (P3, PROVEN) | **REMEDIATED** — `ResolveLateRecovery::resolve` resolves the self-asserted `--by` against the real RBAC directory and gates `finance.refunds.process` (the F06-REM recipe verbatim: audited `payment.late_recovery_refused_unauthorized` + typed exception + zero state movement); the CLI's `--by` is REQUIRED; the command's FIRST lanes (authorized × re-read stored state / unknown / unprivileged / already-resolved) 4/4 GREEN. |
+| PM6-PAY-02 (P3, PROVEN) | **REMEDIATED** — `RetryRefundOperation::handle(string $refundRef, int $operatorId = 0)`: the INTERACTIVE surface (`payment:retry-refund --by`, required, audited `payment.retry_refund_refused_unauthorized` refusal) is gated; the default 0 stays the explicit SYSTEM arm (ProcessRefund/ReconcileRefunds/settle_child — zero call-site changes); 3/3 lanes GREEN (unknown / unprivileged / system-arm-never-refuses). |
+| PM6-FIN-01 (P3, PROVEN by mutation) | **REMEDIATED** — the finance production wiring has lanes: `SettlementWiringTest` (one real `order.paid` outbox row → the REAL OutboxProcessor over the registered SettlementSubscriber → exactly ONE `order_settlement` ledger transaction + its entries + its audit row) and `RefundAdjustmentWiringTest` (one `finance.refund_processed` row → exactly ONE `refund_adjustment` + the cumulative anchor + the audit row), both through the cold-started Finance registry (the AnalyticsWildcardWiring recipe); **the mutation re-run as their acceptance — both lanes RED under the removed subscriptions, the wiring restored, tree verified clean**. |
+| PM6-QA-01 (P4, PROVEN) | **REMEDIATED** — the InMemory late-recovery double's `resolve()` now uses `array_replace` (the array union kept the LEFT side's status/resolved_* keys — the fixture answered true while the row stayed open); the authorized lane's STORED-ROW re-read is the fixture's permanent acceptance (MEMORY lesson 17). |
+| PM6-PAY-03 (P4) | **REMEDIATED** — `FinanceController::process()` carries the `AuthorizationDeniedException` catch its `approve()` sibling has (`renderDeniedRedirect`; the gate itself is the command's — PM5-REM-02). |
+| Owner-side (unchanged) | F14 / PD-02 / PD-03 / PD-04 / the PRODUCTION_GAPS list — recorded OPEN, never decided here. |
+
+**Local GREEN observed first:** the full Tests suite **2347/10397** with 66 env-skips (the single failure the pre-existing local SQLite-dialect artifact lane, present in the pre-batch baseline; +9 lanes vs the 2338 baseline) · Security **271/867 GREEN**. **The MysqlConcurrency suite's evidence is CI-side this batch** (the sandbox's MySQL binary is gone — the settle_child worker's retry call keeps the default system arm, verified by read). CI on the final head: recorded in §7. HARN-01..08 frozen; no credentials; HARN-09 runtime stays OPEN/owner-blocked. **Zero migration paths; the PK/FK posture untouched** (the standing discipline).
+
+## 7. Batch push evidence (the closure record, 2026-12-30 — first-hand)
+
+- **The audit batch** `f5b55c2`: CI [52734119760](https://github.com/aqrorder-spec/fontmarket/actions/runs/52734119760) **SUCCESS** + Docs Audit Sync [52734181927](https://github.com/aqrorder-spec/fontmarket/actions/runs/52734181927) **SUCCESS** (verified first-hand before the remediation push).
+- **The remediation batch** RED `1632cfd` + GREEN `4254ec3` + this closure: the CI run on the final head recorded below at push time (the full three suites on the MySQL service — the engine-side evidence the local sandbox could not provide).
+
+**Next per the recorded sequencing: Settings (28)** — the last PRESENT row without a deep audit; then the per-module deep-audit series is COMPLETE through the recorded group.
