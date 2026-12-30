@@ -239,13 +239,13 @@ try {
     assertTrue(preg_match('/^function normalizeGenerationExpression\(.*?\n\}/ms', $exporterSource, $genMatch) === 1, 'normalizeGenerationExpression function not found in exporter.');
     eval($genMatch[0]);
 
-    $mysql8GeneratedColumn = "(case when (`status` in (_utf8mb4'submitted',_utf8mb4'under_review')) then `user_id` end)";
+    $mysql8GeneratedColumn = "(case when (`status` in (_utf8mb4\'submitted\',_utf8mb4\'under_review\')) then `user_id` end)";
     $mariaDb11GeneratedColumn = "case when `status` in ('submitted','under_review') then `user_id` end";
 
     $canonicalMySql   = normalizeGenerationExpression($mysql8GeneratedColumn);
     $canonicalMariaDb = normalizeGenerationExpression($mariaDb11GeneratedColumn);
 
-    assertTrue($canonicalMySql === $canonicalMariaDb, 'MySQL 8.4 and MariaDB 11.4 representations of the SAME generated expression must normalize identically (observed drift: introducers + parentheses).');
+    assertTrue($canonicalMySql === $canonicalMariaDb, 'MySQL 8.4 and MariaDB 11.4 representations of the SAME generated expression must normalize identically (observed drift: introducers + parentheses + backslash-escaped quotes).');;
     assertTrue($canonicalMySql === "casewhenstatusin'submitted','under_review'thenuser_idend", 'The canonical form is the introducer/backtick/parenthesis/whitespace-free token stream.');
     assertTrue(normalizeGenerationExpression('') === '', 'An empty expression (non-generated column) stays empty.');
     assertTrue(

@@ -125,6 +125,9 @@ function normalizeGenerationExpression(string $expression): string
     // engines agree on, so a REAL semantic difference stays visible.
     $canonical = strtolower(trim($expression));
     $canonical = str_replace('_utf8mb4', '', $canonical);
+    // MySQL also escapes the string literals' quotes as backslash-quote —
+    // the introducer removal leaves the raw backslashes behind.
+    $canonical = str_replace('\\', '', $canonical);
     $canonical = preg_replace('/[`()\s]/', '', $canonical) ?? $canonical;
 
     return $canonical;
