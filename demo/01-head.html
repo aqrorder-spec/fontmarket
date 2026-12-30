@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>FontMarket — interactive demo</title>
+<meta name="description" content="Static interactive demo replica of the FontMarket digital font marketplace (CodeIgniter 4 modular monolith). Demo data only.">
+<style>
+/* ============================================================
+   FontMarket demo — design tokens replicated verbatim from the
+   real app's resources/css/app.css (repo aqrorder-spec/fontmarket).
+   Demo-only additions are marked with [demo].
+   ============================================================ */
+
+:root {
+  --fm-ink: #1c232e;
+  --fm-ink-soft: #55606e;
+  --fm-line: #e3e7ee;
+  --fm-bg: #ffffff;
+  --fm-bg-soft: #f6f8fb;
+  --fm-brand: #2451d8;
+  --fm-brand-soft: #eef2ff;
+  --fm-accent: #0f9d6f;
+  --fm-danger: #c23b3b;
+  --fm-radius: 10px;
+  --fm-shadow: 0 1px 2px rgba(28, 35, 46, 0.06), 0 8px 24px rgba(28, 35, 46, 0.08);
+  --fm-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fm-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html { font-family: var(--fm-sans); color: var(--fm-ink); background: var(--fm-bg); }
+
+body { margin: 0; line-height: 1.55; }
+
+a { color: var(--fm-brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.fm-container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+.fm-header { border-bottom: 1px solid var(--fm-line); background: var(--fm-bg); }
+.fm-header .fm-container { display: flex; align-items: center; gap: 18px; min-height: 60px; }
+.fm-logo { font-weight: 700; letter-spacing: 0.02em; color: var(--fm-ink); }
+.fm-nav { display: flex; gap: 14px; flex: 1; flex-wrap: wrap; }
+.fm-nav a { color: var(--fm-ink-soft); }
+
+.fm-footer { border-top: 1px solid var(--fm-line); margin-top: 48px; padding: 22px 0; color: var(--fm-ink-soft); font-size: 0.9rem; }
+
+.fm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; }
+
+.fm-card { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); background: var(--fm-bg); box-shadow: var(--fm-shadow); overflow: hidden; }
+.fm-card-cover { aspect-ratio: 4 / 3; display: grid; place-items: center; background: var(--fm-bg-soft); color: var(--fm-ink-soft); }
+.fm-card-body { padding: 12px 14px; }
+.fm-card-title { font-size: 1rem; margin: 0 0 4px; }
+.fm-card-meta { color: var(--fm-ink-soft); font-size: 0.86rem; }
+
+.fm-btn { display: inline-block; border: 1px solid var(--fm-brand); background: var(--fm-brand); color: #fff; padding: 9px 16px; border-radius: 8px; font: inherit; cursor: pointer; }
+.fm-btn[disabled] { opacity: 0.55; cursor: not-allowed; }
+.fm-btn--ghost { background: transparent; color: var(--fm-brand); }
+.fm-btn--danger { border-color: var(--fm-danger); background: var(--fm-danger); }
+.fm-btn--small { padding: 5px 10px; font-size: 0.86rem; border-radius: 7px; }
+
+.fm-badge { display: inline-block; border: 1px solid var(--fm-line); border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; color: var(--fm-ink-soft); }
+.fm-badge--ok { border-color: var(--fm-accent); color: var(--fm-accent); }
+.fm-badge--warn { border-color: #b8860b; color: #b8860b; }
+.fm-badge--bad { border-color: var(--fm-danger); color: var(--fm-danger); }
+
+.fm-table { width: 100%; border-collapse: collapse; }
+.fm-table th, .fm-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--fm-line); font-size: 0.92rem; vertical-align: top; }
+.fm-table th { color: var(--fm-ink-soft); font-weight: 600; }
+
+.fm-form label { display: block; font-size: 0.86rem; color: var(--fm-ink-soft); margin: 12px 0 4px; }
+.fm-form input, .fm-form select, .fm-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; background: #fff; }
+.fm-form textarea { min-height: 110px; }
+.fm-field-error { color: var(--fm-danger); font-size: 0.84rem; margin-top: 4px; }
+
+.fm-flash { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 10px 14px; margin: 14px 0; background: var(--fm-bg-soft); }
+.fm-flash--error, .fm-alert--error { border-color: var(--fm-danger); color: var(--fm-danger); background: #fdf3f3; }
+.fm-flash--ok, .fm-alert--success { border-color: var(--fm-accent); color: var(--fm-accent); background: #f1faf7; }
+
+.fm-empty { border: 1px dashed var(--fm-line); border-radius: var(--fm-radius); color: var(--fm-ink-soft); text-align: center; padding: 34px 18px; }
+
+.fm-specimen { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; background: #fff; }
+.fm-specimen-preview { font-size: 28px; min-height: 60px; white-space: pre-wrap; word-break: break-word; }
+.fm-specimen-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+.fm-specimen-controls input[type='range'] { width: 170px; }
+.fm-specimen-controls input[type='text'] { padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; }
+.fm-specimen-controls label { display: grid; gap: 4px; font-size: 0.84rem; color: var(--fm-ink-soft); }
+
+.fm-pagination { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 22px 0; color: var(--fm-ink-soft); }
+
+.fm-money { font-variant-numeric: tabular-nums; }
+.fm-muted { color: var(--fm-ink-soft); }
+.fm-mono { font-family: var(--fm-mono); font-size: 0.86em; }
+
+.fm-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+[data-fm-modal] { position: fixed; inset: 0; display: none; place-items: center; background: rgba(20, 26, 36, 0.44); z-index: 50; }
+[data-fm-modal].is-open { display: grid; }
+[data-fm-modal] .fm-modal-box { background: #fff; border-radius: var(--fm-radius); padding: 22px 24px; width: min(520px, 92vw); box-shadow: var(--fm-shadow); max-height: 86vh; overflow: auto; }
+
+[data-fm-tabs] [data-fm-tab-panel] { display: none; }
+[data-fm-tabs] [data-fm-tab-panel].is-active { display: block; }
+
+:focus-visible { outline: 2px solid var(--fm-brand); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  .fm-header .fm-container { flex-wrap: wrap; }
+  .fm-nav { order: 3; width: 100%; }
+}
+
+/* ---- reviews & wishlist (replicated) ---- */
+.fm-reviews__summary, .fm-reviews__own, .fm-reviews__submit { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; margin: 18px 0; background: #fff; }
+.fm-reviews__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.fm-review { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-review__header { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+
+/* ---- search filters (from real app) ---- */
+.fm-search__filters { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 16px 18px; margin: 18px 0; background: #fff; }
+.fm-search__filters legend { font-weight: 600; padding: 0 6px; }
+.fm-form__row { margin: 10px 0; }
+.fm-form__row--pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fm-form__label { display: block; font-size: 0.86rem; color: var(--fm-ink-soft); margin-bottom: 4px; }
+.fm-form__row input, .fm-form__row select { width: 100%; padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; }
+
+/* ---- cart & checkout (from real app) ---- */
+.fm-cart__items, .fm-checkout__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fm-cart__item { display: grid; grid-template-columns: 1fr auto auto auto; gap: 14px; align-items: center; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-cart__item--inactive { opacity: 0.65; }
+.fm-cart__item-info { display: grid; gap: 2px; }
+.fm-cart__price { font-variant-numeric: tabular-nums; text-align: right; }
+.fm-cart__subtotal { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--fm-line); margin-top: 16px; padding: 14px 2px 4px; font-size: 1.05rem; }
+.fm-checkout__totals { width: 100%; max-width: 420px; margin-left: auto; border-collapse: collapse; }
+.fm-checkout__totals th, .fm-checkout__totals td { padding: 7px 8px; border-bottom: 1px solid var(--fm-line); font-size: 0.95rem; }
+.fm-checkout__totals th { color: var(--fm-ink-soft); font-weight: 500; text-align: left; }
+@media (max-width: 720px) { .fm-cart__item { grid-template-columns: 1fr; } }
+
+/* ---- admin chrome (from real app, extended [demo]) ---- */
+body.fm-admin { background: var(--fm-bg-soft); }
+.fm-admin__header { border-bottom: 1px solid var(--fm-line); background: #fff; }
+.fm-admin__header .fm-container { display: flex; align-items: center; gap: 18px; min-height: 56px; flex-wrap: wrap; }
+.fm-admin__nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.92rem; }
+.fm-admin__nav a { color: var(--fm-ink-soft); }
+.fm-admin__page h1 { margin-top: 8px; }
+.fm-admin__page section, .fm-panel { background: #fff; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px 20px; margin: 16px 0; }
+
+/* [demo] KPI tiles + simple SVG charts, same minimal aesthetic */
+.fm-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 16px 0; }
+.fm-kpi { background: #fff; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; }
+.fm-kpi__label { font-size: 0.8rem; color: var(--fm-ink-soft); text-transform: uppercase; letter-spacing: 0.04em; }
+.fm-kpi__value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fm-kpi__hint { font-size: 0.78rem; color: var(--fm-ink-soft); }
+.fm-chart { width: 100%; height: auto; }
+.fm-chart text { font-family: var(--fm-sans); font-size: 10px; fill: var(--fm-ink-soft); }
+
+/* [demo] demo banner + persona switcher */
+.fm-demo-banner { background: #1b2440; color: #dfe6ff; font-size: 0.84rem; }
+.fm-demo-banner .fm-container { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding-top: 8px; padding-bottom: 8px; }
+.fm-demo-banner a { color: #fff; text-decoration: underline; }
+.fm-demo-banner strong { color: #ffd7a8; }
+.fm-demo-personas { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.fm-demo-personas button { border: 1px solid rgba(223, 230, 255, 0.4); background: transparent; color: #dfe6ff; padding: 3px 10px; border-radius: 999px; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.fm-demo-personas button[aria-pressed="true"] { background: #dfe6ff; color: #1b2440; border-color: #dfe6ff; font-weight: 600; }
+
+/* [demo] specimen showcase typography */
+.fm-showcase { font-size: 44px; line-height: 1.15; letter-spacing: -0.01em; }
+.fm-showcase em { font-style: normal; color: var(--fm-brand); }
+
+/* [demo] license comparison */
+.fm-license-form__controls { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.fm-license-form__controls label { display: grid; gap: 4px; font-size: 0.86rem; color: var(--fm-ink-soft); }
+.fm-license-form__controls input { padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; width: 90px; }
+
+/* [demo] about page */
+.fm-about__map { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 14px 0; }
+.fm-about__map span { border: 1px solid var(--fm-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; background: #fff; }
+.fm-2col { display: grid; grid-template-columns: 2fr 1fr; gap: 22px; align-items: start; }
+@media (max-width: 860px) { .fm-2col { grid-template-columns: 1fr; } }
+
+/* [demo] stars */
+.fm-stars { color: #b8860b; letter-spacing: 2px; font-size: 0.9rem; }
+
+/* [demo] steps indicator */
+.fm-steps { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 18px; font-size: 0.82rem; color: var(--fm-ink-soft); }
+.fm-steps span { border: 1px solid var(--fm-line); border-radius: 999px; padding: 3px 12px; background: #fff; }
+.fm-steps span.is-current { border-color: var(--fm-brand); color: var(--fm-brand); font-weight: 600; }
+</style>
+</head>
+<body>

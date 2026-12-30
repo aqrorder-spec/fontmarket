@@ -1,0 +1,2641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>FontMarket — interactive demo</title>
+<meta name="description" content="Static interactive demo replica of the FontMarket digital font marketplace (CodeIgniter 4 modular monolith). Demo data only.">
+<style>
+/* ============================================================
+   FontMarket demo — design tokens replicated verbatim from the
+   real app's resources/css/app.css (repo aqrorder-spec/fontmarket).
+   Demo-only additions are marked with [demo].
+   ============================================================ */
+
+:root {
+  --fm-ink: #1c232e;
+  --fm-ink-soft: #55606e;
+  --fm-line: #e3e7ee;
+  --fm-bg: #ffffff;
+  --fm-bg-soft: #f6f8fb;
+  --fm-brand: #2451d8;
+  --fm-brand-soft: #eef2ff;
+  --fm-accent: #0f9d6f;
+  --fm-danger: #c23b3b;
+  --fm-radius: 10px;
+  --fm-shadow: 0 1px 2px rgba(28, 35, 46, 0.06), 0 8px 24px rgba(28, 35, 46, 0.08);
+  --fm-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fm-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html { font-family: var(--fm-sans); color: var(--fm-ink); background: var(--fm-bg); }
+
+body { margin: 0; line-height: 1.55; }
+
+a { color: var(--fm-brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.fm-container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+.fm-header { border-bottom: 1px solid var(--fm-line); background: var(--fm-bg); }
+.fm-header .fm-container { display: flex; align-items: center; gap: 18px; min-height: 60px; }
+.fm-logo { font-weight: 700; letter-spacing: 0.02em; color: var(--fm-ink); }
+.fm-nav { display: flex; gap: 14px; flex: 1; flex-wrap: wrap; }
+.fm-nav a { color: var(--fm-ink-soft); }
+
+.fm-footer { border-top: 1px solid var(--fm-line); margin-top: 48px; padding: 22px 0; color: var(--fm-ink-soft); font-size: 0.9rem; }
+
+.fm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; }
+
+.fm-card { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); background: var(--fm-bg); box-shadow: var(--fm-shadow); overflow: hidden; }
+.fm-card-cover { aspect-ratio: 4 / 3; display: grid; place-items: center; background: var(--fm-bg-soft); color: var(--fm-ink-soft); }
+.fm-card-body { padding: 12px 14px; }
+.fm-card-title { font-size: 1rem; margin: 0 0 4px; }
+.fm-card-meta { color: var(--fm-ink-soft); font-size: 0.86rem; }
+
+.fm-btn { display: inline-block; border: 1px solid var(--fm-brand); background: var(--fm-brand); color: #fff; padding: 9px 16px; border-radius: 8px; font: inherit; cursor: pointer; }
+.fm-btn[disabled] { opacity: 0.55; cursor: not-allowed; }
+.fm-btn--ghost { background: transparent; color: var(--fm-brand); }
+.fm-btn--danger { border-color: var(--fm-danger); background: var(--fm-danger); }
+.fm-btn--small { padding: 5px 10px; font-size: 0.86rem; border-radius: 7px; }
+
+.fm-badge { display: inline-block; border: 1px solid var(--fm-line); border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; color: var(--fm-ink-soft); }
+.fm-badge--ok { border-color: var(--fm-accent); color: var(--fm-accent); }
+.fm-badge--warn { border-color: #b8860b; color: #b8860b; }
+.fm-badge--bad { border-color: var(--fm-danger); color: var(--fm-danger); }
+
+.fm-table { width: 100%; border-collapse: collapse; }
+.fm-table th, .fm-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--fm-line); font-size: 0.92rem; vertical-align: top; }
+.fm-table th { color: var(--fm-ink-soft); font-weight: 600; }
+
+.fm-form label { display: block; font-size: 0.86rem; color: var(--fm-ink-soft); margin: 12px 0 4px; }
+.fm-form input, .fm-form select, .fm-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; background: #fff; }
+.fm-form textarea { min-height: 110px; }
+.fm-field-error { color: var(--fm-danger); font-size: 0.84rem; margin-top: 4px; }
+
+.fm-flash { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 10px 14px; margin: 14px 0; background: var(--fm-bg-soft); }
+.fm-flash--error, .fm-alert--error { border-color: var(--fm-danger); color: var(--fm-danger); background: #fdf3f3; }
+.fm-flash--ok, .fm-alert--success { border-color: var(--fm-accent); color: var(--fm-accent); background: #f1faf7; }
+
+.fm-empty { border: 1px dashed var(--fm-line); border-radius: var(--fm-radius); color: var(--fm-ink-soft); text-align: center; padding: 34px 18px; }
+
+.fm-specimen { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; background: #fff; }
+.fm-specimen-preview { font-size: 28px; min-height: 60px; white-space: pre-wrap; word-break: break-word; }
+.fm-specimen-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+.fm-specimen-controls input[type='range'] { width: 170px; }
+.fm-specimen-controls input[type='text'] { padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; }
+.fm-specimen-controls label { display: grid; gap: 4px; font-size: 0.84rem; color: var(--fm-ink-soft); }
+
+.fm-pagination { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 22px 0; color: var(--fm-ink-soft); }
+
+.fm-money { font-variant-numeric: tabular-nums; }
+.fm-muted { color: var(--fm-ink-soft); }
+.fm-mono { font-family: var(--fm-mono); font-size: 0.86em; }
+
+.fm-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+[data-fm-modal] { position: fixed; inset: 0; display: none; place-items: center; background: rgba(20, 26, 36, 0.44); z-index: 50; }
+[data-fm-modal].is-open { display: grid; }
+[data-fm-modal] .fm-modal-box { background: #fff; border-radius: var(--fm-radius); padding: 22px 24px; width: min(520px, 92vw); box-shadow: var(--fm-shadow); max-height: 86vh; overflow: auto; }
+
+[data-fm-tabs] [data-fm-tab-panel] { display: none; }
+[data-fm-tabs] [data-fm-tab-panel].is-active { display: block; }
+
+:focus-visible { outline: 2px solid var(--fm-brand); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  .fm-header .fm-container { flex-wrap: wrap; }
+  .fm-nav { order: 3; width: 100%; }
+}
+
+/* ---- reviews & wishlist (replicated) ---- */
+.fm-reviews__summary, .fm-reviews__own, .fm-reviews__submit { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px; margin: 18px 0; background: #fff; }
+.fm-reviews__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.fm-review { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-review__header { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+
+/* ---- search filters (from real app) ---- */
+.fm-search__filters { border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 16px 18px; margin: 18px 0; background: #fff; }
+.fm-search__filters legend { font-weight: 600; padding: 0 6px; }
+.fm-form__row { margin: 10px 0; }
+.fm-form__row--pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fm-form__label { display: block; font-size: 0.86rem; color: var(--fm-ink-soft); margin-bottom: 4px; }
+.fm-form__row input, .fm-form__row select { width: 100%; padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; }
+
+/* ---- cart & checkout (from real app) ---- */
+.fm-cart__items, .fm-checkout__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fm-cart__item { display: grid; grid-template-columns: 1fr auto auto auto; gap: 14px; align-items: center; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; background: #fff; }
+.fm-cart__item--inactive { opacity: 0.65; }
+.fm-cart__item-info { display: grid; gap: 2px; }
+.fm-cart__price { font-variant-numeric: tabular-nums; text-align: right; }
+.fm-cart__subtotal { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--fm-line); margin-top: 16px; padding: 14px 2px 4px; font-size: 1.05rem; }
+.fm-checkout__totals { width: 100%; max-width: 420px; margin-left: auto; border-collapse: collapse; }
+.fm-checkout__totals th, .fm-checkout__totals td { padding: 7px 8px; border-bottom: 1px solid var(--fm-line); font-size: 0.95rem; }
+.fm-checkout__totals th { color: var(--fm-ink-soft); font-weight: 500; text-align: left; }
+@media (max-width: 720px) { .fm-cart__item { grid-template-columns: 1fr; } }
+
+/* ---- admin chrome (from real app, extended [demo]) ---- */
+body.fm-admin { background: var(--fm-bg-soft); }
+.fm-admin__header { border-bottom: 1px solid var(--fm-line); background: #fff; }
+.fm-admin__header .fm-container { display: flex; align-items: center; gap: 18px; min-height: 56px; flex-wrap: wrap; }
+.fm-admin__nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.92rem; }
+.fm-admin__nav a { color: var(--fm-ink-soft); }
+.fm-admin__page h1 { margin-top: 8px; }
+.fm-admin__page section, .fm-panel { background: #fff; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 18px 20px; margin: 16px 0; }
+
+/* [demo] KPI tiles + simple SVG charts, same minimal aesthetic */
+.fm-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 16px 0; }
+.fm-kpi { background: #fff; border: 1px solid var(--fm-line); border-radius: var(--fm-radius); padding: 14px 16px; }
+.fm-kpi__label { font-size: 0.8rem; color: var(--fm-ink-soft); text-transform: uppercase; letter-spacing: 0.04em; }
+.fm-kpi__value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fm-kpi__hint { font-size: 0.78rem; color: var(--fm-ink-soft); }
+.fm-chart { width: 100%; height: auto; }
+.fm-chart text { font-family: var(--fm-sans); font-size: 10px; fill: var(--fm-ink-soft); }
+
+/* [demo] demo banner + persona switcher */
+.fm-demo-banner { background: #1b2440; color: #dfe6ff; font-size: 0.84rem; }
+.fm-demo-banner .fm-container { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding-top: 8px; padding-bottom: 8px; }
+.fm-demo-banner a { color: #fff; text-decoration: underline; }
+.fm-demo-banner strong { color: #ffd7a8; }
+.fm-demo-personas { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.fm-demo-personas button { border: 1px solid rgba(223, 230, 255, 0.4); background: transparent; color: #dfe6ff; padding: 3px 10px; border-radius: 999px; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.fm-demo-personas button[aria-pressed="true"] { background: #dfe6ff; color: #1b2440; border-color: #dfe6ff; font-weight: 600; }
+
+/* [demo] specimen showcase typography */
+.fm-showcase { font-size: 44px; line-height: 1.15; letter-spacing: -0.01em; }
+.fm-showcase em { font-style: normal; color: var(--fm-brand); }
+
+/* [demo] license comparison */
+.fm-license-form__controls { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.fm-license-form__controls label { display: grid; gap: 4px; font-size: 0.86rem; color: var(--fm-ink-soft); }
+.fm-license-form__controls input { padding: 8px 10px; border: 1px solid var(--fm-line); border-radius: 8px; font: inherit; width: 90px; }
+
+/* [demo] about page */
+.fm-about__map { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 14px 0; }
+.fm-about__map span { border: 1px solid var(--fm-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; background: #fff; }
+.fm-2col { display: grid; grid-template-columns: 2fr 1fr; gap: 22px; align-items: start; }
+@media (max-width: 860px) { .fm-2col { grid-template-columns: 1fr; } }
+
+/* [demo] stars */
+.fm-stars { color: #b8860b; letter-spacing: 2px; font-size: 0.9rem; }
+
+/* [demo] steps indicator */
+.fm-steps { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 18px; font-size: 0.82rem; color: var(--fm-ink-soft); }
+.fm-steps span { border: 1px solid var(--fm-line); border-radius: 999px; padding: 3px 12px; background: #fff; }
+.fm-steps span.is-current { border-color: var(--fm-brand); color: var(--fm-brand); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="fm-demo-banner" id="fm-demo-banner"></div>
+<div id="fm-app"></div>
+<script>
+/* ============================================================
+   FontMarket demo — data layer.
+   NOTE: repo discipline (SPEC §3 / DEC-013) forbids seeded business
+   data in the real app; everything below is DEMO-INVENTED for this
+   static replica. Taxonomy (categories/tags), routes, permissions,
+   settings keys, status vocabulary and group names mirror the repo.
+   ============================================================ */
+
+'use strict';
+
+/* Permissions vocabulary — docs/permission-matrix.md (repo, verbatim keys) */
+var PERMISSIONS = {
+  catalogPublicRead: 'catalog.public.read',
+  catalogProductsManage: 'catalog.products.manage',
+  catalogProductsViewOwn: 'catalog.products.view-own',
+  moderationDecide: 'moderation.products.decide',
+  moderationSuspend: 'moderation.products.suspend',
+  taxonomyManage: 'catalog.taxonomy.manage',
+  collectionsManage: 'catalog.collections.manage',
+  creatorAppsDecide: 'creator.applications.decide',
+  creatorSelfRead: 'creator.self.read',
+  ordersSelfRead: 'orders.self.read',
+  ordersAnyRead: 'orders.any.read',
+  checkoutExecute: 'checkout.execute',
+  entitlementsRead: 'entitlements.self.read',
+  downloadsRequest: 'downloads.request',
+  financeLedgerRead: 'finance.ledger.read',
+  financePayoutsRequest: 'finance.payouts.request',
+  financePayoutsApprove: 'finance.payouts.approve',
+  financeRefunds: 'finance.refunds.process',
+  usersManage: 'admin.users.manage',
+  settingsManage: 'admin.settings.manage',
+  couponsManage: 'promotions.coupons.manage',
+  reviewsModerate: 'engagement.reviews.moderate',
+  auditRead: 'admin.audit.read',
+  analyticsRead: 'analytics.read',
+  assetsUpload: 'assets.upload',
+  notifTemplates: 'notification.templates.manage'
+};
+
+/* RBAC groups — app/Config/AuthGroups.php (repo: admin, finance,
+   moderator, creator, buyer; one user may hold several groups) */
+var GROUPS = {
+  buyer: ['catalog.public.read', 'checkout.execute', 'orders.self.read', 'entitlements.self.read', 'downloads.request', 'catalog.products.view-own', 'engagement.reviews.moderate-self'],
+  creator: ['creator.self.read', 'catalog.products.view-own', 'assets.upload', 'finance.payouts.request'],
+  moderator: ['moderation.products.decide', 'moderation.products.suspend', 'engagement.reviews.moderate', 'catalog.taxonomy.manage', 'analytics.read'],
+  finance: ['finance.ledger.read', 'finance.payouts.approve', 'finance.refunds.process', 'orders.any.read'],
+  admin: ['*']
+};
+
+var PERSONAS = {
+  visitor:  { label: 'Visitor',    groups: [] },
+  buyer:    { label: 'Buyer',      groups: ['buyer'] },
+  creator:  { label: 'Creator',    groups: ['buyer', 'creator'] },
+  moderator:{ label: 'Moderator',  groups: ['buyer', 'moderator'] },
+  finance:  { label: 'Finance',    groups: ['finance'] },
+  admin:    { label: 'Admin',      groups: ['buyer', 'creator', 'moderator', 'finance', 'admin'] }
+};
+
+/* Taxonomy — TaxonomyDemoSeeder.php (repo, exact strings) */
+var CATEGORIES = [
+  { name: 'Serif', slug: 'serif' },
+  { name: 'Sans Serif', slug: 'sans-serif' },
+  { name: 'Display', slug: 'display' },
+  { name: 'Script', slug: 'script' },
+  { name: 'Monospace', slug: 'monospace' }
+];
+var TAGS = [
+  { name: 'Variable', slug: 'variable' },
+  { name: 'Multilingual', slug: 'multilingual' },
+  { name: 'Display only', slug: 'display-only' }
+];
+
+/* License option dimensions — PRD §6.7 (desktop, webfont, app…).
+   Names/prices are DEMO-INVENTED (license taxonomy = DEC-013 TBD). */
+var LICENSE_TEMPLATES = [
+  { id: 1, name: 'Desktop',  description: 'Demo terms — desktop use, unlimited personal installs (DEC-013 TBD)', multiplier: 1 },
+  { id: 2, name: 'Webfont',  description: 'Demo terms — self-hosted webfont, 100k monthly page views (DEC-013 TBD)', multiplier: 1.5 },
+  { id: 3, name: 'App / ePub', description: 'Demo terms — app embedding & publications, 1 title (DEC-013 TBD)', multiplier: 2 }
+];
+
+function styles(list) {
+  return list.map(function (s, i) {
+    var parts = s.split(' ');
+    return { name: s, weight: parts[0] || '—', width: 'normal', slant: (parts[1] === 'Italic') ? 'italic' : 'upright', style: (parts[1] === 'Italic') ? 'italic' : 'normal', order: i + 1 };
+  });
+}
+
+/* Font families — DEMO-INVENTED (foundry "Ghost Foundry" is the repo's
+   own test-fixture vocabulary; the rest are fictional). */
+var PRODUCTS = [
+  {
+    id: 101, slug: 'aksara-display', display_name: 'Aksara Display', family_name: 'Aksara', foundry: 'Ghost Foundry', creator_slug: 'ghost-foundry',
+    category: 'display', classification: 'display', tags: ['variable', 'display-only'], status: 'published', version: 3, updated_at: '2026-12-18 09:12',
+    price_minor: 8900, currency: 'USD', is_default: true,
+    short_description: 'A confident high-contrast display family for headlines that need presence.',
+    full_description: 'Aksara Display is a high-contrast display family built for editorial headlines, festival posters and brand moments. Sharp ink traps, generous caps and a tight aperture keep it sturdy from poster scale down to navigation labels.',
+    design_story: 'Started as a lettering study of museum wayfinding in Jakarta, refined over two winters into a full variable family.',
+    usage_notes: 'Best above 36px. For text sizes pair with Lentera Serif.',
+    styles: styles(['Thin', 'Light', 'Regular', 'Medium', 'Bold', 'Black']),
+    metadata: { classification: 'display', supported_languages: ['English', 'Indonesian', 'Malay'], supported_scripts: ['Latin'], opentype_features: ['ss01', 'ss02', 'liga', 'kern'], variable_axes: ['wght 100–900'], metadata_source: 'creator_input' },
+    published_at: '2026-11-02', rating: 4.7, review_count: 18, sales: 214
+  },
+  {
+    id: 102, slug: 'lentera-serif', display_name: 'Lentera Serif', family_name: 'Lentera', foundry: 'Studio Selat', creator_slug: 'studio-selat',
+    category: 'serif', classification: 'serif', tags: ['multilingual'], status: 'published', version: 5, updated_at: '2026-12-21 16:40',
+    price_minor: 12900, currency: 'USD',
+    short_description: 'A warm editorial serif with generous curves and rock-solid text performance.',
+    full_description: 'Lentera Serif is a text-first editorial family. Slightly flared terminals, open counters and a tall x-height make it dependable for long-form reading in print and on screen.',
+    design_story: 'Commissioned for a literary magazine redesign; the text sizes came first, display cuts followed.',
+    usage_notes: 'Optical sizes: text 9–14px, display 28px+.',
+    styles: styles(['Book', 'Regular', 'Medium', 'Semibold', 'Bold']),
+    metadata: { classification: 'serif', supported_languages: ['English', 'Indonesian', 'Malay', 'Dutch'], supported_scripts: ['Latin'], opentype_features: ['onum', 'liga', 'dlig', 'kern', 'smcp'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-10-11', rating: 4.9, review_count: 41, sales: 388
+  },
+  {
+    id: 103, slug: 'rasa-sans', display_name: 'Rasa Sans', family_name: 'Rasa', foundry: 'Nusantara Letters', creator_slug: 'nusantara-letters',
+    category: 'sans-serif', classification: 'sans', tags: ['variable', 'multilingual'], status: 'published', version: 2, updated_at: '2026-12-08 11:05',
+    price_minor: 4500, currency: 'USD',
+    short_description: 'A neutral variable workhorse sans with eight weights and a friendly voice.',
+    full_description: 'Rasa Sans covers the everyday needs of product teams: UI labels, documentation, dashboards. Eight weights in one variable file, with true italics planned.',
+    design_story: 'Drawn as the house sans for a fintech, released to the public after the rebrand.',
+    usage_notes: 'Great at 12–18px UI sizes; tabular figures enabled by default.',
+    styles: styles(['Extralight', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extrabold', 'Black']),
+    metadata: { classification: 'sans', supported_languages: ['English', 'Indonesian', 'Vietnamese'], supported_scripts: ['Latin', 'Latin Extended'], opentype_features: ['tnum', 'liga', 'kern', 'cv01'], variable_axes: ['wght 200–900'], metadata_source: 'creator_input' },
+    published_at: '2026-09-27', rating: 4.6, review_count: 63, sales: 741
+  },
+  {
+    id: 104, slug: 'gelombang-script', display_name: 'Gelombang Script', family_name: 'Gelombang', foundry: 'Kanaka Type', creator_slug: 'kanaka-type',
+    category: 'script', classification: 'script', tags: [], status: 'published', version: 4, updated_at: '2026-12-15 08:30',
+    price_minor: 5900, currency: 'USD',
+    short_description: 'A flowing connected script with swash alternates for packaging and invitations.',
+    full_description: 'Gelombang Script keeps a steady rhythm at display sizes, with 120 contextual alternates and underlining swashes tuned for luxury packaging.',
+    design_story: 'Based on the founder\'s grandmother\'s handwriting in 1970s market ledgers.',
+    usage_notes: 'Use above 24px; enable ss02 for the underlining swashes.',
+    styles: styles(['Regular', 'Bold', 'Swash']),
+    metadata: { classification: 'script', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['calt', 'swsh', 'ss01', 'ss02', 'kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-11-20', rating: 4.4, review_count: 12, sales: 96
+  },
+  {
+    id: 105, slug: 'kata-mono', display_name: 'Kata Mono', family_name: 'Kata', foundry: 'Ghost Foundry', creator_slug: 'ghost-foundry',
+    category: 'monospace', classification: 'mono', tags: ['multilingual'], status: 'published', version: 7, updated_at: '2026-12-24 19:55',
+    price_minor: 3900, currency: 'USD',
+    short_description: 'A code-first monospace with big apertures and crisp italics.',
+    full_description: 'Kata Mono is designed for code editors and terminals: unambiguous zero, clear 1/l/I, generous spacing, and an italic that leans without breaking rhythm.',
+    design_story: 'Five years of iteration on the studio\'s internal tooling font.',
+    usage_notes: 'Ships with a ligature-free default; liga is opt-in.',
+    styles: styles(['Light', 'Regular', 'Medium', 'Bold']),
+    metadata: { classification: 'mono', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['ss01', 'zero', 'kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-08-14', rating: 4.8, review_count: 87, sales: 1204
+  },
+  {
+    id: 106, slug: 'surya-display', display_name: 'Surya Display', family_name: 'Surya', foundry: 'Studio Selat', creator_slug: 'studio-selat',
+    category: 'display', classification: 'display', tags: ['variable'], status: 'published', version: 1, updated_at: '2026-12-27 14:20',
+    price_minor: 15900, currency: 'USD',
+    short_description: 'Sun-warmed display caps with dramatic stroke contrast for fashion and culture.',
+    full_description: 'Surya Display leans into extreme contrast: hairline horizontals, confident verticals, and a capital set built for magazine covers.',
+    design_story: 'A love letter to 1970s record sleeves found in a Bandung flea market.',
+    usage_notes: 'Headlines only — do not set below 48px.',
+    styles: styles(['Light', 'Regular', 'Medium', 'Bold', 'Black', 'Black Italic', 'Outline']),
+    metadata: { classification: 'display', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['ss01', 'liga', 'kern'], variable_axes: ['wght 300–900'], metadata_source: 'creator_input' },
+    published_at: '2026-12-27', rating: 4.5, review_count: 4, sales: 22
+  },
+  {
+    id: 107, slug: 'merbau-serif', display_name: 'Merbau Serif', family_name: 'Merbau', foundry: 'Nusantara Letters', creator_slug: 'nusantara-letters',
+    category: 'serif', classification: 'serif', tags: [], status: 'published', version: 2, updated_at: '2026-12-02 10:15',
+    price_minor: 7900, currency: 'USD',
+    short_description: 'A slab-tinged serif with timber-solid serifs and a calm voice.',
+    full_description: 'Merbau Serif sits between a text serif and a slab: sturdy serifs, low contrast, honest terminals. Built for annual reports and cultural institutions.',
+    design_story: 'Named after the merbau hardwood — dense, durable, darkens beautifully with age.',
+    usage_notes: 'Excellent for financial print at 9–12px.',
+    styles: styles(['Regular', 'Medium', 'Semibold', 'Bold']),
+    metadata: { classification: 'serif', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['onum', 'liga', 'kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-10-30', rating: 4.3, review_count: 9, sales: 74
+  },
+  {
+    id: 108, slug: 'angin-sans', display_name: 'Angin Sans', family_name: 'Angin', foundry: 'Kanaka Type', creator_slug: 'kanaka-type',
+    category: 'sans-serif', classification: 'sans', tags: ['variable', 'multilingual'], status: 'published', version: 3, updated_at: '2026-12-19 13:48',
+    price_minor: 4900, currency: 'USD',
+    short_description: 'A breezy grotesque with open apertures — signage and wayfinding ready.',
+    full_description: 'Angin Sans is drawn for distance: open counters, sturdy joints and a width axis that keeps legibility at small sizes and on reflective surfaces.',
+    design_story: 'Tested for a year on airport signage mockups.',
+    usage_notes: 'The width axis is at its best in environmental graphics.',
+    styles: styles(['Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Condensed']),
+    metadata: { classification: 'sans', supported_languages: ['English', 'Indonesian', 'Thai'], supported_scripts: ['Latin', 'Thai'], opentype_features: ['ss01', 'tnum', 'kern'], variable_axes: ['wght 300–700', 'wdth 75–100'], metadata_source: 'creator_input' },
+    published_at: '2026-11-08', rating: 4.6, review_count: 27, sales: 311
+  },
+  {
+    id: 109, slug: 'pena-script', display_name: 'Pena Script', family_name: 'Pena', foundry: 'Ghost Foundry', creator_slug: 'ghost-foundry',
+    category: 'script', classification: 'handwriting', tags: [], status: 'published', version: 1, updated_at: '2026-12-05 09:03',
+    price_minor: 3500, currency: 'USD',
+    short_description: 'An honest ballpoint handwriting with everyday charm.',
+    full_description: 'Pena Script captures the wobble of a real ballpoint pen — no calligraphic perfection, just warm, human writing for annotations and social graphics.',
+    design_story: 'Scanned from a year of studio notebooks.',
+    usage_notes: 'Pairs well with Rasa Sans for captions.',
+    styles: styles(['Regular', 'Bold']),
+    metadata: { classification: 'handwriting', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['calt', 'kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-12-05', rating: 4.2, review_count: 6, sales: 58
+  },
+  {
+    id: 110, slug: 'cakrawala-sans', display_name: 'Cakrawala Sans', family_name: 'Cakrawala', foundry: 'Nusantara Letters', creator_slug: 'nusantara-letters',
+    category: 'sans-serif', classification: 'sans', tags: ['variable', 'multilingual'], status: 'published', version: 6, updated_at: '2026-12-26 17:22',
+    price_minor: 18900, currency: 'USD',
+    short_description: 'The flagship variable sans — nine weights, three widths, 400+ languages.',
+    full_description: 'Cakrawala Sans is Nusantara Letters\' flagship: a wide-ranging variable system covering 400+ Latin-script languages, with matching widths for editorial flexibility.',
+    design_story: 'Six years in the making; the name means "horizon".',
+    usage_notes: 'The complete variable file is one download.',
+    styles: styles(['Thin', 'Extralight', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extrabold', 'Black']),
+    metadata: { classification: 'sans', supported_languages: ['English', 'Indonesian', 'Malay', 'Javanese (Latin)', 'Dutch', 'German'], supported_scripts: ['Latin', 'Latin Extended Additional'], opentype_features: ['ss01', 'ss02', 'tnum', 'onum', 'liga', 'kern'], variable_axes: ['wght 100–900', 'wdth 70–100'], metadata_source: 'creator_input' },
+    published_at: '2026-07-19', rating: 4.9, review_count: 132, sales: 1893
+  },
+  {
+    id: 111, slug: 'delta-mono', display_name: 'Delta Mono', family_name: 'Delta', foundry: 'Studio Selat', creator_slug: 'studio-selat',
+    category: 'monospace', classification: 'mono', tags: [], status: 'published', version: 2, updated_at: '2026-12-11 15:37',
+    price_minor: 4200, currency: 'USD',
+    short_description: 'A squared-off mono for data-dense interfaces and dashboards.',
+    full_description: 'Delta Mono brings a squared voice to data tables and admin panels, with narrow figures that keep columns honest.',
+    design_story: 'Built alongside an analytics product that needed calm numbers.',
+    usage_notes: 'Default figure set is tabular lining.',
+    styles: styles(['Regular', 'Medium', 'Bold']),
+    metadata: { classification: 'mono', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['tnum', 'zero', 'kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: '2026-11-15', rating: 4.5, review_count: 15, sales: 142
+  },
+  {
+    id: 112, slug: 'bayu-serif', display_name: 'Bayu Serif', family_name: 'Bayu', foundry: 'Kanaka Type', creator_slug: 'kanaka-type',
+    category: 'serif', classification: 'serif', tags: ['variable'], status: 'submitted', version: 1, updated_at: '2026-12-29 21:10',
+    price_minor: 6900, currency: 'USD',
+    short_description: 'A wind-carved serif with asymmetric serifs — currently awaiting moderation.',
+    full_description: 'Bayu Serif plays with asymmetry: serifs lean into the reading direction, giving long texts a gentle forward motion.',
+    design_story: 'An experiment in "typographic wind" that survived its first critique.',
+    usage_notes: 'Text sizes 10–16px.',
+    styles: styles(['Regular', 'Medium', 'Semibold', 'Bold', 'Display']),
+    metadata: { classification: 'serif', supported_languages: ['English', 'Indonesian'], supported_scripts: ['Latin'], opentype_features: ['liga', 'onum', 'kern'], variable_axes: ['wght 400–700'], metadata_source: 'creator_input' },
+    published_at: null, rating: 0, review_count: 0, sales: 0
+  },
+  {
+    id: 113, slug: 'senja-slab', display_name: 'Senja Slab', family_name: 'Senja', foundry: 'Studio Selat', creator_slug: 'studio-selat',
+    category: 'serif', classification: 'serif', tags: [], status: 'draft', version: 1, updated_at: '2026-12-30 07:44',
+    price_minor: 5500, currency: 'USD',
+    short_description: 'A sunset-warm slab in progress — creator draft, never public (CAT-001).',
+    full_description: 'Senja Slab is an early draft: soft slab serifs with rounded corners for approachable tech brands.',
+    design_story: 'Two weeks old.',
+    usage_notes: 'Draft — styles still changing.',
+    styles: styles(['Regular', 'Bold']),
+    metadata: { classification: 'serif', supported_languages: ['English'], supported_scripts: ['Latin'], opentype_features: ['kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: null, rating: 0, review_count: 0, sales: 0
+  }
+];
+
+/* Creator stores (public pages) */
+var CREATORS = [
+  { slug: 'ghost-foundry', name: 'Ghost Foundry', bio: 'Independent type studio working between Jakarta and Berlin. We draw display faces with strong opinions.', joined: '2026-08-02', products_count: 3, sales_total: 1466 },
+  { slug: 'studio-selat', name: 'Studio Selat', bio: 'A two-person studio focused on editorial serif and data typography. Named after the strait that separates our desks.', joined: '2026-08-15', products_count: 3, sales_total: 268 },
+  { slug: 'nusantara-letters', name: 'Nusantara Letters', bio: 'Building type systems for the Indonesian archipelago and beyond — multilingual by default.', joined: '2026-07-11', products_count: 3, sales_total: 2948 },
+  { slug: 'kanaka-type', name: 'Kanaka Type', bio: 'Script, sans and everything with a pulse. Wayfinding nerdery since 2019.', joined: '2026-09-03', products_count: 3, sales_total: 465 }
+];
+
+/* Curated collections (admin-managed in the real app) */
+var COLLECTIONS = [
+  { slug: 'editorial-picks', name: 'Editorial picks', description: 'Long-form reading faces chosen by the FontMarket editors.', items: ['lentera-serif', 'merbau-serif', 'cakrawala-sans'] },
+  { slug: 'code-craft', name: 'Code & craft', description: 'Monospaces made for editors, terminals and dashboards.', items: ['kata-mono', 'delta-mono'] },
+  { slug: 'big-statements', name: 'Big statements', description: 'Display families that carry a headline alone.', items: ['aksara-display', 'surya-display'] }
+];
+
+/* Reviews (verified purchases only — ENG-001..004) */
+var REVIEWS = {
+  'lentera-serif': [
+    { id: 1, author: 'nadia@readers.demo', rating: 5, title: 'Carried a 400-page issue', body: 'Set an entire literary issue in Book — even footnotes stayed comfortable at 8.5pt.', created_at: '2026-11-30', verified: true, status: 'published' },
+    { id: 2, author: 'tomi@studio.demo', rating: 5, title: 'The smcp is gorgeous', body: 'Small caps and oldstyle figures are worth the price alone.', created_at: '2026-12-12', verified: true, status: 'published' }
+  ],
+  'kata-mono': [
+    { id: 3, author: 'dev@terminal.demo', rating: 5, title: 'Zero confusion', body: 'The slashed-zero option saved my team hours of bug triage.', created_at: '2026-11-19', verified: true, status: 'published' },
+    { id: 4, author: 'sam@ux.demo', rating: 4, title: 'Great, want more widths', body: 'Would love a condensed cut for split panes.', created_at: '2026-12-02', verified: true, status: 'published' }
+  ],
+  'aksara-display': [
+    { id: 5, author: 'poster@festival.demo', rating: 5, title: 'Poster-ready', body: 'Printed at 2 meters tall and the ink traps still sang.', created_at: '2026-11-05', verified: true, status: 'published' }
+  ],
+  'rasa-sans': [
+    { id: 6, author: 'pm@fintech.demo', rating: 4, title: 'Our new house sans', body: 'Tabular defaults made our dashboards calmer overnight.', created_at: '2026-10-15', verified: true, status: 'published' }
+  ]
+};
+
+/* Buyer history — seeded so Library/Orders are alive on first visit */
+var SEEDED_ORDERS = [
+  {
+    number: 'FM-2026-0342', status: 'paid', created_at: '2026-12-14 10:22', currency: 'USD',
+    items: [
+      { slug: 'kata-mono', display_name: 'Kata Mono', license: 'Desktop', unit_price_minor: 3900, quantity: 1 },
+      { slug: 'rasa-sans', display_name: 'Rasa Sans', license: 'Webfont', unit_price_minor: 6750, quantity: 1 }
+    ],
+    subtotal_minor: 10650, discount_minor: 0, fee_minor: 0, tax_minor: 0, total_minor: 10650
+  },
+  {
+    number: 'FM-2026-0351', status: 'pending_payment', created_at: '2026-12-29 18:47', currency: 'USD',
+    items: [
+      { slug: 'lentera-serif', display_name: 'Lentera Serif', license: 'Desktop', unit_price_minor: 12900, quantity: 1 }
+    ],
+    subtotal_minor: 12900, discount_minor: 0, fee_minor: 0, tax_minor: 0, total_minor: 12900
+  }
+];
+
+var SEEDED_ENTITLEMENTS = [
+  { id: 501, product_slug: 'kata-mono', display_name: 'Kata Mono', order_number: 'FM-2026-0342', license: 'Desktop', status: 'active', granted_at: '2026-12-14 10:23', downloads_used: 2, asset_version: 'v7' },
+  { id: 502, product_slug: 'rasa-sans', display_name: 'Rasa Sans', license: 'Webfont', order_number: 'FM-2026-0342', status: 'active', granted_at: '2026-12-14 10:23', downloads_used: 0, asset_version: 'v2' }
+];
+
+/* Double-entry style ledger rows (FIN — ADR-0010 minor units) */
+var SEEDED_LEDGER = [
+  { id: 1, ts: '2026-12-14 10:23', currency: 'USD', kind: 'order.gross', order: 'FM-2026-0342', debit: 'Platform wallet', credit: 'Buyer payment', amount_minor: 10650 },
+  { id: 2, ts: '2026-12-14 10:23', currency: 'USD', kind: 'order.commission', order: 'FM-2026-0342', debit: 'Platform revenue', credit: 'Platform wallet', amount_minor: 0 },
+  { id: 3, ts: '2026-12-14 10:23', currency: 'USD', kind: 'order.payable', order: 'FM-2026-0342', debit: 'Creator payable (Ghost Foundry / Nusantara Letters)', credit: 'Platform wallet', amount_minor: 10650 }
+];
+
+/* Coupons (Promotion module) */
+var SEEDED_COUPONS = [
+  { id: 1, code: 'WELCOME10', kind: 'percent', value: 10, max_redemptions: 500, redemptions: 137, active: true, expires_at: '2027-01-31' },
+  { id: 2, code: 'TYPEFEST25', kind: 'percent', value: 25, max_redemptions: 100, redemptions: 100, active: false, expires_at: '2026-12-01' }
+];
+
+/* Creator applications queue (CRT-001/002) */
+var SEEDED_CREATOR_APPS = [
+  { id: 1, user_email: 'ratna@letterlab.demo', store_name: 'Letter Lab', motivation: 'Type designer from Surabaya, 3 retail families ready to publish.', status: 'pending', submitted_at: '2026-12-28 11:20' },
+  { id: 2, user_email: 'arif@signpaint.demo', store_name: 'Sign Paint Co', motivation: 'Sign painting studio digitising our brush alphabets.', status: 'pending', submitted_at: '2026-12-30 08:02' }
+];
+
+/* Payout requests (FIN — payout policy DEC-011 TBD) */
+var SEEDED_PAYOUTS = [
+  { id: 1, creator: 'Ghost Foundry', amount_minor: 24000, currency: 'USD', status: 'pending', requested_at: '2026-12-29 09:15' },
+  { id: 2, creator: 'Nusantara Letters', amount_minor: 185000, currency: 'USD', status: 'processed', requested_at: '2026-12-20 14:30', processed_at: '2026-12-22 10:05' }
+];
+
+/* Users monitor rows */
+var SEEDED_USERS = [
+  { id: 2, email: 'nadia@readers.demo', groups: ['buyer'], joined: '2026-10-02', orders: 4 },
+  { id: 3, email: 'tomi@studio.demo', groups: ['buyer'], joined: '2026-11-11', orders: 1 },
+  { id: 4, email: 'hello@ghostfoundry.demo', groups: ['buyer', 'creator'], joined: '2026-08-02', orders: 2 },
+  { id: 5, email: 'studio@selat.demo', groups: ['buyer', 'creator'], joined: '2026-08-15', orders: 1 },
+  { id: 6, email: 'type@nusantara.demo', groups: ['buyer', 'creator'], joined: '2026-07-11', orders: 6 },
+  { id: 7, email: 'hi@kanakatype.demo', groups: ['buyer', 'creator'], joined: '2026-09-03', orders: 0 },
+  { id: 8, email: 'mod@fontmarket.demo', groups: ['buyer', 'moderator'], joined: '2026-07-01', orders: 0 },
+  { id: 9, email: 'finance@fontmarket.demo', groups: ['finance'], joined: '2026-07-01', orders: 0 }
+];
+
+/* Audit log seed + live append (Admin & Audit module) */
+var SEEDED_AUDIT = [
+  { id: 1, ts: '2026-12-29 21:10', actor: 'hello@ghostfoundry.demo', action: 'catalog.product.submitted', target: 'Bayu Serif #112', detail: 'submitted → under moderation queue' },
+  { id: 2, ts: '2026-12-30 07:44', actor: 'studio@selat.demo', action: 'catalog.product.draft_saved', target: 'Senja Slab #113', detail: 'v1 created' },
+  { id: 3, ts: '2026-12-29 09:15', actor: 'hello@ghostfoundry.demo', action: 'finance.payout.requested', target: 'Payout #1', detail: 'USD 240.00' }
+];
+
+/* Analytics counters (§6.12 — specimen beacon + search analytics) */
+var SEEDED_ANALYTICS = {
+  events: {
+    'catalog.product_viewed': 4811, 'catalog.specimen_interacted': 1902, 'search.performed': 2240,
+    'cart.item_added': 742, 'checkout.session_started': 310, 'order.paid': 289,
+    'library.download_granted': 406, 'wishlist.item_added': 188
+  },
+  searches: { 'serif': 412, 'mono': 388, 'variable': 301, 'display': 266, 'script': 190, 'rasa': 88 },
+  funnel: { viewed: 4811, interacted: 1902, added: 742, checkout: 310, paid: 289 },
+  last14: [182, 214, 198, 240, 256, 243, 268, 290, 276, 301, 322, 318, 341, 358]
+};
+
+/* Runtime marketplace settings — SettingsCatalog.php defaults (repo) */
+var SETTINGS = {
+  siteName: 'FontMarket',              /* DEC-001 TBD */
+  platformFeePercent: null,            /* null = fee OFF (DEC-010 TBD) */
+  downloadAttemptLimit: 0,             /* 0 = uncapped */
+  downloadUrlTtlSeconds: 300,          /* bounds 30–3600 */
+  activePaymentProviders: ['fake'],    /* DEC-006 closed → PayPal (ADR-0021); sandbox demo uses the fake provider */
+  maintenanceMode: false,
+  defaultCurrency: 'USD'               /* DEC-008 TBD; allow-list IDR/USD */
+};
+
+/* Wishlists */
+var SEEDED_WISHLISTS = [
+  { id: 1, name: 'Studio shortlist', visibility: 'private', items: ['surya-display', 'cakrawala-sans'] },
+  { id: 2, name: 'Gift ideas', visibility: 'public', items: ['gelombang-script'] }
+];
+
+/* ============================================================
+   FontMarket demo — core: state, helpers, router.
+   Mirrors repo contracts: esc() everywhere (anti-XSS), money as
+   INT minor units formatted via money(x/100) (ADR-0010), explicit
+   routes only (auto-route OFF), deny-by-default authorization.
+   ============================================================ */
+
+/* ---------- helpers ---------- */
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
+function money(minor, currency) {
+  var cur = currency || 'USD';
+  return cur + ' ' + Number(minor / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function productBySlug(slug) {
+  for (var i = 0; i < state.products.length; i++) if (state.products[i].slug === slug) return state.products[i];
+  return null;
+}
+function productById(id) {
+  for (var i = 0; i < state.products.length; i++) if (state.products[i].id === id) return state.products[i];
+  return null;
+}
+function publishedProducts() {
+  return state.products.filter(function (p) { return p.status === 'published'; });
+}
+function licenseOptions(p) {
+  return LICENSE_TEMPLATES.map(function (t) {
+    return { id: t.id, template_id: t.id, name: t.name, description: t.description,
+      price_minor: Math.round(p.price_minor * t.multiplier), is_default: t.id === 1 };
+  });
+}
+function optionPrice(p, optionId) {
+  var opts = licenseOptions(p);
+  for (var i = 0; i < opts.length; i++) if (opts[i].id === optionId) return opts[i].price_minor;
+  return p.price_minor;
+}
+
+/* esc() is applied at BUILD time for trusted labels; every dynamic
+   string passes through esc() — same discipline as the PHP views. */
+function badge(text, kind) {
+  return '<span class="fm-badge' + (kind ? ' fm-badge--' + kind : '') + '">' + esc(text) + '</span>';
+}
+
+function stars(rating) {
+  var full = Math.round(rating);
+  var out = '';
+  for (var i = 0; i < 5; i++) out += (i < full ? '★' : '☆');
+  return '<span class="fm-stars" aria-label="' + rating + ' of 5">' + out + '</span>';
+}
+
+/* ---------- state ---------- */
+
+var state = {
+  persona: 'buyer',
+  products: PRODUCTS.slice(),
+  cart: [],
+  orders: JSON.parse(JSON.stringify(SEEDED_ORDERS)),
+  entitlements: JSON.parse(JSON.stringify(SEEDED_ENTITLEMENTS)),
+  ledger: JSON.parse(JSON.stringify(SEEDED_LEDGER)),
+  coupons: JSON.parse(JSON.stringify(SEEDED_COUPONS)),
+  creatorApps: JSON.parse(JSON.stringify(SEEDED_CREATOR_APPS)),
+  payouts: JSON.parse(JSON.stringify(SEEDED_PAYOUTS)),
+  users: JSON.parse(JSON.stringify(SEEDED_USERS)),
+  audit: JSON.parse(JSON.stringify(SEEDED_AUDIT)),
+  analytics: JSON.parse(JSON.stringify(SEEDED_ANALYTICS)),
+  wishlists: JSON.parse(JSON.stringify(SEEDED_WISHLISTS)),
+  settings: JSON.parse(JSON.stringify(SETTINGS)),
+  checkout: null,          /* current checkout session (one at a time in the demo) */
+  appliedCoupon: null,
+  flash: null,             /* { kind: 'ok'|'error', text } */
+  orderSeq: 352,
+  ledgerSeq: 4,
+  auditSeq: 4,
+  entitlementSeq: 503,
+  grantTtl: null           /* last one-time download grant */
+};
+
+function resetDemo() {
+  state.products = PRODUCTS.slice();
+  state.cart = [];
+  state.orders = JSON.parse(JSON.stringify(SEEDED_ORDERS));
+  state.entitlements = JSON.parse(JSON.stringify(SEEDED_ENTITLEMENTS));
+  state.ledger = JSON.parse(JSON.stringify(SEEDED_LEDGER));
+  state.coupons = JSON.parse(JSON.stringify(SEEDED_COUPONS));
+  state.creatorApps = JSON.parse(JSON.stringify(SEEDED_CREATOR_APPS));
+  state.payouts = JSON.parse(JSON.stringify(SEEDED_PAYOUTS));
+  state.users = JSON.parse(JSON.stringify(SEEDED_USERS));
+  state.audit = JSON.parse(JSON.stringify(SEEDED_AUDIT));
+  state.analytics = JSON.parse(JSON.stringify(SEEDED_ANALYTICS));
+  state.wishlists = JSON.parse(JSON.stringify(SEEDED_WISHLISTS));
+  state.settings = JSON.parse(JSON.stringify(SETTINGS));
+  state.checkout = null;
+  state.appliedCoupon = null;
+  state.flash = { kind: 'ok', text: 'Demo state reset to seed.' };
+}
+
+/* ---------- authorization (deny by default; PRD §3.2) ---------- */
+
+function groupsOf(persona) {
+  return (PERSONAS[persona] || PERSONAS.visitor).groups;
+}
+function can(permission) {
+  var g = groupsOf(state.persona);
+  for (var i = 0; i < g.length; i++) {
+    var perms = GROUPS[g[i]] || [];
+    if (perms.indexOf('*') !== -1 || perms.indexOf(permission) !== -1) return true;
+  }
+  return false;
+}
+function isAuthed() { return state.persona !== 'visitor'; }
+
+function actorEmail() {
+  switch (state.persona) {
+    case 'visitor': return 'visitor (anonymous)';
+    case 'buyer': return 'nadia@readers.demo';
+    case 'creator': return 'hello@ghostfoundry.demo';
+    case 'moderator': return 'mod@fontmarket.demo';
+    case 'finance': return 'finance@fontmarket.demo';
+    case 'admin': return 'admin@fontmarket.demo';
+  }
+  return 'unknown';
+}
+
+/* ---------- audit + analytics (Admin & Audit module, §6.12) ---------- */
+
+function audit(action, target, detail) {
+  state.auditSeq += 1;
+  state.audit.unshift({
+    id: state.auditSeq,
+    ts: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    actor: actorEmail(),
+    action: action,
+    target: target,
+    detail: detail || ''
+  });
+}
+
+function track(eventName) {
+  if (!state.analytics.events[eventName]) state.analytics.events[eventName] = 0;
+  state.analytics.events[eventName] += 1;
+}
+
+/* ---------- flash ---------- */
+
+function setFlash(kind, text) { state.flash = { kind: kind, text: text }; }
+function takeFlash() {
+  var f = state.flash; state.flash = null; return f;
+}
+function flashHtml() {
+  var f = takeFlash();
+  if (!f) return '';
+  return '<div class="fm-flash fm-flash--' + (f.kind === 'ok' ? 'ok' : 'error') + '" role="' + (f.kind === 'ok' ? 'status' : 'alert') + '">' + esc(f.text) + '</div>';
+}
+
+/* ---------- pricing engine ("server-side" CHK-002) ---------- */
+
+function cartLines() {
+  return state.cart.map(function (line) {
+    var p = productBySlug(line.slug);
+    var active = !!(p && p.status === 'published');
+    var unit = active ? optionPrice(p, line.optionId) : null;
+    return { slug: line.slug, optionId: line.optionId, qty: line.qty, product: p,
+      active: active, unit_minor: unit, license_name: (LICENSE_TEMPLATES.filter(function (t) { return t.id === line.optionId; })[0] || {}).name || '—' };
+  });
+}
+
+function computeTotals(lines, coupon) {
+  var subtotal = 0, hasInactive = false;
+  lines.forEach(function (l) {
+    if (l.active) subtotal += l.unit_minor * l.qty; else hasInactive = true;
+  });
+  var discount = 0, couponCode = null;
+  if (coupon && subtotal > 0) {
+    discount = Math.round(subtotal * coupon.value / 100);
+    couponCode = coupon.code;
+  }
+  var feePercent = state.settings.platformFeePercent;
+  var fee = (feePercent == null) ? 0 : Math.round((subtotal - discount) * feePercent / 100);
+  var tax = 0; /* tax provider integration TBD — DEC register (Tax module post-MVP) */
+  var total = subtotal - discount + fee + tax;
+  return { subtotal: subtotal, discount: discount, fee: fee, tax: tax, total: total,
+    hasInactive: hasInactive, couponCode: couponCode, feePercent: feePercent };
+}
+
+/* ---------- router (explicit routes only — PRD §9.4/§11.2) ---------- */
+
+var appEl = null;
+
+function nav(hash) { window.location.hash = hash; }
+
+function render() {
+  if (!appEl) return;
+  var raw = window.location.hash.replace(/^#/, '') || '/';
+  var path = raw.split('?')[0];
+  var query = {};
+  raw.split('?')[1] && raw.split('?')[1].split('&').forEach(function (kv) {
+    var pair = kv.split('=');
+    query[decodeURIComponent(pair[0] || '')] = decodeURIComponent((pair[1] || '').replace(/\+/g, ' '));
+  });
+  var seg = path.split('/').filter(Boolean);
+
+  var view = resolve(seg, query);
+  appEl.innerHTML = view.html;
+  document.title = view.title + ' — ' + esc(state.settings.siteName) + (view.admin ? ' admin' : '');
+  document.body.className = view.admin ? 'fm-admin' : '';
+  window.scrollTo(0, 0);
+  if (view.after) view.after();
+}
+
+function layoutPublic(title, inner, opts) {
+  opts = opts || {};
+  var userArea;
+  if (isAuthed()) {
+    userArea = '<span class="fm-muted">' + esc(actorEmail()) + '</span>' +
+      '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" data-act="signout">Sign out</button>';
+  } else {
+    userArea = '<a class="fm-btn fm-btn--ghost fm-btn--small" href="#/auth/login">Sign in</a>';
+  }
+  var cartCount = state.cart.reduce(function (n, l) { return n + l.qty; }, 0);
+  var extra = '';
+  if (state.persona === 'creator' || state.persona === 'admin') {
+    extra += '<a href="#/creator/products">Creator</a><a href="#/creator/sales">Sales</a>';
+  }
+  return '' +
+  '<header class="fm-header"><div class="container fm-container">' +
+    '<a class="fm-logo" href="#/">' + esc(state.settings.siteName) + '</a>' +
+    '<nav class="fm-nav" aria-label="Primary">' +
+      '<a href="#/catalog/products">Browse</a>' +
+      '<a href="#/catalog/collections">Collections</a>' +
+      '<a href="#/catalog/categories">Categories</a>' +
+      '<a href="#/search">Search</a>' +
+      (isAuthed() ? '<a href="#/account/library">Library</a>' : '') +
+      extra +
+      '<a href="#/cart">Cart' + (cartCount ? ' (' + cartCount + ')' : '') + '</a>' +
+      (isAuthed() ? '<a href="#/account">Account</a>' : '') +
+      '<a href="#/about">About</a>' +
+    '</nav>' +
+    userArea +
+  '</div></header>' +
+  '<main class="fm-container">' + inner + '</main>' +
+  '<footer class="fm-footer"><div class="fm-container">' +
+    '<span>© 2026 ' + esc(state.settings.siteName) + ' — demo replica. License terms TBD (DEC-001/DEC-013). ' +
+    'Not the real marketplace: <a href="https://github.com/aqrorder-spec/fontmarket" target="_blank" rel="noopener">source repository</a>.</span>' +
+  '</div></footer>';
+}
+
+function layoutAdmin(title, inner, active) {
+  function on(x) { return x === active ? ' style="font-weight:600;color:#1c232e"' : ''; }
+  var userArea = isAuthed() ? '<span class="fm-muted">' + esc(actorEmail()) + '</span>' : '';
+  return '' +
+  '<header class="fm-admin__header"><div class="fm-container">' +
+    '<a class="fm-logo" href="#/admin">' + esc(state.settings.siteName) + ' admin</a>' +
+    '<nav class="fm-admin__nav" aria-label="Admin">' +
+      '<a href="#/admin/moderation/products"' + on('moderation') + '>Moderation</a>' +
+      '<a href="#/admin/creators/applications"' + on('creatorapps') + '>Creator applications</a>' +
+      '<a href="#/admin/promotions/coupons"' + on('coupons') + '>Coupons</a>' +
+      '<a href="#/admin/finance"' + on('finance') + '>Finance</a>' +
+      '<a href="#/admin/analytics"' + on('analytics') + '>Analytics</a>' +
+      '<a href="#/admin/audit"' + on('audit') + '>Audit</a>' +
+      '<a href="#/admin/users"' + on('users') + '>Users</a>' +
+      '<a href="#/admin/settings"' + on('settings') + '>Settings</a>' +
+      '<a href="#/">View storefront</a>' +
+    '</nav>' + userArea +
+  '</div></header>' +
+  '<main class="fm-container fm-admin__page">' + inner + '</main>';
+}
+
+function deniedView(perm) {
+  return { admin: false, title: 'Permission denied',
+    html: layoutPublic('Permission denied',
+      '<div class="fm-empty" role="alert"><h2>Permission denied</h2>' +
+      '<p class="fm-muted">This area requires <span class="fm-mono">' + esc(perm) + '</span>. ' +
+      'Switch persona in the demo banner (deny-by-default, PRD §3.2 — UI hiding is not enforcement).</p></div>') };
+}
+
+function notFoundView() {
+  return { admin: false, title: 'Not found',
+    html: layoutPublic('Not found',
+      '<div class="fm-empty" role="alert"><h2>404 — not found</h2><p class="fm-muted">The page you asked for does not exist in this demo.</p></div>') };
+}
+
+/* ============================================================
+   FontMarket demo — storefront views (published only — CAT-007).
+   Mirrors app/Views/storefront/* of the real app.
+   ============================================================ */
+
+function productCard(p) {
+  var price = (p.price_amount_minor !== undefined) ? p.price_amount_minor : p.price_minor;
+  var priceHtml = (price != null)
+    ? '<p class="fm-money">' + esc(money(price, p.currency)) + '</p>'
+    : '<p class="fm-card-meta">Pricing to be configured</p>';
+  return '<article class="fm-card">' +
+    '<a class="fm-card-cover fm-showcase" style="font-size:40px" href="#/catalog/products/' + esc(p.slug) + '" aria-hidden="true" tabindex="-1">Aa</a>' +
+    '<div class="fm-card-body">' +
+      '<h2 class="fm-card-title"><a href="#/catalog/products/' + esc(p.slug) + '">' + esc(p.display_name) + '</a></h2>' +
+      '<p class="fm-card-meta">' + esc(p.foundry) + ' · ' + esc(categoryName(p.category)) + '</p>' +
+      (p.review_count ? '<p>' + stars(p.rating) + ' <span class="fm-muted">(' + p.review_count + ')</span></p>' : '') +
+      priceHtml +
+    '</div></article>';
+}
+
+function categoryName(slug) {
+  for (var i = 0; i < CATEGORIES.length; i++) if (CATEGORIES[i].slug === slug) return CATEGORIES[i].name;
+  return slug;
+}
+
+/* ---- catalog listing (also the landing — FM-ST-01) ---- */
+
+function viewCatalog(query) {
+  var cat = query.category || '';
+  var items = publishedProducts().filter(function (p) { return !cat || p.category === cat; });
+  var cats = CATEGORIES.filter(function () { return true; }); /* active values only — CAT-003 */
+  var inner = '' +
+  '<section class="fm-catalog">' +
+    '<header style="margin-top:18px"><h1>' + (cat ? categoryName(cat) : 'Browse font families') + '</h1>' +
+    '<p class="fm-muted">Every product is a published font family. Drafts and products under review are never listed here.</p></header>' +
+    '<nav class="fm-catalog__filters" style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0" aria-label="Category filters">' +
+      '<a class="fm-btn fm-btn--ghost' + (cat === '' ? ' fm-filter--current' : '') + '" style="' + (cat === '' ? 'font-weight:600' : '') + '" href="#/catalog/products">All</a>' +
+      cats.map(function (c) {
+        return '<a class="fm-btn fm-btn--ghost" style="' + (cat === c.slug ? 'font-weight:600' : '') + '" href="#/catalog/products?category=' + esc(c.slug) + '">' + esc(c.name) + '</a>';
+      }).join('') +
+    '</nav>' +
+    (items.length === 0
+      ? '<div class="fm-empty" role="status"><p>No published products yet — check back soon.</p></div>'
+      : '<div class="fm-grid">' + items.map(productCard).join('') + '</div>') +
+  '</section>';
+  return { admin: false, title: cat ? categoryName(cat) : 'Browse fonts', html: layoutPublic('Browse', inner) };
+}
+
+function viewCategories() {
+  var chips = CATEGORIES.map(function (c) {
+    var n = publishedProducts().filter(function (p) { return p.category === c.slug; }).length;
+    return '<a class="fm-btn fm-btn--ghost" href="#/catalog/products?category=' + esc(c.slug) + '">' + esc(c.name) + ' (' + n + ')</a>';
+  }).join(' ');
+  var inner = '<section style="margin-top:18px"><h1>Categories</h1>' +
+    '<p class="fm-muted">Active filter categories (CAT-003: only active values are offered).</p>' +
+    '<nav style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0">' + chips + '</nav></section>';
+  return { admin: false, title: 'Categories', html: layoutPublic('Categories', inner) };
+}
+
+function viewCollections() {
+  var cards = COLLECTIONS.map(function (c) {
+    return '<article class="fm-card"><div class="fm-card-body">' +
+      '<h2 class="fm-card-title"><a href="#/catalog/collections/' + esc(c.slug) + '">' + esc(c.name) + '</a></h2>' +
+      '<p class="fm-card-meta">' + esc(c.description) + '</p>' +
+      '<p class="fm-card-meta">' + c.items.length + ' families</p></div></article>';
+  }).join('');
+  var inner = '<section style="margin-top:18px"><h1>Collections</h1>' +
+    '<p class="fm-muted">Curated by the marketplace editors.</p>' +
+    '<div class="fm-grid" style="margin-top:14px">' + cards + '</div></section>';
+  return { admin: false, title: 'Collections', html: layoutPublic('Collections', inner) };
+}
+
+function viewCollectionDetail(slug) {
+  var col = null;
+  COLLECTIONS.forEach(function (c) { if (c.slug === slug) col = c; });
+  if (!col) return notFoundView();
+  var items = col.items.map(productBySlug).filter(function (p) { return p && p.status === 'published'; });
+  var inner = '<section style="margin-top:18px"><h1>' + esc(col.name) + '</h1>' +
+    '<p class="fm-muted">' + esc(col.description) + '</p>' +
+    '<div class="fm-grid" style="margin-top:14px">' + items.map(productCard).join('') + '</div></section>';
+  return { admin: false, title: col.name, html: layoutPublic(col.name, inner) };
+}
+
+/* ---- product detail + interactive specimen (CAT-005, FM-ST-02/07/09) ---- */
+
+function viewProductDetail(slug) {
+  var p = productBySlug(slug);
+  if (!p || p.status !== 'published') return notFoundView();
+  track('catalog.product_viewed');
+
+  var stylesTable = (p.styles.length
+    ? '<table class="fm-table"><thead><tr><th>#</th><th>Name</th><th>Weight</th><th>Width</th><th>Slant</th><th>Style</th></tr></thead><tbody>' +
+      p.styles.map(function (s, i) {
+        return '<tr><td>' + (i + 1) + '</td><td>' + esc(s.name) + '</td><td>' + esc(s.weight) + '</td><td>' + esc(s.width) + '</td><td>' + esc(s.slant) + '</td><td>' + esc(s.style) + '</td></tr>';
+      }).join('') + '</tbody></table>'
+    : '<div class="fm-empty"><p>No font styles have been added to this family yet.</p></div>');
+
+  var m = p.metadata || {};
+  var metaRows = '';
+  metaRows += '<div><dt>Classification</dt><dd>' + esc(m.classification) + '</dd></div>';
+  if (m.supported_languages) metaRows += '<div><dt>Supported languages</dt><dd>' + esc(m.supported_languages.join(', ')) + '</dd></div>';
+  if (m.supported_scripts) metaRows += '<div><dt>Supported scripts</dt><dd>' + esc(m.supported_scripts.join(', ')) + '</dd></div>';
+  if (m.opentype_features) metaRows += '<div><dt>OpenType features</dt><dd>' + esc(m.opentype_features.join(', ')) + '</dd></div>';
+  if (m.variable_axes) metaRows += '<div><dt>Variable axes</dt><dd>' + esc(m.variable_axes.join(', ')) + '</dd></div>';
+  metaRows += '<div><dt>Metadata source</dt><dd>' + esc(m.metadata_source || 'creator_input') + '</dd></div>';
+
+  var opts = licenseOptions(p);
+  var licenseTable = '<form onsubmit="return demoAddToCart(event)" class="fm-license-form" aria-describedby="licenses-heading">' +
+    '<input type="hidden" name="product_slug" value="' + esc(p.slug) + '">' +
+    '<table class="fm-table"><thead><tr><th>Choose</th><th>License</th><th>Price</th></tr></thead><tbody>' +
+    opts.map(function (o, i) {
+      return '<tr><td><input type="radio" name="license_option_id" required value="' + o.id + '" aria-label="Buy under ' + esc(o.name) + '"' + (i === 0 ? ' checked' : '') + '></td>' +
+        '<td>' + esc(o.name) + ' <span class="fm-muted">— ' + esc(o.description) + '</span>' + (o.is_default ? ' ' + badge('Default', 'ok') : '') + '</td>' +
+        '<td class="fm-money">' + esc(money(o.price_minor, p.currency)) + '</td></tr>';
+    }).join('') + '</tbody></table>' +
+    '<div class="fm-license-form__controls">' +
+      '<label>Quantity<input type="number" name="quantity" value="1" min="1" max="99" required></label>' +
+      '<button type="submit" class="fm-btn">Add to cart</button>' +
+    '</div></form>' +
+    '<p class="fm-muted">Purchases snapshot the price and license at checkout time. This form submits identifiers + quantity only — the price is re-resolved "server-side" in the demo engine (FM-ST-02).</p>';
+
+  var wlOptions = state.wishlists.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
+  var wishlistBlock = isAuthed()
+    ? '<form onsubmit="return demoAddToWishlist(event, \'' + esc(p.slug) + '\')" class="fm-form">' +
+      '<div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">' +
+      '<label>Wishlist<select name="wishlist_id" required>' + wlOptions + '</select></label>' +
+      '<button type="submit" class="fm-btn">Save to wishlist</button></div></form>' +
+      '<p class="fm-muted">Only your own lists appear here — <a href="#/account/wishlists">the account manager</a> is the full management surface.</p>'
+    : '<p><a href="#/auth/login">Save to a wishlist</a> <span class="fm-muted">— sign in and keep fonts you like handy.</span></p>';
+
+  var related = publishedProducts().filter(function (r) { return r.slug !== p.slug && (r.category === p.category || r.tags.some(function (t) { return p.tags.indexOf(t) !== -1; })); }).slice(0, 3);
+  var revs = (REVIEWS[p.slug] || []);
+  var revSummary = revs.length
+    ? '<p>' + stars(p.rating) + ' <strong>' + p.rating.toFixed(1) + '</strong> <span class="fm-muted">from ' + revs.length + ' verified purchase' + (revs.length > 1 ? 's' : '') + ' — <a href="#/catalog/products/' + esc(p.slug) + '/reviews">read reviews</a></span></p>'
+    : '<p class="fm-muted">No reviews yet — reviews unlock after a verified purchase.</p>';
+
+  var inner = '' +
+  '<article class="fm-catalog-detail" style="margin-top:18px">' +
+    '<header><h1>' + esc(p.display_name) + '</h1>' +
+      '<p class="fm-card-meta"><a href="#/creators/' + esc(p.creator_slug) + '">' + esc(p.foundry) + '</a> · ' + esc(categoryName(p.category)) + ' · v' + p.version + '</p>' +
+      '<p class="fm-muted">' + esc(p.short_description) + '</p>' +
+      '<p>' + p.tags.map(function (t) { return badge(tagName(t), 'ok'); }).join(' ') + '</p>' +
+      '<p class="fm-money">' + esc(money(p.price_minor, p.currency)) + ' <span class="fm-muted">base / Desktop license</span></p>' +
+      revSummary +
+    '</header>' +
+
+    '<section class="fm-showcase" style="border:1px solid var(--fm-line);border-radius:var(--fm-radius);padding:26px;margin:18px 0;text-align:center">' +
+      esc(p.family_name) + ' <em>1234</em><br><span style="font-size:0.5em" class="fm-muted">abcdefghijklmnopqrstuvwxyz 0123456789</span>' +
+    '</section>' +
+
+    '<section aria-labelledby="styles-heading"><h2 id="styles-heading">Styles in this family</h2>' + stylesTable + '</section>' +
+
+    '<section class="fm-specimen" data-fm-specimen data-product-id="' + p.id + '">' +
+      '<h2>Try it</h2>' +
+      '<div class="fm-specimen-preview" data-fm-specimen-preview data-initial="' + esc(p.family_name) + '">' + esc(p.family_name) + '</div>' +
+      '<div class="fm-specimen-controls">' +
+        '<label><span>Text</span><input type="text" data-fm-specimen-text value="' + esc(p.family_name) + '" maxlength="120"></label>' +
+        '<label><span>Size <span data-fm-specimen-size-value>28px</span></span><input type="range" min="12" max="96" step="1" value="28" data-fm-specimen-size></label>' +
+        '<label><span>Line height</span><input type="range" min="1" max="3" step="0.05" value="1.4" data-fm-specimen-leading></label>' +
+        '<label><span>Alignment</span><select data-fm-specimen-align><option value="left" selected>Left</option><option value="center">Center</option><option value="right">Right</option></select></label>' +
+      '</div>' +
+      '<p class="fm-muted" style="margin-bottom:0">Client-side only — master font files are never touched (CAT-005). First interaction with each control fires one fire-and-forget analytics beacon (§6.12).</p>' +
+    '</section>' +
+
+    '<section aria-labelledby="metadata-heading"><h2 id="metadata-heading">Glyph &amp; language metadata</h2>' +
+      '<dl class="fm-table">' + metaRows + '</dl></section>' +
+
+    '<section aria-labelledby="licenses-heading"><h2 id="licenses-heading">Licenses</h2>' + licenseTable + '</section>' +
+
+    '<section aria-labelledby="wishlist-heading"><h2 id="wishlist-heading">Save for later</h2>' + wishlistBlock + '</section>' +
+
+    '<section aria-labelledby="about-heading"><h2 id="about-heading">About this family</h2><p>' + esc(p.full_description) + '</p></section>' +
+    '<section aria-labelledby="story-heading"><h2 id="story-heading">Design story</h2><p>' + esc(p.design_story) + '</p></section>' +
+    '<section aria-labelledby="usage-heading"><h2 id="usage-heading">Usage notes</h2><p>' + esc(p.usage_notes) + '</p></section>' +
+
+    (related.length ? '<section aria-labelledby="related-heading"><h2 id="related-heading">Related fonts</h2>' +
+      '<p class="fm-muted">Derived transparently from shared categories and tags — published families only.</p>' +
+      '<div class="fm-grid">' + related.map(productCard).join('') + '</div></section>' : '') +
+  '</article>';
+
+  return { admin: false, title: p.display_name, html: layoutPublic(p.display_name, inner) };
+}
+
+function tagName(slug) {
+  for (var i = 0; i < TAGS.length; i++) if (TAGS[i].slug === slug) return TAGS[i].name;
+  return slug;
+}
+
+function viewProductReviews(slug) {
+  var p = productBySlug(slug);
+  if (!p || p.status !== 'published') return notFoundView();
+  var revs = REVIEWS[p.slug] || [];
+  var items = revs.map(function (r) {
+    return '<li class="fm-review"><div class="fm-review__header">' +
+      stars(r.rating) + '<strong>' + esc(r.title) + '</strong>' +
+      '<span class="fm-muted">' + esc(r.author) + ' · ' + esc(r.created_at) + '</span>' +
+      (r.verified ? ' ' + badge('Verified purchase', 'ok') : '') + '</div>' +
+      '<p style="margin:8px 0 0">' + esc(r.body) + '</p></li>';
+  }).join('');
+  var inner = '<section style="margin-top:18px"><h1>Reviews — ' + esc(p.display_name) + '</h1>' +
+    '<p><a href="#/catalog/products/' + esc(p.slug) + '">← back to ' + esc(p.display_name) + '</a></p>' +
+    '<div class="fm-reviews__summary"><h2>Summary</h2><p>' + stars(p.rating) + ' <strong>' + p.rating.toFixed(1) + '</strong> / 5 · ' + revs.length + ' review' + (revs.length === 1 ? '' : 's') + '</p></div>' +
+    (revs.length ? '<ul class="fm-reviews__items">' + items + '</ul>' : '<div class="fm-empty">No reviews yet.</div>') +
+    '<p class="fm-muted" style="margin-top:16px">Only verified purchasers can review (ENG-001..004). In this demo, sign in as Buyer with a library entitlement to submit.</p></section>';
+  return { admin: false, title: 'Reviews', html: layoutPublic('Reviews', inner) };
+}
+
+/* ---- search (SRC-001..003) ---- */
+
+function viewSearch(query) {
+  var q = (query.q || '').toLowerCase();
+  var cls = query.classification || '';
+  var priceMin = parseInt(query.price_min || '0', 10) || 0;
+  var priceMax = parseInt(query.price_max || '0', 10) || 0;
+  var sort = query.sort || 'relevance';
+
+  var results = publishedProducts().filter(function (p) {
+    if (q && (p.display_name + ' ' + p.family_name + ' ' + p.foundry + ' ' + p.tags.join(' ')).toLowerCase().indexOf(q) === -1) return false;
+    if (cls && (p.metadata ? p.metadata.classification : '') !== cls) return false;
+    if (priceMin && p.price_minor < priceMin) return false;
+    if (priceMax && p.price_minor > priceMax) return false;
+    return true;
+  });
+  if (sort === 'price_asc') results.sort(function (a, b) { return a.price_minor - b.price_minor; });
+  if (sort === 'price_desc') results.sort(function (a, b) { return b.price_minor - a.price_minor; });
+  if (sort === 'newest') results.sort(function (a, b) { return (b.published_at || '').localeCompare(a.published_at || ''); });
+
+  var clsOpts = ['', 'serif', 'sans', 'mono', 'display', 'script', 'handwriting'].map(function (c) {
+    return '<option value="' + c + '"' + (cls === c ? ' selected' : '') + '>' + (c ? c : 'Any') + '</option>';
+  }).join('');
+  var sortOpts = ['relevance', 'price_asc', 'price_desc', 'newest'].map(function (s) {
+    return '<option value="' + s + '"' + (sort === s ? ' selected' : '') + '>' + s + '</option>';
+  }).join('');
+
+  var inner = '<section class="fm-search" style="margin-top:18px"><h1>Search</h1>' +
+    '<form class="fm-search__filters" onsubmit="return demoSearch(event)">' +
+      '<fieldset><legend>Filters</legend>' +
+      '<div class="fm-form__row"><label class="fm-form__label" for="q">Term</label>' +
+        '<input id="q" name="q" value="' + esc(query.q || '') + '" placeholder="name, foundry, tag…" maxlength="120"></div>' +
+      '<div class="fm-form__row"><label class="fm-form__label" for="classification">Classification</label>' +
+        '<select id="classification" name="classification">' + clsOpts + '</select></div>' +
+      '<div class="fm-form__row fm-form__row--pair">' +
+        '<div><label class="fm-form__label" for="price_min">Min price (minor units)</label><input type="number" id="price_min" name="price_min" min="0" step="1" value="' + esc(query.price_min || '') + '"></div>' +
+        '<div><label class="fm-form__label" for="price_max">Max price (minor units)</label><input type="number" id="price_max" name="price_max" min="0" step="1" value="' + esc(query.price_max || '') + '"></div>' +
+      '</div>' +
+      '<div class="fm-form__row"><label class="fm-form__label" for="sort">Sort by</label><select id="sort" name="sort">' + sortOpts + '</select></div>' +
+      '<div class="fm-form__row"><button type="submit" class="fm-btn">Search</button> <a class="fm-btn fm-btn--ghost" href="#/search">Reset</a></div>' +
+      '</fieldset></form>' +
+    '<p class="fm-muted">' + results.length + ' published result' + (results.length === 1 ? '' : 's') + (q ? ' for "' + esc(query.q) + '"' : '') + ' — drafts and suspended products are never searchable (SRC-001).</p>' +
+    (results.length ? '<div class="fm-grid">' + results.map(productCard).join('') + '</div>'
+      : '<div class="fm-empty" role="status"><p>No results. Zero-result queries are tracked for analytics (SRC-004).</p></div>') +
+  '</section>';
+
+  if (q) track('search.performed');
+  return { admin: false, title: 'Search', html: layoutPublic('Search', inner) };
+}
+
+/* ---- creator public store ---- */
+
+function viewCreatorStore(slug) {
+  var c = null;
+  CREATORS.forEach(function (x) { if (x.slug === slug) c = x; });
+  if (!c) return notFoundView();
+  var items = publishedProducts().filter(function (p) { return p.creator_slug === slug; });
+  var inner = '<section style="margin-top:18px"><h1>' + esc(c.name) + '</h1>' +
+    '<p class="fm-muted">Creator since ' + esc(c.joined) + ' · ' + items.length + ' published famil' + (items.length === 1 ? 'y' : 'ies') + '</p>' +
+    '<p style="max-width:640px">' + esc(c.bio) + '</p>' +
+    '<div class="fm-grid" style="margin-top:14px">' + items.map(productCard).join('') + '</div></section>';
+  return { admin: false, title: c.name, html: layoutPublic(c.name, inner) };
+}
+
+/* ---- auth (visual only) ---- */
+
+function viewAuth(kind) {
+  var titles = { login: 'Sign in', register: 'Create your account', forgot: 'Reset your password', reset: 'Choose a new password', verify: 'Verify your email' };
+  var inner = '<section style="margin-top:18px;max-width:460px;margin-left:auto;margin-right:auto">' +
+    '<h1>' + titles[kind] + '</h1>' +
+    '<div class="fm-flash" role="note"><strong>Demo:</strong> authentication is simulated. Switch persona with the buttons in the dark banner above — a real login flow lives in the Identity module (AUTH-001..006, Shield 1.x).</div>' +
+    '<form class="fm-form" onsubmit="return demoAuthNotice(event)">' +
+    (kind === 'login'
+      ? '<label>Email<input type="email" name="email" required placeholder="you@example.com"></label>' +
+        '<label>Password<input type="password" name="password" required></label>' +
+        '<button type="submit" class="fm-btn">Sign in</button> <a href="#/auth/forgot">Forgot password?</a>'
+      : kind === 'register'
+      ? '<label>Full name<input type="text" name="name" required></label>' +
+        '<label>Email<input type="email" name="email" required></label>' +
+        '<label>Password<input type="password" name="password" required minlength="10"></label>' +
+        '<button type="submit" class="fm-btn">Create account</button>'
+      : kind === 'forgot'
+      ? '<label>Email<input type="email" name="email" required></label><button type="submit" class="fm-btn">Send reset link</button>'
+      : kind === 'reset'
+      ? '<label>New password<input type="password" name="password" required minlength="10"></label><button type="submit" class="fm-btn">Save password</button>'
+      : '<p class="fm-muted">Check your inbox — verification tokens are single-use and atomic (AUTH-001).</p>') +
+    '</form>' +
+    '<p class="fm-muted" style="margin-top:14px">' + (kind === 'register' ? 'Already have an account? <a href="#/auth/login">Sign in</a>' : 'New here? <a href="#/auth/register">Create an account</a>') + '</p>' +
+    '</section>';
+  return { admin: false, title: titles[kind], html: layoutPublic(titles[kind], inner) };
+}
+
+/* ---- about this demo ---- */
+
+function viewAbout() {
+  var moduleChips = ['Identity', 'Creator', 'Catalog', 'Search', 'Cart', 'Order', 'Checkout', 'Payment', 'Finance', 'License', 'Asset', 'Delivery', 'Engagement', 'Promotion', 'Analytics', 'Notification', 'Admin', 'Settings'].map(function (m) { return '<span>' + m + '</span>'; }).join('');
+  var inner = '<section style="margin-top:18px" class="fm-2col"><div>' +
+    '<h1>About this demo</h1>' +
+    '<p>This is a <strong>static interactive demo replica</strong> of <a href="https://github.com/aqrorder-spec/fontmarket" target="_blank" rel="noopener">FontMarket</a>, a multi-vendor digital font marketplace built as a CodeIgniter 4 modular monolith (PHP 8.4 / MySQL 8.4). The real application is server-rendered; this demo reproduces its storefront, buyer, creator and admin surfaces in a single self-contained HTML file.</p>' +
+    '<h2>What is faithful to the repository</h2>' +
+    '<ul class="fm-muted">' +
+      '<li>Design tokens, components and minimal aesthetic — replicated from the real <span class="fm-mono">resources/css/app.css</span>.</li>' +
+      '<li>Route structure (<span class="fm-mono">/catalog/products</span>, <span class="fm-mono">/search</span>, <span class="fm-mono">/cart</span>, <span class="fm-mono">/admin/moderation/products</span>, …), status machines, RBAC permission keys, settings keys, and taxonomy (Serif, Sans Serif, Display, Script, Monospace / Variable, Multilingual, Display only).</li>' +
+      '<li>Business invariants: server-side pricing (identifiers only from the browser), price/license snapshots at checkout, entitlement-after-paid, moderation workflow, deny-by-default RBAC, audit trail on every mutation, minor-unit integer money.</li>' +
+    '</ul>' +
+    '<h2>What is demo-only</h2>' +
+    '<ul class="fm-muted">' +
+      '<li>All fonts, foundries, prices, reviews, orders and users are <strong>invented for this demo</strong>. The real repo deliberately seeds no business data (license terms are DEC-013 TBD).</li>' +
+      '<li>Authentication is a persona switcher; payments run through the repo\'s sandbox "fake provider" concept; everything lives in browser memory and resets on reload.</li>' +
+    '</ul>' +
+    '<h2>The 18 domain modules</h2>' +
+    '<div class="fm-about__map">' + moduleChips + '</div>' +
+    '<p class="fm-muted">Verified at head <span class="fm-mono">6d45b61</span>: CI green — Tests 2383/10496 (+66 env-skips), Security 278/881, MySQL-concurrency 66/2727, schema-contract matrix green (75 tables, 98 FKs, zero known gaps).</p>' +
+    '</div><div><div class="fm-panel"><h3>Try the flows</h3><ol class="fm-muted">' +
+      '<li><strong>Buy:</strong> Browse → open a font → try the specimen → pick a license → Add to cart → Checkout → Pay (sandbox) → Library → Download.</li>' +
+      '<li><strong>Moderate:</strong> switch to Moderator → Moderation → pick up <em>Bayu Serif</em> → approve → it appears in the storefront.</li>' +
+      '<li><strong>Create:</strong> switch to Creator → submit <em>Senja Slab</em> → see it queue up for moderation.</li>' +
+      '<li><strong>Operate:</strong> switch to Finance → payouts, ledger; Admin → settings (fee %, maintenance mode), audit, analytics.</li>' +
+    '</ol></div></div></section>';
+  return { admin: false, title: 'About this demo', html: layoutPublic('About', inner) };
+}
+
+function viewMaintenance() {
+  var inner = '<section style="margin-top:60px;text-align:center"><h1>We’ll be right back</h1>' +
+    '<p class="fm-muted">The storefront is in maintenance mode (Marketplace.maintenanceMode). Admin surfaces stay reachable — switch persona and open <a href="#/admin/settings">Settings</a> to bring it back.</p></section>';
+  return { admin: false, title: 'Maintenance', html: layoutPublic('Maintenance', inner) };
+}
+
+/* ============================================================
+   FontMarket demo — buyer account views.
+   Mirrors app/Views/account/* (cart, checkout, orders, library,
+   wishlists, profile) + storefront/payment/sandbox.
+   ============================================================ */
+
+function viewCart() {
+  if (!isAuthed()) {
+    return { admin: false, title: 'Cart', html: layoutPublic('Cart',
+      '<div class="fm-empty" style="margin-top:18px"><p>Please sign in — cart is authenticated-only in this demo (CHK-005 policy: TBD by product owner).</p><p><a class="fm-btn" href="#/auth/login">Sign in</a></p></div>') };
+  }
+  var lines = cartLines();
+  var t = computeTotals(lines, state.appliedCoupon);
+
+  if (lines.length === 0) {
+    return { admin: false, title: 'Your cart', html: layoutPublic('Your cart',
+      flashHtml() + '<div class="fm-cart" style="margin-top:18px"><h1>Your cart</h1>' +
+      '<p class="fm-muted">Your cart is empty.</p><p><a class="fm-btn" href="#/catalog/products">Browse fonts</a></p></div>') };
+  }
+
+  var items = lines.map(function (l, i) {
+    var info = '<div class="fm-cart__item-info">' +
+      '<span class="fm-cart__item-name"><a href="#/catalog/products/' + esc(l.slug) + '">' + esc(l.product ? l.product.display_name : l.slug) + '</a></span>' +
+      '<span class="fm-cart__item-license fm-muted">' + esc(l.license_name) + '</span>' +
+      (l.active ? '' : ' ' + badge('No longer available', 'warn')) + '</div>';
+    var qtyForm = '<form class="fm-inline-form" onsubmit="return demoUpdateQty(event, ' + i + ')">' +
+      '<label class="fm-muted" style="font-size:.8rem">Quantity</label>' +
+      '<div style="display:flex;gap:6px"><input type="number" name="quantity" min="0" max="99" value="' + l.qty + '" style="width:70px;padding:7px 8px;border:1px solid var(--fm-line);border-radius:8px;font:inherit">' +
+      '<button type="submit" class="fm-btn fm-btn--ghost fm-btn--small">Update</button></div></form>';
+    var price = l.active
+      ? '<span class="fm-cart__price">' + esc(money(l.unit_minor, 'USD')) + '<br><span class="fm-muted">(' + l.qty + ' ×)</span></span>'
+      : '<span class="fm-cart__price fm-muted">Price unavailable</span>';
+    var remove = '<form onsubmit="return demoRemoveLine(' + i + ')"><button type="submit" class="fm-btn fm-btn--ghost fm-btn--small">Remove</button></form>';
+    return '<li class="fm-cart__item' + (l.active ? '' : ' fm-cart__item--inactive') + '">' + info + qtyForm + price + remove + '</li>';
+  }).join('');
+
+  var inner = flashHtml() + '<div class="fm-cart" style="margin-top:18px"><h1>Your cart</h1>' +
+    (t.hasInactive ? '<div class="fm-flash fm-flash--error" role="alert">Some items in your cart are no longer available. Remove them to continue to checkout.</div>' : '') +
+    '<ul class="fm-cart__items">' + items + '</ul>' +
+    '<div class="fm-cart__subtotal"><strong>Subtotal</strong><span>' + esc(money(t.subtotal, 'USD')) + '</span></div>' +
+    '<p class="fm-muted">' + lines.reduce(function (n, l) { return n + l.qty; }, 0) + ' item(s); taxes/checkout totals are computed at checkout.</p>' +
+    '<div class="fm-actions" style="margin-top:14px">' +
+      '<button type="button" class="fm-btn fm-btn--ghost" onclick="demoClearCart()">Clear cart</button>' +
+      '<button type="button" class="fm-btn" ' + (t.hasInactive ? 'disabled' : '') + ' onclick="demoStartCheckout()">Proceed to checkout</button>' +
+    '</div></div>';
+
+  return { admin: false, title: 'Your cart', html: layoutPublic('Your cart', inner) };
+}
+
+/* ---- checkout (CHK-001..004, PAY-001) ---- */
+
+function viewCheckout(ref) {
+  if (!isAuthed()) return deniedView('checkout.execute');
+  var cs = state.checkout;
+  if (!cs || cs.ref !== ref) {
+    return { admin: false, title: 'Checkout', html: layoutPublic('Checkout',
+      '<p class="fm-muted" style="margin-top:18px">This checkout session could not be loaded.</p>' +
+      '<p><a class="fm-btn" href="#/cart">Back to your cart</a></p>') };
+  }
+
+  var steps = '<div class="fm-steps"><span class="is-current">Cart</span><span class="is-current">Checkout</span><span>Pay</span><span>Library</span></div>';
+  var t = cs.totals;
+
+  var items = cs.lines.map(function (l) {
+    return '<li class="fm-cart__item"><div class="fm-cart__item-info">' +
+      '<span class="fm-cart__item-name"><a href="#/catalog/products/' + esc(l.slug) + '">' + esc(l.product ? l.product.display_name : l.slug) + '</a></span>' +
+      '<span class="fm-cart__item-license fm-muted">' + esc(l.license_name) + '</span></div>' +
+      '<span class="fm-cart__price">' + esc(money(l.unit_minor, 'USD')) + ' <span class="fm-muted">(' + l.qty + ' ×)</span></span><span></span></li>';
+  }).join('');
+
+  var couponRow = '<form class="fm-form" onsubmit="return demoApplyCoupon(event)" style="display:flex;gap:8px;align-items:end;max-width:420px">' +
+    '<label style="flex:1">Coupon code<input name="code" placeholder="e.g. WELCOME10" value="' + esc(state.appliedCoupon ? state.appliedCoupon.code : '') + '"></label>' +
+    '<button type="submit" class="fm-btn fm-btn--ghost">' + (state.appliedCoupon ? 'Applied ✓' : 'Apply') + '</button></form>' +
+    (state.appliedCoupon ? '<p class="fm-muted">' + esc(state.appliedCoupon.code) + ' — ' + state.appliedCoupon.value + '% off. <a href="#" onclick="return demoRemoveCoupon()">Remove</a></p>' : '<p class="fm-muted">Try WELCOME10 (10%).</p>');
+
+  var inner = flashHtml() + '<div class="fm-checkout" style="margin-top:18px"><h1>Checkout</h1>' + steps +
+    '<p>Session <strong class="fm-mono">' + esc(cs.ref) + '</strong> ' + badge(cs.status, cs.status === 'initiated' ? 'warn' : 'ok') + '</p>' +
+    '<p class="fm-muted">Totals below were computed "server-side" at initiation; the order you place snapshots price + license at confirmation (PAY-001). Idempotency key: <span class="fm-mono">' + esc(cs.idem) + '</span> (CHK-004 double-submit guard).</p>' +
+    '<ul class="fm-checkout__items" style="margin-top:14px">' + items + '</ul>' +
+    '<table class="fm-checkout__totals"><tbody>' +
+      '<tr><th>Subtotal</th><td>' + esc(money(t.subtotal, 'USD')) + '</td></tr>' +
+      '<tr><th>Discount</th><td>' + (t.discount ? '−' + esc(money(t.discount, 'USD')) : esc(money(0, 'USD'))) + (t.couponCode ? ' ' + badge(t.couponCode, 'ok') : '') + '</td></tr>' +
+      '<tr><th>Platform fee</th><td>' + esc(money(t.fee, 'USD')) + (t.feePercent == null ? ' <span class="fm-muted">(fee OFF — DEC-010)</span>' : ' <span class="fm-muted">(' + t.feePercent + '%)</span>') + '</td></tr>' +
+      '<tr><th>Tax</th><td>' + esc(money(t.tax, 'USD')) + ' <span class="fm-muted">(provider TBD)</span></td></tr>' +
+      '<tr><th>Total (USD)</th><td><strong>' + esc(money(t.total, 'USD')) + '</strong></td></tr>' +
+    '</tbody></table>' +
+    '<h2 style="margin-top:22px">Coupon</h2>' + couponRow +
+    '<h2 style="margin-top:22px">Payment method</h2>' +
+    '<p>' + badge('fake', 'warn') + ' <span class="fm-muted">Sandbox provider (activePaymentProviders = ["fake"]; production provider decided by DEC-006 → PayPal, ADR-0021).</span></p>' +
+    '<div class="fm-actions" style="margin-top:18px">' +
+      '<button type="button" class="fm-btn" onclick="demoConfirmOrder()">Confirm and create order</button>' +
+      '<button type="button" class="fm-btn fm-btn--ghost" onclick="demoAbandonCheckout()">Abandon session</button>' +
+    '</div></div>';
+
+  return { admin: false, title: 'Checkout', html: layoutPublic('Checkout', inner) };
+}
+
+/* ---- payment sandbox (storefront/payment/sandbox.php) ---- */
+
+function viewPaymentSandbox(query) {
+  var cs = state.checkout;
+  var order = cs ? cs.order : null;
+  var inner = '<section class="fm-payment-sandbox" style="margin-top:18px"><header><h1>Payment sandbox</h1>' +
+    '<p class="fm-muted">SANDBOX page — fake-provider hosted-page stand-in; not a production payment surface.</p></header>' +
+    (order
+      ? '<div class="fm-panel"><h2>Order ' + esc(order.number) + '</h2>' +
+        '<p>Amount: <strong>' + esc(money(order.total_minor, 'USD')) + '</strong></p>' +
+        '<div class="fm-actions"><button type="button" class="fm-btn" onclick="demoPay(\'succeed\')">Simulate success</button>' +
+        '<button type="button" class="fm-btn fm-btn--danger" onclick="demoPay(\'fail\')">Simulate failure</button></div>' +
+        '<p class="fm-muted" style="margin-top:12px">The webhook handler verifies amount + currency against the order snapshot and is idempotent (PAY-003/004) — click "success" twice to see the guard hold.</p></div>'
+      : '<div class="fm-empty"><p>No sandbox payment session. Open this page from a payment redirect link.</p></div>') +
+    '</section>';
+  return { admin: false, title: 'Payment sandbox', html: layoutPublic('Payment sandbox', inner) };
+}
+
+/* ---- orders ---- */
+
+function viewOrders() {
+  if (!isAuthed()) return deniedView('orders.self.read');
+  var rows = state.orders.slice().reverse().map(function (o) {
+    return '<tr><td><a href="#/account/orders/' + esc(o.number) + '"><strong class="fm-mono">' + esc(o.number) + '</strong></a></td>' +
+      '<td>' + orderBadge(o.status) + '</td>' +
+      '<td>' + esc(o.created_at) + '</td>' +
+      '<td>' + o.items.length + '</td>' +
+      '<td class="fm-money">' + esc(money(o.total_minor, o.currency)) + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<section style="margin-top:18px"><h1>Your orders</h1>' +
+    (state.orders.length ? '<table class="fm-table"><thead><tr><th>Order</th><th>Status</th><th>Placed</th><th>Items</th><th>Total</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : '<div class="fm-empty"><p>No orders yet.</p></div>') + '</section>';
+  return { admin: false, title: 'Your orders', html: layoutPublic('Your orders', inner) };
+}
+
+function orderBadge(status) {
+  var map = { paid: 'ok', completed: 'ok', fulfilled: 'ok', pending_payment: 'warn', payment_failed: 'bad', refunded: 'bad', cancelled: 'bad', expired: 'bad' };
+  return badge(status, map[status] || '');
+}
+
+function viewOrderDetail(number) {
+  if (!isAuthed()) return deniedView('orders.self.read');
+  var o = null;
+  state.orders.forEach(function (x) { if (x.number === number) o = x; });
+  if (!o) return notFoundView();
+  var items = o.items.map(function (it) {
+    return '<tr><td><a href="#/catalog/products/' + esc(it.slug) + '">' + esc(it.display_name) + '</a></td>' +
+      '<td>' + esc(it.license) + '</td><td>' + it.quantity + '</td>' +
+      '<td class="fm-money">' + esc(money(it.unit_price_minor, o.currency)) + '</td>' +
+      '<td class="fm-money">' + esc(money(it.unit_price_minor * it.quantity, o.currency)) + '</td></tr>';
+  }).join('');
+  var history = ['pending_payment'].concat(o.status === 'pending_payment' ? [] : [o.status]).map(function (s, i) {
+    return '<li>' + esc(o.created_at) + ' — ' + s + '</li>';
+  }).join('');
+  var payBlock = o.status === 'pending_payment'
+    ? '<div class="fm-actions"><button type="button" class="fm-btn" onclick="demoResumePay()">Continue to payment</button></div>'
+    : '';
+  var inner = flashHtml() + '<section style="margin-top:18px"><h1>Order ' + esc(o.number) + '</h1>' +
+    '<p>' + orderBadge(o.status) + ' <span class="fm-muted">placed ' + esc(o.created_at) + '</span></p>' +
+    '<table class="fm-table"><thead><tr><th>Product</th><th>License (snapshot)</th><th>Qty</th><th>Unit</th><th>Total</th></tr></thead><tbody>' + items + '</tbody></table>' +
+    '<table class="fm-checkout__totals"><tbody>' +
+      '<tr><th>Subtotal</th><td>' + esc(money(o.subtotal_minor, o.currency)) + '</td></tr>' +
+      '<tr><th>Discount</th><td>' + esc(money(o.discount_minor, o.currency)) + '</td></tr>' +
+      '<tr><th>Platform fee</th><td>' + esc(money(o.fee_minor, o.currency)) + '</td></tr>' +
+      '<tr><th>Total</th><td><strong>' + esc(money(o.total_minor, o.currency)) + '</strong></td></tr>' +
+    '</tbody></table>' +
+    '<h2>History</h2><ul>' + history + '</ul>' + payBlock +
+    '</section>';
+  return { admin: false, title: o.number, html: layoutPublic(o.number, inner) };
+}
+
+/* ---- purchase library (LIC-004) + downloads (STR) ---- */
+
+function viewLibrary() {
+  if (!isAuthed()) return deniedView('entitlements.self.read');
+  var rows = state.entitlements.map(function (e) {
+    return '<tr><td><strong>' + esc(e.display_name) + '</strong><br><span class="fm-muted">' + esc(e.product_slug) + '</span></td>' +
+      '<td class="fm-mono">' + esc(e.order_number) + '</td>' +
+      '<td>' + esc(e.license) + '</td>' +
+      '<td>' + badge(e.status, e.status === 'active' ? 'ok' : 'bad') + '</td>' +
+      '<td>' + esc(e.granted_at) + '</td>' +
+      '<td class="fm-actions"><a class="fm-btn fm-btn--ghost fm-btn--small" href="#/account/library/' + e.id + '">Details</a> ' +
+      '<a class="fm-btn fm-btn--ghost fm-btn--small" href="#/account/library/' + e.id + '/receipt">Receipt</a> ' +
+      (e.status === 'active' ? '<button type="button" class="fm-btn fm-btn--small" onclick="demoDownload(' + e.id + ')">Download</button>' : '') + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<section class="fm-library" style="margin-top:18px"><header><h1>Your purchase library</h1>' +
+    '<p class="fm-muted">Licenses you purchased — their terms are frozen at purchase time.</p></header>' +
+    (state.entitlements.length ? '<table class="fm-table"><thead><tr><th>Product</th><th>Order</th><th>License</th><th>Status</th><th>Granted</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : '<div class="fm-empty"><p>No licenses yet — purchases you complete will appear here.</p></div>') +
+    '<div data-fm-modal="grant-modal"><div class="fm-modal-box" id="grant-box"></div></div>' +
+    '</section>';
+  return { admin: false, title: 'Your purchase library', html: layoutPublic('Library', inner), after: function () {} };
+}
+
+function viewLibraryDetail(id) {
+  if (!isAuthed()) return deniedView('entitlements.self.read');
+  var e = null;
+  state.entitlements.forEach(function (x) { if (x.id === id) e = x; });
+  if (!e) return notFoundView();
+  var p = productBySlug(e.product_slug);
+  var terms = LICENSE_TEMPLATES.filter(function (t) { return t.name === e.license; })[0];
+  var inner = flashHtml() + '<section style="margin-top:18px"><h1>' + esc(e.display_name) + ' — license details</h1>' +
+    '<p><a href="#/account/library">← back to library</a></p>' +
+    '<table class="fm-table"><tbody>' +
+      '<tr><th>Entitlement</th><td class="fm-mono">#' + e.id + ' (' + badge(e.status, e.status === 'active' ? 'ok' : 'bad') + ')</td></tr>' +
+      '<tr><th>Order</th><td class="fm-mono">' + esc(e.order_number) + '</td></tr>' +
+      '<tr><th>License terms (frozen snapshot)</th><td>' + esc(terms ? terms.description : e.license) + '</td></tr>' +
+      '<tr><th>Asset version</th><td class="fm-mono">' + esc(e.asset_version) + '</td></tr>' +
+      '<tr><th>Granted at</th><td>' + esc(e.granted_at) + '</td></tr>' +
+      '<tr><th>Downloads used</th><td>' + e.downloads_used + (state.settings.downloadAttemptLimit ? ' / ' + state.settings.downloadAttemptLimit : ' (uncapped — 0)') + '</td></tr>' +
+    '</tbody></table>' +
+    '<div class="fm-actions" style="margin-top:14px">' +
+      (e.status === 'active' ? '<button type="button" class="fm-btn" onclick="demoDownload(' + e.id + ')">Download files</button>' : '') +
+      '<a class="fm-btn fm-btn--ghost" href="#/account/library/' + e.id + '/receipt">View receipt</a>' +
+    '</div></section>';
+  return { admin: false, title: 'License details', html: layoutPublic('License details', inner) };
+}
+
+function viewReceipt(id) {
+  if (!isAuthed()) return deniedView('entitlements.self.read');
+  var e = null;
+  state.entitlements.forEach(function (x) { if (x.id === id) e = x; });
+  if (!e) return notFoundView();
+  var o = null;
+  state.orders.forEach(function (x) { if (x.number === e.order_number) o = x; });
+  var it = o ? o.items.filter(function (x) { return x.slug === e.product_slug; })[0] : null;
+  var inner = '<section style="margin-top:18px;max-width:640px"><h1>Receipt — ' + esc(e.display_name) + '</h1>' +
+    '<div class="fm-panel"><p class="fm-muted">This document can be verified against order <span class="fm-mono">' + esc(e.order_number) + '</span> and the license terms version purchased (LIC-006).</p>' +
+    '<table class="fm-table"><tbody>' +
+      '<tr><th>Buyer</th><td>' + esc(actorEmail()) + '</td></tr>' +
+      '<tr><th>Product</th><td>' + esc(e.display_name) + '</td></tr>' +
+      '<tr><th>License</th><td>' + esc(e.license) + '</td></tr>' +
+      '<tr><th>Amount paid</th><td class="fm-money">' + esc(money(it ? it.unit_price_minor * it.quantity : 0, 'USD')) + '</td></tr>' +
+      '<tr><th>Order</th><td class="fm-mono">' + esc(e.order_number) + ' · paid ' + esc(o ? o.created_at : '') + '</td></tr>' +
+      '<tr><th>Entitlement</th><td class="fm-mono">#' + e.id + ' · ' + esc(e.status) + '</td></tr>' +
+    '</tbody></table>' +
+    '<p class="fm-muted">Demo document — no tax/VAT lines (Tax module is post-MVP).</p></div></section>';
+  return { admin: false, title: 'Receipt', html: layoutPublic('Receipt', inner) };
+}
+
+/* ---- wishlists ---- */
+
+function viewWishlists() {
+  if (!isAuthed()) return deniedView('entitlements.self.read');
+  var lists = state.wishlists.map(function (w) {
+    var items = w.items.map(function (slug) {
+      var p = productBySlug(slug);
+      var available = p && p.status === 'published';
+      return '<li class="fm-card" style="display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 16px;' + (available ? '' : 'opacity:.65') + '">' +
+        '<div><strong>' + (p ? esc(p.display_name) : esc(slug)) + '</strong> ' + (available ? '' : badge('unavailable', 'warn')) + '<br><span class="fm-muted">' + esc(p ? p.foundry : '') + '</span></div>' +
+        '<span class="fm-actions"><a class="fm-btn fm-btn--ghost fm-btn--small" href="#/catalog/products/' + esc(slug) + '">View</a>' +
+        '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoWishlistRemove(' + w.id + ', \'' + esc(slug) + '\')">Remove</button></span></li>';
+    }).join('');
+    return '<section class="fm-panel"><h2>' + esc(w.name) + ' ' + badge(w.visibility) + '</h2>' +
+      (w.items.length ? '<ul class="fm-wishlist-view__items">' + items + '</ul>' : '<p class="fm-muted">Empty list.</p>') + '</section>';
+  }).join('');
+  var inner = flashHtml() + '<section style="margin-top:18px"><h1>Your wishlists</h1>' +
+    lists +
+    '<h2>Create a wishlist</h2>' +
+    '<form class="fm-form" onsubmit="return demoWishlistCreate(event)" style="max-width:420px">' +
+    '<label>Name<input name="name" required maxlength="120"></label>' +
+    '<button type="submit" class="fm-btn">Create</button></form></section>';
+  return { admin: false, title: 'Wishlists', html: layoutPublic('Wishlists', inner) };
+}
+
+/* ---- profile ---- */
+
+function viewProfile() {
+  if (!isAuthed()) return deniedView('orders.self.read');
+  var groups = groupsOf(state.persona).map(function (g) { return badge(g); }).join(' ');
+  var inner = flashHtml() + '<section style="margin-top:18px;max-width:560px"><h1>Your account</h1>' +
+    '<table class="fm-table"><tbody>' +
+      '<tr><th>Email</th><td>' + esc(actorEmail()) + '</td></tr>' +
+      '<tr><th>Groups (one account, many capabilities — PRD §3.1)</th><td>' + groups + '</td></tr>' +
+      '<tr><th>Locale</th><td>en (id supported)</td></tr>' +
+    '</tbody></table>' +
+    '<h2>Profile</h2>' +
+    '<form class="fm-form" onsubmit="return demoProfileSave(event)">' +
+      '<label>Display name<input name="name" value="Nadia Readers"></label>' +
+      '<label>Bio<textarea name="bio" maxlength="2000">Editor &amp; type enthusiast.</textarea></label>' +
+      '<button type="submit" class="fm-btn">Save profile</button></form>' +
+    '<p class="fm-muted" style="margin-top:10px">Bio max_length 2000, motivation reaches the reviewer, updated_at stamped via CAS write — the PM-RIDER-01 hardening.</p></section>';
+  return { admin: false, title: 'Your account', html: layoutPublic('Account', inner) };
+}
+
+/* ============================================================
+   FontMarket demo — creator views.
+   Mirrors app/Views/creator/* (apply, store, products, assets,
+   sales, payout).
+   ============================================================ */
+
+var PRODUCT_STATUS_LABELS = {
+  draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', changes_requested: 'Changes requested',
+  approved: 'Approved', published: 'Published', suspended: 'Suspended', rejected: 'Rejected', archived: 'Archived'
+};
+function productStatusBadge(status) {
+  var map = { published: 'ok', approved: 'ok', draft: '', submitted: 'warn', under_review: 'warn', changes_requested: 'warn', suspended: 'bad', rejected: 'bad', archived: '' };
+  return badge(PRODUCT_STATUS_LABELS[status] || status, map[status] || '');
+}
+
+function viewCreatorApply() {
+  if (!isAuthed()) return deniedView('creator.self.read');
+  var alreadyCreator = can(PERMISSIONS.creatorSelfRead);
+  var inner = flashHtml() + '<section style="margin-top:18px;max-width:640px"><h1>Become a creator</h1>' +
+    (alreadyCreator
+      ? '<div class="fm-flash fm-flash--ok">You already hold the creator capability — open <a href="#/creator/products">Your products</a>.</div>'
+      : '<p class="fm-muted">Applications are serialized per user and decided by a moderator with a row lock — CRT-001/002.</p>') +
+    '<form class="fm-form" onsubmit="return demoApplyCreator(event)">' +
+      '<label>Store name<input name="store_name" required maxlength="120" placeholder="e.g. Letter Lab"></label>' +
+      '<label>Motivation (reaches the reviewer)<textarea name="motivation" required maxlength="2000" placeholder="Tell the reviewers about your type work…"></textarea></label>' +
+      '<button type="submit" class="fm-btn"' + (alreadyCreator ? ' disabled' : '') + '>Submit application</button>' +
+    '</form></section>';
+  return { admin: false, title: 'Become a creator', html: layoutPublic('Become a creator', inner) };
+}
+
+function viewCreatorStore() {
+  if (!can(PERMISSIONS.creatorSelfRead)) return deniedView('creator.self.read');
+  var inner = flashHtml() + '<section style="margin-top:18px;max-width:640px"><h1>Your store profile</h1>' +
+    '<form class="fm-form" onsubmit="return demoStoreSave(event)">' +
+      '<label>Store name<input name="name" value="Ghost Foundry" required></label>' +
+      '<label>Public slug<input name="slug" value="ghost-foundry" required></label>' +
+      '<label>Bio<textarea name="bio">Independent type studio working between Jakarta and Berlin.</textarea></label>' +
+      '<button type="submit" class="fm-btn">Save store</button>' +
+    '</form>' +
+    '<p class="fm-muted" style="margin-top:10px">UpdateStore runs inside an atomic transaction with the audit boundary (PM-RIDER-01 / CRE-03).</p></section>';
+  return { admin: false, title: 'Your store', html: layoutPublic('Your store', inner) };
+}
+
+function viewCreatorProducts() {
+  if (!can(PERMISSIONS.creatorSelfRead)) return deniedView('creator.self.read');
+  var mine = state.products.filter(function (p) { return p.creator_slug === 'ghost-foundry'; });
+  var rows = mine.map(function (p) {
+    var actions = '';
+    if (p.status === 'draft') actions = '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoProductSubmit(' + p.id + ')">Submit for review</button>';
+    if (p.status === 'changes_requested') actions = '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoProductSubmit(' + p.id + ')">Resubmit</button>';
+    if (p.status === 'approved') actions = '<button type="button" class="fm-btn fm-btn--small" onclick="demoProductPublish(' + p.id + ')">Publish</button>';
+    if (p.status === 'published') actions = '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoProductArchive(' + p.id + ')">Archive</button>';
+    return '<tr><td><strong>' + esc(p.display_name) + '</strong><br><span class="fm-muted">' + esc(p.short_description) + '</span></td>' +
+      '<td>' + productStatusBadge(p.status) + '</td>' +
+      '<td class="fm-mono">v' + p.version + '</td>' +
+      '<td class="fm-money">' + esc(money(p.price_minor, 'USD')) + '</td>' +
+      '<td>' + esc(p.updated_at) + '</td>' +
+      '<td class="fm-actions">' + actions + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<section class="fm-creator-products" style="margin-top:18px">' +
+    '<header style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h1>Your products</h1>' +
+    '<span class="fm-muted">Signed in as Ghost Foundry — every status is visible to the owner; drafts are never public (CAT-001).</span></header>' +
+    '<table class="fm-table"><thead><tr><th>Product</th><th>Status</th><th>Version</th><th>Price</th><th>Updated</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div class="fm-panel"><h2>New font family product</h2>' +
+    '<form class="fm-form" onsubmit="return demoProductCreate(event)">' +
+      '<label>Family name<input name="family" required maxlength="120" placeholder="e.g. Senja Slab"></label>' +
+      '<label>Short description<input name="short" required maxlength="191"></label>' +
+      '<label>Base price (USD, minor units)<input name="price" type="number" min="100" step="100" value="4900" required></label>' +
+      '<label>Category<select name="category">' + CATEGORIES.map(function (c) { return '<option value="' + c.slug + '">' + c.name + '</option>'; }).join('') + '</select></label>' +
+      '<button type="submit" class="fm-btn">Save draft</button> ' +
+      '<span class="fm-muted">Creates a draft (CAT-001) — submission enters moderation (CAT-007).</span>' +
+    '</form></div></section>';
+  return { admin: false, title: 'Your products', html: layoutPublic('Your products', inner) };
+}
+
+function viewCreatorAssets() {
+  if (!can(PERMISSIONS.assetsUpload)) return deniedView('assets.upload');
+  var mine = state.products.filter(function (p) { return p.creator_slug === 'ghost-foundry'; });
+  var rows = mine.map(function (p) {
+    return '<tr><td>' + esc(p.display_name) + '</td><td class="fm-mono">' + (p.status === 'published' || p.status === 'submitted' ? 'v' + p.version + ' · OTF+WOFF2' : '—') + '</td>' +
+      '<td>' + (p.status === 'published' || p.status === 'submitted' ? badge('scan passed', 'ok') : badge('no upload yet', 'warn')) + '</td>' +
+      '<td class="fm-muted">private-master</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<section style="margin-top:18px"><h1>Your assets</h1>' +
+    '<p class="fm-muted">Upload sessions are presigned and staged; masters live in private storage and are never served directly (STR-001..004). The demo shows the resulting ledger only.</p>' +
+    '<table class="fm-table"><thead><tr><th>Product</th><th>Latest version</th><th>Scanner</th><th>Visibility</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div class="fm-panel"><h2>Start an upload session (demo)</h2>' +
+    '<form class="fm-form" onsubmit="return demoAssetUpload(event)">' +
+      '<label>Product<select name="product">' + mine.map(function (p) { return '<option value="' + p.id + '">' + esc(p.display_name) + '</option>'; }).join('') + '</select></label>' +
+      '<label>File (mock)<input name="file" value="family-v1.zip" readonly></label>' +
+      '<button type="submit" class="fm-btn">Upload &amp; scan</button> ' +
+      '<span class="fm-muted">Simulates: initiated → uploading → quarantined → scanning → validated → ready.</span>' +
+    '</form></div></section>';
+  return { admin: false, title: 'Your assets', html: layoutPublic('Your assets', inner) };
+}
+
+function viewCreatorSales() {
+  if (!can(PERMISSIONS.creatorSelfRead)) return deniedView('creator.self.read');
+  var mine = state.products.filter(function (p) { return p.creator_slug === 'ghost-foundry'; });
+  var gross = mine.reduce(function (n, p) { return n + p.sales * p.price_minor; }, 0);
+  var payables = 24000; /* seeded pending payout amount */
+
+  var stmtRows = mine.map(function (p) {
+    return '<tr><td>' + esc(p.display_name) + '</td><td>' + p.sales + '</td>' +
+      '<td class="fm-money">' + esc(money(p.sales * p.price_minor, 'USD')) + '</td>' +
+      '<td class="fm-money">' + esc(money(0, 'USD')) + '</td>' +
+      '<td class="fm-money">' + esc(money(p.sales * p.price_minor, 'USD')) + '</td></tr>';
+  }).join('');
+
+  var payoutRows = state.payouts.map(function (po) {
+    return '<tr><td class="fm-mono">#' + po.id + '</td><td>' + esc(po.creator) + '</td>' +
+      '<td class="fm-money">' + esc(money(po.amount_minor, po.currency)) + '</td>' +
+      '<td>' + badge(po.status, po.status === 'processed' ? 'ok' : 'warn') + '</td>' +
+      '<td>' + esc(po.requested_at) + '</td></tr>';
+  }).join('');
+
+  var inner = flashHtml() + '<section class="fm-section" style="margin-top:18px"><h1>Your sales</h1>' +
+    '<p class="fm-muted">Your earnings, statements and payout requests.</p>' +
+    '<h2>Available payable</h2>' +
+    '<table class="fm-table"><thead><tr><th>Currency</th><th>Payable</th></tr></thead><tbody><tr><td>USD</td><td>' + esc(money(payables, 'USD')) + '</td></tr></tbody></table>' +
+    '<h2>Request a payout</h2>' +
+    '<form class="fm-form" onsubmit="return demoRequestPayout(event)" style="max-width:420px">' +
+      '<label>Amount<input name="amount" inputmode="decimal" placeholder="0.00" required></label>' +
+      '<label>Currency<select name="currency"><option>USD</option><option>IDR</option></select></label>' +
+      '<button type="submit" class="fm-btn">Request payout</button> ' +
+      '<span class="fm-muted">Re-authentication required in the real app (CRE-04c); schedule/minimum = DEC-011 TBD.</span>' +
+    '</form>' +
+    '<h2>Statements (lifetime, demo numbers)</h2>' +
+    '<table class="fm-table"><thead><tr><th>Product</th><th>Sales</th><th>Gross</th><th>Commission</th><th>Net</th></tr></thead><tbody>' + stmtRows + '</tbody></table>' +
+    '<h2>Payout history (all creators — demo visibility)</h2>' +
+    '<table class="fm-table"><thead><tr><th>Ref</th><th>Creator</th><th>Amount</th><th>Status</th><th>Requested</th></tr></thead><tbody>' + payoutRows + '</tbody></table>' +
+    '</section>';
+  return { admin: false, title: 'Your sales', html: layoutPublic('Your sales', inner) };
+}
+
+function viewCreatorPayoutProfile() {
+  if (!can(PERMISSIONS.creatorSelfRead)) return deniedView('creator.self.read');
+  var inner = flashHtml() + '<section style="margin-top:18px;max-width:640px"><h1>Payout profile</h1>' +
+    '<p class="fm-muted">Payout identity is encrypted at rest with a user|column AAD binding (CRE-04b) and saving requires re-authentication (CRE-04c).</p>' +
+    '<form class="fm-form" onsubmit="return demoPayoutProfileSave(event)">' +
+      '<label>Bank / payout method<input name="method" value="Bank transfer (demo)" required></label>' +
+      '<label>Account reference<input name="ref" value="ENCRYPTED••••••4821" required></label>' +
+      '<label>Current password (re-auth)<input type="password" name="password" required placeholder="any value works in demo"></label>' +
+      '<button type="submit" class="fm-btn">Save payout profile</button>' +
+    '</form></section>';
+  return { admin: false, title: 'Payout profile', html: layoutPublic('Payout profile', inner) };
+}
+
+/* ============================================================
+   FontMarket demo — admin views (deny-by-default tiles, ADM).
+   Mirrors app/Views/admin/* of the real app.
+   ============================================================ */
+
+/* ---- umbrella dashboard (permission tiles only) ---- */
+
+function viewAdminDashboard() {
+  var tiles = '';
+  tiles += '<div class="fm-kpi"><div class="fm-kpi__label">Moderation queue</div><div class="fm-kpi__value">' + state.products.filter(function (p) { return p.status === 'submitted' || p.status === 'under_review'; }).length + '</div><div class="fm-kpi__hint">products awaiting action</div></div>';
+  tiles += '<div class="fm-kpi"><div class="fm-kpi__label">Orders (demo)</div><div class="fm-kpi__value">' + state.orders.length + '</div><div class="fm-kpi__hint">total monitored</div></div>';
+  tiles += '<div class="fm-kpi"><div class="fm-kpi__label">Users</div><div class="fm-kpi__value">' + state.users.length + '</div><div class="fm-kpi__hint">accounts</div></div>';
+  tiles += '<div class="fm-kpi"><div class="fm-kpi__label">Published families</div><div class="fm-kpi__value">' + publishedProducts().length + '</div><div class="fm-kpi__hint">live in catalog</div></div>';
+
+  var links = [];
+  if (can(PERMISSIONS.moderationDecide)) links.push('<a href="#/admin/moderation/products">Moderation queue</a>');
+  if (can(PERMISSIONS.creatorAppsDecide)) links.push('<a href="#/admin/creators/applications">Creator applications</a>');
+  if (can(PERMISSIONS.financeLedgerRead)) links.push('<a href="#/admin/finance">Finance</a>');
+  if (can(PERMISSIONS.analyticsRead)) links.push('<a href="#/admin/analytics">Analytics</a>');
+  if (can(PERMISSIONS.auditRead)) links.push('<a href="#/admin/audit">Audit viewer</a>');
+  if (can(PERMISSIONS.usersManage)) links.push('<a href="#/admin/users">Users monitor</a>');
+  if (can(PERMISSIONS.settingsManage)) links.push('<a href="#/admin/settings">Settings</a>');
+  if (can(PERMISSIONS.couponsManage)) links.push('<a href="#/admin/promotions/coupons">Coupons</a>');
+
+  var financeTable = '';
+  if (can(PERMISSIONS.financeLedgerRead)) {
+    var gross = state.ledger.filter(function (l) { return l.kind === 'order.gross'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+    var commission = state.ledger.filter(function (l) { return l.kind === 'order.commission'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+    var payable = state.ledger.filter(function (l) { return l.kind === 'order.payable'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+    financeTable = '<section><h2>Finance (ledger-derived)</h2><table class="fm-table"><thead><tr><th>Currency</th><th>Gross</th><th>Commission</th><th>Refunds</th><th>Adjustments</th><th>Payable</th><th>Paid out</th></tr></thead>' +
+      '<tbody><tr><td>USD</td><td>' + esc(money(gross, 'USD')) + '</td><td>' + esc(money(commission, 'USD')) + '</td><td>' + esc(money(0, 'USD')) + '</td><td>' + esc(money(0, 'USD')) + '</td><td>' + esc(money(payable, 'USD')) + '</td><td>' + esc(money(185000, 'USD')) + '</td></tr></tbody></table></section>';
+  }
+
+  var auditSummary = '';
+  if (can(PERMISSIONS.auditRead)) {
+    auditSummary = '<section><h2>Audit summary — recent actions</h2><table class="fm-table"><thead><tr><th>Action</th><th>Count</th></tr></thead><tbody>' +
+      topActions(5).map(function (r) { return '<tr><td class="fm-mono">' + esc(r.action) + '</td><td>' + r.count + '</td></tr>'; }).join('') +
+      '</tbody></table></section>';
+  }
+
+  if (links.length === 0) {
+    var inner = '<h1>Admin</h1><div class="fm-empty" role="alert"><h2>No admin capabilities</h2><p class="fm-muted">Your persona holds no admin permission. Switch to Moderator, Finance or Admin in the banner.</p></div>';
+    return { admin: true, title: 'Admin', html: layoutAdmin('Admin', inner) };
+  }
+
+  var inner2 = flashHtml() + '<h1>Admin</h1>' +
+    '<p class="fm-muted">Umbrella dashboard — tiles render only for permissions the actor holds.</p>' +
+    '<ul style="margin:10px 0 4px">' + links.map(function (l) { return '<li>' + l + '</li>'; }).join('') + '</ul>' +
+    '<div class="fm-kpis">' + tiles + '</div>' + financeTable + auditSummary;
+  return { admin: true, title: 'Admin', html: layoutAdmin('Admin', inner2) };
+}
+
+function topActions(n) {
+  var counts = {};
+  state.audit.forEach(function (a) { counts[a.action] = (counts[a.action] || 0) + 1; });
+  return Object.keys(counts).map(function (k) { return { action: k, count: counts[k] }; })
+    .sort(function (a, b) { return b.count - a.count; }).slice(0, n);
+}
+
+/* ---- moderation queue (CAT-007) ---- */
+
+function viewModeration() {
+  if (!can(PERMISSIONS.moderationDecide)) return deniedViewAdmin('moderation.products.decide');
+  var queue = state.products.filter(function (p) { return ['submitted', 'under_review', 'changes_requested', 'suspended'].indexOf(p.status) !== -1; });
+  var canDecide = can(PERMISSIONS.moderationDecide);
+  var canSuspend = can(PERMISSIONS.moderationSuspend);
+
+  var rows = queue.map(function (p) {
+    var actions = '';
+    if (p.status === 'submitted' && canDecide) actions = '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoModeration(' + p.id + ', \'pickup\')">Pick up</button>';
+    if (p.status === 'under_review' && canDecide) {
+      actions = '<button type="button" class="fm-btn fm-btn--small" onclick="demoModeration(' + p.id + ', \'approve\')">Approve</button> ' +
+        '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoModeration(' + p.id + ', \'reject\')">Reject</button> ' +
+        '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoModeration(' + p.id + ', \'request-changes\')">Request changes</button>';
+    }
+    if (p.status === 'approved' && canDecide) actions = '<button type="button" class="fm-btn fm-btn--small" onclick="demoProductPublish(' + p.id + ')">Publish</button>';
+    return '<tr><td><strong>' + esc(p.display_name) + '</strong><br><span class="fm-muted">' + esc(p.foundry) + '</span><br><span class="fm-mono">/catalog/products/' + esc(p.slug) + '</span></td>' +
+      '<td>' + productStatusBadge(p.status) + '</td>' +
+      '<td class="fm-mono">v' + p.version + '</td>' +
+      '<td>' + esc(p.updated_at) + '</td>' +
+      '<td class="fm-actions">' + actions + '</td></tr>';
+  }).join('');
+
+  var published = publishedProducts();
+  var suspendRows = canSuspend ? published.slice(0, 4).map(function (p) {
+    return '<tr><td><strong>' + esc(p.display_name) + '</strong></td><td>' + productStatusBadge(p.status) + '</td>' +
+      '<td><button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoModeration(' + p.id + ', \'suspend\')">Suspend</button></td></tr>';
+  }).join('') : '';
+
+  var inner = flashHtml() + '<h1>Product moderation</h1>' +
+    (queue.length === 0 ? '<div class="fm-empty"><p>No products waiting for moderation right now.</p></div>'
+      : '<table class="fm-table"><thead><tr><th>Product</th><th>Status</th><th>Version</th><th>Updated</th><th>Decisions</th></tr></thead><tbody>' + rows + '</tbody></table>') +
+    '<p class="fm-muted">Every decision stores actor, timestamp, reason code, note and product version; approve → the creator publishes (CAT-007).</p>' +
+    (canSuspend ? '<section><h2>Published products (suspend)</h2>' +
+      (suspendRows ? '<table class="fm-table"><thead><tr><th>Product</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + suspendRows + '</tbody></table>' : '') + '</section>' : '');
+  return { admin: true, title: 'Product moderation', html: layoutAdmin('Product moderation', inner, 'moderation') };
+}
+
+function deniedViewAdmin(perm) {
+  return { admin: true, title: 'Permission denied',
+    html: layoutAdmin('Permission denied',
+      '<div class="fm-empty" role="alert"><h2>Permission denied</h2>' +
+      '<p class="fm-muted">You need <span class="fm-mono">' + esc(perm) + '</span> to view this page. Switch persona in the demo banner.</p></div>') };
+}
+
+/* ---- creator applications (CRT) ---- */
+
+function viewCreatorApps() {
+  if (!can(PERMISSIONS.creatorAppsDecide)) return deniedViewAdmin('creator.applications.decide');
+  var rows = state.creatorApps.map(function (a) {
+    var actions = '';
+    if (a.status === 'pending') {
+      actions = '<button type="button" class="fm-btn fm-btn--small" onclick="demoCreatorApp(' + a.id + ', \'approve\')">Approve</button> ' +
+        '<button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoCreatorApp(' + a.id + ', \'reject\')">Reject</button>';
+    }
+    return '<tr><td><strong>' + esc(a.store_name) + '</strong><br><span class="fm-muted">' + esc(a.user_email) + '</span></td>' +
+      '<td>' + esc(a.motivation) + '</td>' +
+      '<td>' + badge(a.status, a.status === 'approved' ? 'ok' : (a.status === 'rejected' ? 'bad' : 'warn')) + '</td>' +
+      '<td>' + esc(a.submitted_at) + '</td>' +
+      '<td class="fm-actions">' + actions + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Creator applications</h1>' +
+    '<p class="fm-muted">Decisions lock the application row (SELECT … FOR UPDATE) and provision the store profile + outbox event + audit log atomically (CRT-001/002).</p>' +
+    '<table class="fm-table"><thead><tr><th>Store</th><th>Motivation</th><th>Status</th><th>Submitted</th><th>Decision</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  return { admin: true, title: 'Creator applications', html: layoutAdmin('Creator applications', inner, 'creatorapps') };
+}
+
+/* ---- coupons (MKT) ---- */
+
+function viewCoupons() {
+  if (!can(PERMISSIONS.couponsManage)) return deniedViewAdmin('promotions.coupons.manage');
+  var rows = state.coupons.map(function (c) {
+    return '<tr><td class="fm-mono"><strong>' + esc(c.code) + '</strong></td>' +
+      '<td>' + c.kind + ' ' + c.value + '%</td>' +
+      '<td>' + c.redemptions + ' / ' + c.max_redemptions + '</td>' +
+      '<td>' + (c.active ? badge('active', 'ok') : badge('inactive', 'bad')) + '</td>' +
+      '<td>' + esc(c.expires_at) + '</td>' +
+      '<td><button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoCouponToggle(' + c.id + ')">' + (c.active ? 'Deactivate' : 'Activate') + '</button></td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Coupons</h1>' +
+    '<table class="fm-table"><thead><tr><th>Code</th><th>Discount</th><th>Redemptions</th><th>Status</th><th>Expires</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<section><h2>Create coupon</h2><form class="fm-form" onsubmit="return demoCouponCreate(event)" style="max-width:420px">' +
+    '<label>Code<input name="code" required maxlength="40" placeholder="SPRING20"></label>' +
+    '<label>Percent off<input name="value" type="number" min="1" max="90" value="20" required></label>' +
+    '<button type="submit" class="fm-btn">Create</button></form></section>';
+  return { admin: true, title: 'Coupons', html: layoutAdmin('Coupons', inner, 'coupons') };
+}
+
+/* ---- finance (FIN) ---- */
+
+function viewFinance() {
+  if (!can(PERMISSIONS.financeLedgerRead)) return deniedViewAdmin('finance.ledger.read');
+  var gross = state.ledger.filter(function (l) { return l.kind === 'order.gross'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+  var commission = state.ledger.filter(function (l) { return l.kind === 'order.commission'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+  var payable = state.ledger.filter(function (l) { return l.kind === 'order.payable'; }).reduce(function (n, l) { return n + l.amount_minor; }, 0);
+  var rows = state.ledger.map(function (l) {
+    return '<tr><td>' + esc(l.ts) + '</td><td class="fm-mono">' + esc(l.kind) + '</td><td class="fm-mono">' + esc(l.order) + '</td>' +
+      '<td>' + esc(l.debit) + '</td><td>' + esc(l.credit) + '</td><td class="fm-money">' + esc(money(l.amount_minor, l.currency)) + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Finance overview</h1>' +
+    '<h2>Totals — demo window</h2>' +
+    '<table class="fm-table"><caption class="fm-muted">USD</caption><thead><tr><th>Gross sales</th><th>Commission</th><th>Refunds</th><th>Adjustments</th><th>Payable</th><th>Paid out</th></tr></thead>' +
+    '<tbody><tr><td>' + esc(money(gross, 'USD')) + '</td><td>' + esc(money(commission, 'USD')) + '</td><td>' + esc(money(0, 'USD')) + '</td><td>' + esc(money(0, 'USD')) + '</td><td>' + esc(money(payable, 'USD')) + '</td><td>' + esc(money(185000, 'USD')) + '</td></tr></tbody></table>' +
+    '<h2>Double-entry ledger (every order paid appends rows)</h2>' +
+    '<table class="fm-table"><thead><tr><th>Time</th><th>Kind</th><th>Order</th><th>Debit</th><th>Credit</th><th>Amount</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p class="fm-muted">Balances are ledger-derived, never mutated in place (PRD §1.4 auditable finance; commission model DEC-010 TBD → 0% in demo unless you set it in Settings).</p>';
+  return { admin: true, title: 'Finance overview', html: layoutAdmin('Finance overview', inner, 'finance') };
+}
+
+function viewPayouts() {
+  if (!can(PERMISSIONS.financeLedgerRead)) return deniedViewAdmin('finance.ledger.read');
+  var rows = state.payouts.map(function (p) {
+    var actions = (p.status === 'pending' && can(PERMISSIONS.financePayoutsApprove))
+      ? '<button type="button" class="fm-btn fm-btn--small" onclick="demoPayoutApprove(' + p.id + ')">Approve &amp; process</button>'
+      : '';
+    return '<tr><td class="fm-mono">#' + p.id + '</td><td>' + esc(p.creator) + '</td>' +
+      '<td class="fm-money">' + esc(money(p.amount_minor, p.currency)) + '</td>' +
+      '<td>' + badge(p.status, p.status === 'processed' ? 'ok' : 'warn') + '</td>' +
+      '<td>' + esc(p.requested_at) + '</td><td>' + actions + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Payouts</h1>' +
+    '<table class="fm-table"><thead><tr><th>Ref</th><th>Creator</th><th>Amount</th><th>Status</th><th>Requested</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p class="fm-muted">Real bank payouts are a production gap (PRODUCTION_GAPS / PV-08) — the demo marks requests processed.</p>';
+  return { admin: true, title: 'Payouts', html: layoutAdmin('Payouts', inner, 'finance') };
+}
+
+function viewReconciliation() {
+  if (!can(PERMISSIONS.financeLedgerRead)) return deniedViewAdmin('finance.ledger.read');
+  var rows = state.orders.map(function (o) {
+    var paid = o.status === 'paid';
+    return '<tr><td class="fm-mono">' + esc(o.number) + '</td><td>' + orderBadge(o.status) + '</td>' +
+      '<td class="fm-money">' + esc(money(o.total_minor, o.currency)) + '</td>' +
+      '<td>' + (paid ? esc(money(o.total_minor, o.currency)) : '—') + '</td>' +
+      '<td>' + (paid ? badge('matched', 'ok') : badge('pending', 'warn')) + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Reconciliation</h1>' +
+    '<p class="fm-muted">Internal ledger vs provider report (PAY-006). Zero mismatches is the reliability KPI.</p>' +
+    '<table class="fm-table"><thead><tr><th>Order</th><th>Status</th><th>Ledger total</th><th>Provider</th><th>Match</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  return { admin: true, title: 'Reconciliation', html: layoutAdmin('Reconciliation', inner, 'finance') };
+}
+
+/* ---- audit viewer (Admin & Audit) ---- */
+
+function viewAudit() {
+  if (!can(PERMISSIONS.auditRead)) return deniedViewAdmin('admin.audit.read');
+  var rows = state.audit.map(function (a) {
+    return '<tr><td>' + esc(a.ts) + '</td><td>' + esc(a.actor) + '</td>' +
+      '<td class="fm-mono">' + esc(a.action) + '</td><td>' + esc(a.target) + '</td><td class="fm-muted">' + esc(a.detail) + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Audit viewer</h1>' +
+    '<p class="fm-muted">Scrubbed, append-only trail. Every demo mutation you perform lands here with actor + timestamp (auditWriter contract).</p>' +
+    '<table class="fm-table"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  return { admin: true, title: 'Audit', html: layoutAdmin('Audit', inner, 'audit') };
+}
+
+/* ---- users monitor ---- */
+
+function viewUsers() {
+  if (!can(PERMISSIONS.usersManage)) return deniedViewAdmin('admin.users.manage');
+  var rows = state.users.map(function (u) {
+    return '<tr><td class="fm-mono">#' + u.id + '</td><td>' + esc(u.email) + '</td>' +
+      '<td>' + u.groups.map(function (g) { return badge(g); }).join(' ') + '</td>' +
+      '<td>' + esc(u.joined) + '</td><td>' + u.orders + '</td></tr>';
+  }).join('');
+  var inner = flashHtml() + '<h1>Users monitor</h1>' +
+    '<table class="fm-table"><thead><tr><th>ID</th><th>Email</th><th>Groups</th><th>Joined</th><th>Orders</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  return { admin: true, title: 'Users', html: layoutAdmin('Users', inner, 'users') };
+}
+
+/* ---- analytics (§6.12) ---- */
+
+function viewAnalytics() {
+  if (!can(PERMISSIONS.analyticsRead)) return deniedViewAdmin('analytics.read');
+  var ev = state.analytics.events;
+  var eventRows = Object.keys(ev).sort().map(function (k) {
+    return '<tr><td class="fm-mono">' + esc(k) + '</td><td>' + ev[k].toLocaleString('en-US') + '</td></tr>';
+  }).join('');
+  var searchRows = Object.keys(state.analytics.searches).sort(function (a, b) { return state.analytics.searches[b] - state.analytics.searches[a]; }).map(function (k) {
+    return '<tr><td>' + esc(k) + '</td><td>' + state.analytics.searches[k] + '</td></tr>';
+  }).join('');
+
+  var f = state.analytics.funnel;
+  function bar(label, value, max) {
+    var w = Math.max(2, Math.round(value / max * 100));
+    return '<div style="display:grid;grid-template-columns:180px 1fr 70px;gap:10px;align-items:center;margin:6px 0">' +
+      '<span class="fm-muted" style="font-size:.84rem">' + esc(label) + '</span>' +
+      '<div style="background:var(--fm-brand-soft);border-radius:6px;height:14px"><div style="width:' + w + '%;height:14px;border-radius:6px;background:var(--fm-brand)"></div></div>' +
+      '<strong class="fm-money">' + value.toLocaleString('en-US') + '</strong></div>';
+  }
+  var funnelHtml = bar('Product viewed', f.viewed, f.viewed) + bar('Specimen interacted', f.interacted, f.viewed) +
+    bar('Added to cart', f.added, f.viewed) + bar('Checkout started', f.checkout, f.viewed) + bar('Order paid', f.paid, f.viewed);
+
+  var days = state.analytics.last14;
+  var maxD = Math.max.apply(null, days);
+  var chart = '<svg class="fm-chart" viewBox="0 0 420 120" role="img" aria-label="Daily paid orders, last 14 days">' +
+    days.map(function (d, i) {
+      var h = Math.round(d / maxD * 90);
+      var x = 10 + i * 29;
+      return '<rect x="' + x + '" y="' + (100 - h) + '" width="22" height="' + h + '" rx="3" fill="#2451d8" opacity="0.85"><title>' + d + '</title></rect>';
+    }).join('') + '<line x1="8" y1="101" x2="412" y2="101" stroke="#e3e7ee"/>' +
+    '<text x="10" y="115">14 days ago</text><text x="360" y="115">today</text></svg>';
+
+  var inner = flashHtml() + '<h1>Analytics</h1>' +
+    '<section><h2>Funnel (demo + live counters)</h2>' + funnelHtml +
+    '<p class="fm-muted">Specimen interactions you trigger in the storefront increment <span class="fm-mono">catalog.specimen_interacted</span> live — try it.</p></section>' +
+    '<section><h2>Daily paid orders</h2>' + chart + '</section>' +
+    '<section><h2>Event counts</h2><table class="fm-table"><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody>' + eventRows + '</tbody></table></section>' +
+    '<section><h2>Top searches (last window)</h2><table class="fm-table"><thead><tr><th>Query</th><th>Count</th></tr></thead><tbody>' + searchRows + '</tbody></table>' +
+    '<p class="fm-muted">PII-safe: queries are truncated and not linked to identities (SRC-004).</p></section>';
+  return { admin: true, title: 'Analytics', html: layoutAdmin('Analytics', inner, 'analytics') };
+}
+
+/* ---- settings (SettingsCatalog keys) ---- */
+
+function viewSettings() {
+  if (!can(PERMISSIONS.settingsManage)) return deniedViewAdmin('admin.settings.manage');
+  var s = state.settings;
+  var inner = flashHtml() + '<h1>Marketplace settings</h1>' +
+    '<form class="fm-form" onsubmit="return demoSettingsSave(event)" style="max-width:560px">' +
+      '<label>siteName (DEC-001 TBD)<input name="siteName" value="' + esc(s.siteName) + '" required></label>' +
+      '<label>platformFeePercent — null = fee OFF (DEC-010 TBD)<input name="platformFeePercent" value="' + (s.platformFeePercent == null ? '' : s.platformFeePercent) + '" type="number" min="0" max="50" step="0.1" placeholder="empty = OFF"></label>' +
+      '<label>downloadAttemptLimit — 0 = uncapped<input name="downloadAttemptLimit" value="' + s.downloadAttemptLimit + '" type="number" min="0" max="100"></label>' +
+      '<label>downloadUrlTtlSeconds (bounds 30–3600)<input name="downloadUrlTtlSeconds" value="' + s.downloadUrlTtlSeconds + '" type="number" min="30" max="3600"></label>' +
+      '<label>defaultCurrency (allow-list IDR/USD — DEC-008)<select name="defaultCurrency"><option' + (s.defaultCurrency === 'USD' ? ' selected' : '') + '>USD</option><option' + (s.defaultCurrency === 'IDR' ? ' selected' : '') + '>IDR</option></select></label>' +
+      '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="maintenanceMode" style="width:auto"' + (s.maintenanceMode ? ' checked' : '') + '> maintenanceMode — takes the storefront offline</label>' +
+      '<p class="fm-muted">activePaymentProviders = ["fake"] (DEC-006 closed → PayPal ADR-0021; sandbox uses the fake provider).</p>' +
+      '<button type="submit" class="fm-btn">Save settings</button>' +
+    '</form>' +
+    '<p class="fm-muted" style="margin-top:12px">An omitted optional field leaves the stored value UNCHANGED (PM7-SET-04); changes write audit rows and land in the audit viewer.</p>';
+  return { admin: true, title: 'Settings', html: layoutAdmin('Settings', inner, 'settings') };
+}
+
+/* ---- taxonomy / collections / licenses / notifications / reviews (light) ---- */
+
+function viewTaxonomy() {
+  if (!can(PERMISSIONS.taxonomyManage)) return deniedViewAdmin('catalog.taxonomy.manage');
+  var inner = '<h1>Taxonomy</h1>' +
+    '<section><h2>Categories</h2><table class="fm-table"><thead><tr><th>Name</th><th>Slug</th><th>Active</th><th>Published products</th></tr></thead><tbody>' +
+    CATEGORIES.map(function (c) {
+      return '<tr><td>' + esc(c.name) + '</td><td class="fm-mono">' + esc(c.slug) + '</td><td>' + badge('active', 'ok') + '</td><td>' + publishedProducts().filter(function (p) { return p.category === c.slug; }).length + '</td></tr>';
+    }).join('') + '</tbody></table></section>' +
+    '<section><h2>Tags</h2><table class="fm-table"><thead><tr><th>Name</th><th>Slug</th><th>Active</th></tr></thead><tbody>' +
+    TAGS.map(function (t) { return '<tr><td>' + esc(t.name) + '</td><td class="fm-mono">' + esc(t.slug) + '</td><td>' + badge('active', 'ok') + '</td></tr>'; }).join('') + '</tbody></table></section>' +
+    '<p class="fm-muted">Seeded by TaxonomyDemoSeeder — the only business-adjacent seed in the repo (neutral taxonomy, no products).</p>';
+  return { admin: true, title: 'Taxonomy', html: layoutAdmin('Taxonomy', inner, 'moderation') };
+}
+
+function viewAdminCollections() {
+  if (!can(PERMISSIONS.collectionsManage)) return deniedViewAdmin('catalog.collections.manage');
+  var inner = '<h1>Collections</h1>' +
+    COLLECTIONS.map(function (c) {
+      return '<section><h2>' + esc(c.name) + ' <span class="fm-muted fm-mono">/' + esc(c.slug) + '</span></h2>' +
+        '<p class="fm-muted">' + esc(c.description) + '</p>' +
+        '<p>' + c.items.map(function (s) { var p = productBySlug(s); return p ? badge(p.display_name) : badge(s + ' (missing)', 'bad'); }).join(' ') + '</p></section>';
+    }).join('');
+  return { admin: true, title: 'Collections', html: layoutAdmin('Collections', inner, 'moderation') };
+}
+
+function viewLicenses() {
+  if (!can(PERMISSIONS.settingsManage)) return deniedViewAdmin('admin.settings.manage');
+  var inner = '<h1>License templates</h1>' +
+    '<p class="fm-muted">Templates are data-driven; the platform ships NO invented terms (DEC-013). These three are demo-only placeholders.</p>' +
+    '<table class="fm-table"><thead><tr><th>Name</th><th>Description</th><th>Price basis</th><th>Active</th></tr></thead><tbody>' +
+    LICENSE_TEMPLATES.map(function (t) {
+      return '<tr><td><strong>' + esc(t.name) + '</strong></td><td class="fm-muted">' + esc(t.description) + '</td><td>×' + t.multiplier + ' of product base</td><td>' + badge('active', 'ok') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  return { admin: true, title: 'License templates', html: layoutAdmin('License templates', inner, 'settings') };
+}
+
+function viewNotifications() {
+  if (!can(PERMISSIONS.notifTemplates)) return deniedViewAdmin('notification.templates.manage');
+  var inner = '<h1>Notification templates</h1>' +
+    '<p class="fm-muted">Transactional outbox: templates render into a sandboxed preview iframe in the real admin (NOT-002).</p>' +
+    '<table class="fm-table"><thead><tr><th>Key</th><th>Version</th><th>Updated</th></tr></thead><tbody>' +
+    '<tr><td class="fm-mono">order.paid_receipt</td><td>v4</td><td>2026-12-18</td></tr>' +
+    '<tr><td class="fm-mono">creator.application_decision</td><td>v2</td><td>2026-12-05</td></tr>' +
+    '<tr><td class="fm-mono">payout.processed</td><td>v1</td><td>2026-11-29</td></tr>' +
+    '</tbody></table>';
+  return { admin: true, title: 'Notification templates', html: layoutAdmin('Notification templates', inner, 'settings') };
+}
+
+function viewAdminReviews() {
+  if (!can(PERMISSIONS.reviewsModerate)) return deniedViewAdmin('engagement.reviews.moderate');
+  var rows = [];
+  Object.keys(REVIEWS).forEach(function (slug) {
+    REVIEWS[slug].forEach(function (r) { rows.push({ slug: slug, r: r }); });
+  });
+  var inner = '<h1>Review moderation</h1>' +
+    '<table class="fm-table"><thead><tr><th>Review</th><th>Product</th><th>Author</th><th>Rating</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+    rows.map(function (x) {
+      return '<tr><td><strong>' + esc(x.r.title) + '</strong><br><span class="fm-muted">' + esc(x.r.body) + '</span></td>' +
+        '<td><a href="#/catalog/products/' + esc(x.slug) + '">' + esc(x.slug) + '</a></td>' +
+        '<td>' + esc(x.r.author) + '</td><td>' + stars(x.r.rating) + '</td>' +
+        '<td>' + badge(x.r.status, 'ok') + '</td>' +
+        '<td><button type="button" class="fm-btn fm-btn--ghost fm-btn--small" onclick="demoReviewHide(' + x.r.id + ')">Hide</button></td></tr>';
+    }).join('') + '</tbody></table>';
+  return { admin: true, title: 'Review moderation', html: layoutAdmin('Review moderation', inner, 'moderation') };
+}
+
+/* ============================================================
+   FontMarket demo — actions, route resolver, boot.
+   All mutations mirror the real use-case sequencing: authorize →
+   validate → mutate → audit → analytics → flash → render.
+   ============================================================ */
+
+/* ---------- cart & checkout actions (CHK, PAY, LIC, STR) ---------- */
+
+function demoAddToCart(ev) {
+  ev.preventDefault();
+  var form = ev.target;
+  var slug = form.product_slug.value;
+  var optionId = parseInt(form.license_option_id.value, 10);
+  var qty = Math.max(1, parseInt(form.quantity.value, 10) || 1);
+  var p = productBySlug(slug);
+  if (!p || p.status !== 'published') { setFlash('error', 'That product is not available.'); nav('#/catalog/products'); return false; }
+  if (!isAuthed()) { setFlash('error', 'Please sign in first — checkout is authenticated-only in this demo.'); nav('#/auth/login'); return false; }
+  var existing = null;
+  state.cart.forEach(function (l) { if (l.slug === slug && l.optionId === optionId) existing = l; });
+  if (existing) existing.qty += qty; else state.cart.push({ slug: slug, optionId: optionId, qty: qty });
+  track('cart.item_added');
+  audit('cart.item_added', p.display_name, 'license option #' + optionId + ' ×' + qty + ' — price re-resolved server-side');
+  setFlash('ok', esc(p.display_name) + ' added to cart.');
+  nav('#/cart');
+  return false;
+}
+
+function demoUpdateQty(ev, i) {
+  ev.preventDefault();
+  var qty = parseInt(ev.target.quantity.value, 10);
+  if (qty <= 0) { state.cart.splice(i, 1); setFlash('ok', 'Item removed.'); }
+  else { state.cart[i].qty = qty; setFlash('ok', 'Quantity updated.'); }
+  nav('#/cart'); return false;
+}
+
+function demoRemoveLine(i) {
+  state.cart.splice(i, 1);
+  setFlash('ok', 'Item removed.');
+  render(); return false;
+}
+
+function demoClearCart() {
+  state.cart = [];
+  audit('cart.cleared', 'cart', '');
+  setFlash('ok', 'Cart cleared.');
+  render();
+}
+
+function demoStartCheckout() {
+  var lines = cartLines();
+  if (computeTotals(lines, state.appliedCoupon).hasInactive) { setFlash('error', 'Remove unavailable items first.'); nav('#/cart'); return; }
+  var ref = 'FM-CS-' + String(Math.floor(Math.random() * 9000) + 1000);
+  var idem = 'idem-' + Math.random().toString(36).slice(2, 10);
+  state.checkout = {
+    ref: ref, idem: idem, status: 'initiated',
+    lines: lines, totals: computeTotals(lines, state.appliedCoupon),
+    order: null
+  };
+  track('checkout.session_started');
+  audit('checkout.session_started', ref, 'idempotency ' + idem);
+  nav('#/checkout/' + ref);
+}
+
+function demoApplyCoupon(ev) {
+  ev.preventDefault();
+  var code = ev.target.code.value.trim().toUpperCase();
+  if (!code) return false;
+  var found = null;
+  state.coupons.forEach(function (c) { if (c.code === code) found = c; });
+  if (!found || !found.active) { setFlash('error', 'Unknown or inactive coupon code.'); render(); return false; }
+  state.appliedCoupon = found;
+  state.checkout.totals = computeTotals(state.checkout.lines, found);
+  audit('checkout.coupon_applied', code, found.value + '% — slot reserved atomically (MKT)');
+  setFlash('ok', 'Coupon ' + code + ' applied.');
+  render(); return false;
+}
+
+function demoRemoveCoupon() {
+  state.appliedCoupon = null;
+  state.checkout.totals = computeTotals(state.checkout.lines, null);
+  setFlash('ok', 'Coupon removed.');
+  render(); return false;
+}
+
+function demoAbandonCheckout() {
+  if (state.checkout) {
+    state.checkout.status = 'abandoned';
+    audit('checkout.session_abandoned', state.checkout.ref, '');
+  }
+  state.checkout = null;
+  state.appliedCoupon = null;
+  setFlash('ok', 'Checkout session abandoned.');
+  nav('#/cart');
+}
+
+/* CHK-004: double-submit guard — the idempotency key means confirming
+   twice creates ONE order. */
+var lastConfirmIdem = null;
+
+function demoConfirmOrder() {
+  var cs = state.checkout;
+  if (!cs) return;
+  if (lastConfirmIdem === cs.idem) { setFlash('error', 'Duplicate submit blocked by idempotency key (CHK-004).'); render(); return; }
+  lastConfirmIdem = cs.idem;
+
+  state.orderSeq += 1;
+  var order = {
+    number: 'FM-2026-0' + state.orderSeq, status: 'pending_payment',
+    created_at: new Date().toISOString().slice(0, 16).replace('T', ' '), currency: 'USD',
+    items: cs.lines.filter(function (l) { return l.active; }).map(function (l) {
+      return { slug: l.slug, display_name: l.product.display_name, license: l.license_name,
+        unit_price_minor: l.unit_minor, quantity: l.qty };
+    }),
+    subtotal_minor: cs.totals.subtotal, discount_minor: cs.totals.discount,
+    fee_minor: cs.totals.fee, tax_minor: cs.totals.tax, total_minor: cs.totals.total
+  };
+  state.orders.push(order);
+  cs.status = 'confirmed';
+  cs.order = order;
+  audit('order.created', order.number, 'pending_payment · total ' + money(order.total_minor, 'USD') + ' · snapshots embedded (PAY-001)');
+  setFlash('ok', 'Order ' + order.number + ' created — waiting for payment.');
+  nav('#/payment/sandbox');
+}
+
+function demoPay(outcome) {
+  var cs = state.checkout;
+  if (!cs || !cs.order) return;
+
+  if (outcome === 'fail') {
+    cs.order.status = 'payment_failed';
+    audit('payment.attempt_failed', cs.order.number, 'fake provider outcome=fail');
+    setFlash('error', 'Payment failed — the order stays pending_payment; you can retry.');
+    nav('#/account/orders/' + cs.order.number);
+    return;
+  }
+
+  /* PAY-004 idempotent webhook: paying again must not double-issue */
+  if (cs.order.status === 'paid') {
+    setFlash('error', 'Webhook replay ignored — order already paid (idempotent handler, PAY-004).');
+    nav('#/account/orders/' + cs.order.number);
+    return;
+  }
+
+  var order = cs.order;
+  order.status = 'paid';
+  track('order.paid');
+
+  /* Finance: append double-entry rows (commission = platformFeePercent of net) */
+  var net = order.total_minor;
+  var fee = order.fee_minor;
+  var payableToCreator = net - fee;
+  appendLedger('order.gross', order.number, 'Platform wallet', 'Buyer payment', net);
+  appendLedger('order.commission', order.number, 'Platform revenue', 'Platform wallet', fee);
+  appendLedger('order.payable', order.number, 'Creator payable', 'Platform wallet', payableToCreator);
+
+  /* LIC-003: entitlement per order item after paid */
+  order.items.forEach(function (it) {
+    state.entitlementSeq += 1;
+    state.entitlements.push({
+      id: state.entitlementSeq, product_slug: it.slug, display_name: it.display_name,
+      order_number: order.number, license: it.license, status: 'active',
+      granted_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      downloads_used: 0, asset_version: 'v1'
+    });
+  });
+
+  if (state.appliedCoupon) {
+    state.appliedCoupon.redemptions += 1;
+    state.appliedCoupon = null;
+  }
+  audit('payment.webhook_verified', order.number, 'succeeded · amount+currency matched snapshot · entitlements issued (LIC-003)');
+  state.checkout = null;
+  setFlash('ok', 'Payment verified server-side — entitlements issued to your library.');
+  nav('#/account/library');
+}
+
+function demoResumePay() {
+  if (!state.checkout) {
+    /* rebuild a session from the pending order (demo simplification) */
+    var pending = state.orders.filter(function (o) { return o.status === 'pending_payment'; })[0];
+    if (!pending) { setFlash('error', 'No pending order.'); return; }
+    var lines = pending.items.map(function (it) {
+      var p = productBySlug(it.slug);
+      var optId = (LICENSE_TEMPLATES.filter(function (t) { return t.name === it.license; })[0] || { id: 1 }).id;
+      return { slug: it.slug, optionId: optId, qty: it.quantity, product: p, active: true, unit_minor: it.unit_price_minor, license_name: it.license };
+    });
+    state.checkout = { ref: 'FM-CS-' + String(Math.floor(Math.random() * 9000) + 1000), idem: 'idem-' + Math.random().toString(36).slice(2, 10), status: 'confirmed', lines: lines, order: pending,
+      totals: { subtotal: pending.subtotal_minor, discount: pending.discount_minor, fee: pending.fee_minor, tax: pending.tax_minor, total: pending.total_minor, couponCode: null, feePercent: state.settings.platformFeePercent } };
+  }
+  nav('#/payment/sandbox');
+}
+
+function appendLedger(kind, orderNumber, debit, credit, amountMinor) {
+  state.ledgerSeq += 1;
+  state.ledger.push({ id: state.ledgerSeq, ts: new Date().toISOString().slice(0, 16).replace('T', ' '), currency: 'USD', kind: kind, order: orderNumber, debit: debit, credit: credit, amount_minor: amountMinor });
+}
+
+/* ---------- download grant (STR — one-time grant, TTL) ---------- */
+
+function demoDownload(entId) {
+  var e = null;
+  state.entitlements.forEach(function (x) { if (x.id === entId) e = x; });
+  if (!e || e.status !== 'active') return;
+  if (state.settings.downloadAttemptLimit && e.downloads_used >= state.settings.downloadAttemptLimit) {
+    setFlash('error', 'Download attempt limit reached (' + state.settings.downloadAttemptLimit + ').');
+    render(); return;
+  }
+  e.downloads_used += 1;
+  var ttl = state.settings.downloadUrlTtlSeconds;
+  var grantRef = 'DG-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+  track('library.download_granted');
+  audit('delivery.grant_issued', grantRef, 'entitlement #' + e.id + ' · TTL ' + ttl + 's · one-time stream');
+
+  var box = document.getElementById('grant-box');
+  var modal = document.querySelector('[data-fm-modal="grant-modal"]');
+  if (box && modal) {
+    box.innerHTML = '<h2>Your download is ready</h2>' +
+      '<p class="fm-muted">One-time grant <span class="fm-mono">' + esc(grantRef) + '</span> for <strong>' + esc(e.display_name) + '</strong> (' + esc(e.license) + ', ' + esc(e.asset_version) + ').</p>' +
+      '<p>The URL expires in <strong>' + ttl + ' seconds</strong> and is served through the entitlement check — never as a direct object URL (STR acceptance).</p>' +
+      '<p class="fm-mono" style="border:1px dashed var(--fm-line);padding:10px;border-radius:8px;background:#fafafa">https://files.fontmarket.invalid/grants/' + esc(grantRef) + '/family.zip</p>' +
+      '<div class="fm-actions"><button type="button" class="fm-btn" data-fm-close>Done</button></div>';
+    modal.classList.add('is-open');
+    var closer = modal.querySelector('[data-fm-close]');
+    if (closer) closer.addEventListener('click', function () { modal.classList.remove('is-open'); });
+    modal.addEventListener('click', function (ev) { if (ev.target === modal) modal.classList.remove('is-open'); });
+  } else {
+    setFlash('ok', 'Grant ' + grantRef + ' issued (TTL ' + ttl + 's).');
+    nav('#/account/library');
+  }
+}
+
+/* ---------- wishlist ---------- */
+
+function demoAddToWishlist(ev, slug) {
+  ev.preventDefault();
+  var wid = parseInt(ev.target.wishlist_id.value, 10);
+  var w = null;
+  state.wishlists.forEach(function (x) { if (x.id === wid) w = x; });
+  if (!w) return false;
+  if (w.items.indexOf(slug) === -1) {
+    w.items.push(slug);
+    track('wishlist.item_added');
+    audit('wishlist.item_added', w.name, slug);
+    setFlash('ok', 'Saved to ' + w.name + '.');
+  } else setFlash('ok', 'Already in ' + w.name + '.');
+  render(); return false;
+}
+
+function demoWishlistRemove(wid, slug) {
+  state.wishlists.forEach(function (w) {
+    if (w.id === wid) w.items = w.items.filter(function (s) { return s !== slug; });
+  });
+  audit('wishlist.item_removed', slug, 'wishlist #' + wid);
+  setFlash('ok', 'Removed from wishlist.');
+  render();
+}
+
+function demoWishlistCreate(ev) {
+  ev.preventDefault();
+  var name = ev.target.name.value.trim();
+  if (!name) return false;
+  var id = state.wishlists.reduce(function (m, w) { return Math.max(m, w.id); }, 0) + 1;
+  state.wishlists.push({ id: id, name: name, visibility: 'private', items: [] });
+  audit('wishlist.created', name, '');
+  setFlash('ok', 'Wishlist created.');
+  render(); return false;
+}
+
+/* ---------- creator actions ---------- */
+
+function demoApplyCreator(ev) {
+  ev.preventDefault();
+  var store = ev.target.store_name.value.trim();
+  var motivation = ev.target.motivation.value.trim();
+  if (!store || !motivation) return false;
+  var id = state.creatorApps.reduce(function (m, a) { return Math.max(m, a.id); }, 0) + 1;
+  state.creatorApps.push({ id: id, user_email: actorEmail(), store_name: store, motivation: motivation, status: 'pending', submitted_at: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+  audit('creator.application_submitted', store, 'serialized per user_id (CRT-002)');
+  setFlash('ok', 'Application submitted — a moderator will review it (switch to Moderator or Admin to decide).');
+  nav('#/creator/apply');
+  return false;
+}
+
+function demoStoreSave(ev) {
+  ev.preventDefault();
+  audit('creator.store_updated', ev.target.name.value, 'atomic txn + audit boundary (CRE-03)');
+  setFlash('ok', 'Store profile saved.');
+  render(); return false;
+}
+
+function demoPayoutProfileSave(ev) {
+  ev.preventDefault();
+  audit('creator.payout_profile_saved', 'Ghost Foundry', 'ciphertext AAD user|column bound (CRE-04b), re-auth verified (CRE-04c)');
+  setFlash('ok', 'Payout profile saved (encrypted at rest).');
+  render(); return false;
+}
+
+function demoProductCreate(ev) {
+  ev.preventDefault();
+  var f = ev.target;
+  var family = f.family.value.trim();
+  if (!family) return false;
+  var slugBase = family.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  var id = state.products.reduce(function (m, p) { return Math.max(m, p.id); }, 100) + 1;
+  state.products.push({
+    id: id, slug: slugBase, display_name: family, family_name: family.split(' ')[0],
+    foundry: 'Ghost Foundry', creator_slug: 'ghost-foundry', category: f.category.value,
+    classification: 'serif', tags: [], status: 'draft', version: 1,
+    updated_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    price_minor: parseInt(f.price.value, 10) || 4900, currency: 'USD',
+    short_description: f.short.value, full_description: f.short.value,
+    design_story: '', usage_notes: '', styles: styles(['Regular']),
+    metadata: { classification: 'serif', supported_languages: ['English'], supported_scripts: ['Latin'], opentype_features: ['kern'], variable_axes: [], metadata_source: 'creator_input' },
+    published_at: null, rating: 0, review_count: 0, sales: 0
+  });
+  audit('catalog.product.draft_saved', family + ' #' + id, 'v1 created (CAT-001)');
+  setFlash('ok', 'Draft saved — it is not public until moderation approves (CAT-007).');
+  render(); return false;
+}
+
+function demoProductSubmit(id) {
+  var p = productById(id);
+  if (!p) return;
+  p.status = 'submitted';
+  p.updated_at = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  audit('catalog.product.submitted', p.display_name + ' #' + p.id, 'entered moderation queue');
+  setFlash('ok', p.display_name + ' submitted for moderation.');
+  render();
+}
+
+function demoProductPublish(id) {
+  var p = productById(id);
+  if (!p) return;
+  p.status = 'published';
+  p.published_at = new Date().toISOString().slice(0, 10);
+  p.updated_at = p.published_at;
+  audit('catalog.product.published', p.display_name + ' #' + p.id, 'cache invalidated (CAT-001)');
+  setFlash('ok', p.display_name + ' is now live in the storefront.');
+  render();
+}
+
+function demoProductArchive(id) {
+  var p = productById(id);
+  if (!p) return;
+  p.status = 'archived';
+  p.updated_at = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  audit('catalog.product.archived', p.display_name + ' #' + p.id, '');
+  setFlash('ok', p.display_name + ' archived.');
+  render();
+}
+
+function demoAssetUpload(ev) {
+  ev.preventDefault();
+  var p = productById(parseInt(ev.target.product.value, 10));
+  if (!p) return false;
+  p.version += 1;
+  p.updated_at = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  audit('asset.upload_completed', p.display_name, 'v' + p.version + ' · scan passed · private-master');
+  setFlash('ok', 'Uploaded & scanned (simulated): v' + p.version + ' ready.');
+  render(); return false;
+}
+
+function demoRequestPayout(ev) {
+  ev.preventDefault();
+  var amount = ev.target.amount.value.trim();
+  var currency = ev.target.currency.value;
+  var minor = Math.round(parseFloat(amount || '0') * 100);
+  if (!minor || minor <= 0) { setFlash('error', 'Enter an amount above zero.'); render(); return false; }
+  var id = state.payouts.reduce(function (m, x) { return Math.max(m, x.id); }, 0) + 1;
+  state.payouts.push({ id: id, creator: 'Ghost Foundry', amount_minor: minor, currency: currency, status: 'pending', requested_at: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+  audit('finance.payout.requested', 'Payout #' + id, currency + ' ' + amount);
+  setFlash('ok', 'Payout requested — Finance can approve it (switch persona to Finance).');
+  render(); return false;
+}
+
+/* ---------- moderation & admin actions ---------- */
+
+function demoModeration(id, action) {
+  var p = productById(id);
+  if (!p) return;
+  if (!can(PERMISSIONS.moderationDecide)) { setFlash('error', 'Permission denied — moderation.products.decide required.'); render(); return; }
+  var now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  switch (action) {
+    case 'pickup':
+      p.status = 'under_review'; break;
+    case 'approve':
+      p.status = 'approved'; break;
+    case 'reject':
+      p.status = 'rejected'; break;
+    case 'request-changes':
+      p.status = 'changes_requested'; break;
+    case 'suspend':
+      p.status = 'suspended'; break;
+  }
+  p.updated_at = now;
+  audit('moderation.product.' + action, p.display_name + ' #' + p.id, 'actor + reason + product version recorded (CAT-007)');
+  setFlash('ok', 'Decision recorded: ' + p.display_name + ' → ' + (PRODUCT_STATUS_LABELS[p.status] || p.status) + '.');
+  render();
+}
+
+function demoCreatorApp(id, decision) {
+  if (!can(PERMISSIONS.creatorAppsDecide)) { setFlash('error', 'Permission denied — creator.applications.decide required.'); render(); return; }
+  var a = null;
+  state.creatorApps.forEach(function (x) { if (x.id === id) a = x; });
+  if (!a) return;
+  a.status = decision === 'approve' ? 'approved' : 'rejected';
+  audit('creator.application_' + a.status, a.store_name, 'row locked FOR UPDATE → profile + outbox + audit atomic (CRT-001)');
+  setFlash('ok', a.store_name + ' ' + a.status + '.' + (decision === 'approve' ? ' Store provisioned.' : ''));
+  render();
+}
+
+function demoCouponToggle(id) {
+  if (!can(PERMISSIONS.couponsManage)) { setFlash('error', 'Permission denied.'); render(); return; }
+  state.coupons.forEach(function (c) { if (c.id === id) c.active = !c.active; });
+  audit('promotion.coupon_toggled', 'coupon #' + id, '');
+  setFlash('ok', 'Coupon updated.');
+  render();
+}
+
+function demoCouponCreate(ev) {
+  ev.preventDefault();
+  var code = ev.target.code.value.trim().toUpperCase();
+  var value = parseInt(ev.target.value.value, 10);
+  if (!code || !value) return false;
+  var id = state.coupons.reduce(function (m, c) { return Math.max(m, c.id); }, 0) + 1;
+  state.coupons.push({ id: id, code: code, kind: 'percent', value: value, max_redemptions: 100, redemptions: 0, active: true, expires_at: '2027-06-30' });
+  audit('promotion.coupon_created', code, value + '%');
+  setFlash('ok', 'Coupon ' + code + ' created — buyers can apply it at checkout.');
+  render(); return false;
+}
+
+function demoPayoutApprove(id) {
+  if (!can(PERMISSIONS.financePayoutsApprove)) { setFlash('error', 'Permission denied — finance.payouts.approve required.'); render(); return; }
+  state.payouts.forEach(function (p) {
+    if (p.id === id) { p.status = 'processed'; p.processed_at = new Date().toISOString().slice(0, 16).replace('T', ' '); }
+  });
+  audit('finance.payout.processed', 'Payout #' + id, 'ledger adjusted; real bank payout = production gap');
+  setFlash('ok', 'Payout #' + id + ' processed.');
+  render();
+}
+
+function demoReviewHide(id) {
+  if (!can(PERMISSIONS.reviewsModerate)) { setFlash('error', 'Permission denied.'); render(); return; }
+  Object.keys(REVIEWS).forEach(function (slug) {
+    REVIEWS[slug].forEach(function (r) { if (r.id === id) r.status = 'suspended'; });
+  });
+  audit('engagement.review.suspended', 'review #' + id, '');
+  setFlash('ok', 'Review suspended.');
+  render();
+}
+
+function demoSettingsSave(ev) {
+  ev.preventDefault();
+  if (!can(PERMISSIONS.settingsManage)) { setFlash('error', 'Permission denied.'); render(); return false; }
+  var f = ev.target;
+  var s = state.settings;
+  var changes = [];
+  if (f.siteName.value.trim() && f.siteName.value.trim() !== s.siteName) { s.siteName = f.siteName.value.trim(); changes.push('siteName'); }
+  var feeRaw = f.platformFeePercent.value.trim();
+  var feeNew = feeRaw === '' ? null : parseFloat(feeRaw);
+  if (feeNew !== s.platformFeePercent) { s.platformFeePercent = feeNew; changes.push('platformFeePercent' + (feeNew == null ? ' → OFF' : ' → ' + feeNew + '%')); }
+  var dl = parseInt(f.downloadAttemptLimit.value, 10) || 0;
+  if (dl !== s.downloadAttemptLimit) { s.downloadAttemptLimit = dl; changes.push('downloadAttemptLimit'); }
+  var ttl = Math.min(3600, Math.max(30, parseInt(f.downloadUrlTtlSeconds.value, 10) || 300));
+  if (ttl !== s.downloadUrlTtlSeconds) { s.downloadUrlTtlSeconds = ttl; changes.push('downloadUrlTtlSeconds'); }
+  if (f.defaultCurrency.value !== s.defaultCurrency) { s.defaultCurrency = f.defaultCurrency.value; changes.push('defaultCurrency'); }
+  var mm = f.maintenanceMode.checked;
+  if (mm !== s.maintenanceMode) { s.maintenanceMode = mm; changes.push('maintenanceMode ' + (mm ? 'ON — storefront offline' : 'OFF')); }
+  audit('settings.updated', 'Marketplace.*', changes.length ? changes.join(', ') : 'no effective change');
+  setFlash('ok', 'Settings saved.' + (changes.length ? ' Changed: ' + changes.join(', ') + '.' : ' Nothing changed.') + ' Audit row written.');
+  render(); return false;
+}
+
+function demoProfileSave(ev) {
+  ev.preventDefault();
+  audit('identity.profile_updated', actorEmail(), 'CAS write stamped updated_at · bio ≤ 2000');
+  setFlash('ok', 'Profile saved.');
+  render(); return false;
+}
+
+function demoSearch(ev) {
+  ev.preventDefault();
+  var f = ev.target;
+  var parts = [];
+  if (f.q.value.trim()) parts.push('q=' + encodeURIComponent(f.q.value.trim()));
+  if (f.classification.value) parts.push('classification=' + encodeURIComponent(f.classification.value));
+  if (f.price_min.value) parts.push('price_min=' + encodeURIComponent(f.price_min.value));
+  if (f.price_max.value) parts.push('price_max=' + encodeURIComponent(f.price_max.value));
+  parts.push('sort=' + encodeURIComponent(f.sort.value));
+  nav('#/search' + (parts.length ? '?' + parts.join('&') : ''));
+  return false;
+}
+
+function demoAuthNotice(ev) {
+  ev.preventDefault();
+  setFlash('ok', 'Demo only — authentication is simulated via the persona switcher in the top banner.');
+  render();
+  return false;
+}
+
+/* ---------- route resolver (explicit routes only) ---------- */
+
+function resolve(seg, query) {
+  /* maintenance mode: storefront offline for visitors (admin stays up) */
+  var isAdminRoute = seg[0] === 'admin';
+  if (state.settings.maintenanceMode && !isAdminRoute && seg[0] !== 'about') return viewMaintenance();
+
+  if (seg.length === 0) return viewCatalog(query);
+  switch (seg[0]) {
+    case 'catalog':
+      if (seg[1] === 'products') {
+        if (seg[2] === undefined) return viewCatalog(query);
+        if (seg[3] === 'reviews') return viewProductReviews(seg[2]);
+        return viewProductDetail(seg[2]);
+      }
+      if (seg[1] === 'categories') return viewCategories();
+      if (seg[1] === 'collections') return seg[2] ? viewCollectionDetail(seg[2]) : viewCollections();
+      break;
+    case 'search': return viewSearch(query);
+    case 'creators': return viewCreatorStore(seg[1]);
+    case 'auth': return viewAuth(seg[1] || 'login');
+    case 'login': return viewAuth('login');
+    case 'cart': return viewCart();
+    case 'checkout': return viewCheckout(seg[1]);
+    case 'payment': return seg[1] === 'sandbox' ? viewPaymentSandbox(query) : notFoundView();
+    case 'account':
+      if (seg[1] === 'orders') return seg[2] ? viewOrderDetail(seg[2]) : viewOrders();
+      if (seg[1] === 'library') {
+        if (seg[2] === undefined) return viewLibrary();
+        if (seg[3] === 'receipt') return viewReceipt(parseInt(seg[2], 10));
+        return viewLibraryDetail(parseInt(seg[2], 10));
+      }
+      if (seg[1] === 'wishlists') return viewWishlists();
+      return viewProfile();
+    case 'creator':
+      if (seg[1] === 'apply') return viewCreatorApply();
+      if (seg[1] === 'store') return viewCreatorStore();
+      if (seg[1] === 'products') return viewCreatorProducts();
+      if (seg[1] === 'assets') return viewCreatorAssets();
+      if (seg[1] === 'sales') return viewCreatorSales();
+      if (seg[1] === 'payout') return viewCreatorPayoutProfile();
+      break;
+    case 'admin':
+      if (seg[1] === undefined) return viewAdminDashboard();
+      if (seg[1] === 'moderation' && seg[2] === 'products') return viewModeration();
+      if (seg[1] === 'catalog') {
+        if (seg[2] === 'taxonomy') return viewTaxonomy();
+        if (seg[2] === 'collections') return viewAdminCollections();
+      }
+      if (seg[1] === 'creators' && seg[2] === 'applications') return viewCreatorApps();
+      if (seg[1] === 'promotions' && seg[2] === 'coupons') return viewCoupons();
+      if (seg[1] === 'finance') {
+        if (seg[2] === 'payouts') return viewPayouts();
+        if (seg[2] === 'reconciliation') return viewReconciliation();
+        return viewFinance();
+      }
+      if (seg[1] === 'audit') return viewAudit();
+      if (seg[1] === 'users') return viewUsers();
+      if (seg[1] === 'analytics') return viewAnalytics();
+      if (seg[1] === 'settings') return viewSettings();
+      if (seg[1] === 'licenses') return viewLicenses();
+      if (seg[1] === 'notifications') return viewNotifications();
+      if (seg[1] === 'reviews') return viewAdminReviews();
+      break;
+    case 'about': return viewAbout();
+  }
+  return notFoundView();
+}
+
+/* ---------- specimen (port of resources/js/specimen.js — CAT-005 + §6.12 beacon) ---------- */
+
+function initSpecimen() {
+  var root = document.querySelector('[data-fm-specimen]');
+  if (!root) return;
+  var preview = root.querySelector('[data-fm-specimen-preview]');
+  if (!preview) return;
+  var input = root.querySelector('[data-fm-specimen-text]');
+  var size = root.querySelector('[data-fm-specimen-size]');
+  var lineHeight = root.querySelector('[data-fm-specimen-leading]');
+  var align = root.querySelector('[data-fm-specimen-align]');
+  var sent = {};
+
+  function beacon(kind) {
+    if (sent[kind]) return;
+    sent[kind] = true;
+    track('catalog.specimen_interacted'); /* fire-and-forget in the real app */
+  }
+  if (input) input.addEventListener('input', function () {
+    preview.textContent = input.value || preview.dataset.initial || '';
+    beacon('text');
+  });
+  if (size) size.addEventListener('input', function () {
+    preview.style.fontSize = size.value + 'px';
+    var label = root.querySelector('[data-fm-specimen-size-value]');
+    if (label) label.textContent = size.value + 'px';
+    beacon('size');
+  });
+  if (lineHeight) lineHeight.addEventListener('input', function () {
+    preview.style.lineHeight = lineHeight.value;
+    beacon('line_height');
+  });
+  if (align) align.addEventListener('change', function () {
+    preview.style.textAlign = align.value;
+    beacon('align');
+  });
+}
+
+/* ---------- demo banner + boot ---------- */
+
+function renderBanner() {
+  var el = document.getElementById('fm-demo-banner');
+  if (!el) return;
+  var personaBtns = Object.keys(PERSONAS).map(function (key) {
+    var p = PERSONAS[key];
+    return '<button type="button" data-persona="' + key + '" aria-pressed="' + (state.persona === key) + '" title="' + esc(p.label + ' — groups: ' + (p.groups.join(', ') || 'none')) + '">' + esc(p.label) + '</button>';
+  }).join('');
+  el.innerHTML = '<div class="fm-container">' +
+    '<span><strong>DEMO</strong> — static replica of the FontMarket marketplace. Data is invented; state resets on reload. <a href="#/about" style="color:#ffd7a8">About this demo →</a></span>' +
+    '<span class="fm-demo-personas" role="group" aria-label="Demo persona switcher">' + personaBtns +
+    '<button type="button" data-persona="reset" title="Reset all demo state to seed">↺ Reset</button></span>' +
+    '</div>';
+  el.querySelectorAll('[data-persona]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var key = btn.getAttribute('data-persona');
+      if (key === 'reset') { resetDemo(); renderBanner(); render(); return; }
+      state.persona = key;
+      audit('demo.persona_switched', PERSONAS[key].label, 'groups: ' + (PERSONAS[key].groups.join(', ') || 'none'));
+      renderBanner();
+      /* re-resolve current route under new permissions */
+      render();
+    });
+  });
+}
+
+document.addEventListener('click', function (ev) {
+  var signout = ev.target.closest ? ev.target.closest('[data-act="signout"]') : null;
+  if (signout) {
+    state.persona = 'visitor';
+    renderBanner();
+    setFlash('ok', 'Signed out (demo).');
+    nav('#/');
+    render();
+  }
+});
+
+function boot() {
+  appEl = document.getElementById('fm-app');
+  renderBanner();
+  window.addEventListener('hashchange', render);
+  if (!window.location.hash) window.location.hash = '#/';
+  render();
+}
+
+boot();
+</script>
+</body>
+</html>
