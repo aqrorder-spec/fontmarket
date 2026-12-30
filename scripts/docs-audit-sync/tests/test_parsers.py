@@ -29,6 +29,10 @@ Security harness suite
 OK (260 tests, 834 assertions)
 MySQL 8.4 concurrency suite
 OK (37 tests, 2293 assertions)
+CommerceE2E suite
+vendor/bin/phpunit --testsuite CommerceE2E
+OK, but some tests were skipped!
+Tests: 22, Assertions: 570, Skipped: 2.
 Dependency advisories — composer audit
 composer audit: No advisories found
 Frontend build
@@ -48,6 +52,24 @@ class CiParser(unittest.TestCase):
         self.assertEqual(m["metrics"]["composer_audit_advisories"], 0)
         self.assertEqual(m["metrics"]["frontend_built"], True)
         self.assertEqual(m["confidence"], "LOG_DERIVED")
+
+    def test_commerce_e2e_bucket_is_its_own(self):
+        # WO Phase 4: the CommerceE2E counts are collected on their own and
+        # never leak into the concurrency bucket that precedes them.
+        m = p_ci.parse(CI_SUCCESS)["metrics"]
+        self.assertEqual(m["commerce_e2e_tests"], 22)
+        self.assertEqual(m["commerce_e2e_assertions"], 570)
+        self.assertEqual(m["commerce_e2e_skipped"], 2)
+        self.assertEqual(m["mysql_concurrency_tests"], 37)
+        self.assertEqual(m["mysql_concurrency_assertions"], 2293)
+
+    def test_commerce_e2e_absent_leaves_metrics_none(self):
+        text = CI_SUCCESS.replace(
+            "CommerceE2E suite\nvendor/bin/phpunit --testsuite CommerceE2E\n"
+            "OK, but some tests were skipped!\nTests: 22, Assertions: 570, Skipped: 2.\n", "")
+        m = p_ci.parse(text)["metrics"]
+        self.assertIsNone(m["commerce_e2e_tests"])
+        self.assertEqual(m["mysql_concurrency_tests"], 37)
 
     def test_required_steps_present(self):
         m = p_ci.parse(CI_SUCCESS)

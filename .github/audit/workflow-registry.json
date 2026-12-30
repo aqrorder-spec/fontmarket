@@ -22,7 +22,10 @@
         "mysql_concurrency",
         "migration_gate",
         "composer_audit",
-        "frontend_build"
+        "frontend_build",
+        "commerce_e2e",
+        "commerce_e2e_artifact",
+        "syntax_gate"
       ],
       "allow_skipped_jobs_only_for_docs_only": true
     },

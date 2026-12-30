@@ -55,7 +55,7 @@ final class LicenseEntitlementProvider
             throw new \RuntimeException(
                 'License module not available: Modules\\License\\Config\\Services::entitlementQuery() '
                 . 'is not registered; Delivery download authorization (STR-008) reads entitlements '
-                'through the License module. Install/merge modules/License before enabling Delivery flows.',
+                . 'through the License module. Install/merge modules/License before enabling Delivery flows.',
             );
         }
     }

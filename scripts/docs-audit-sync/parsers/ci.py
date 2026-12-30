@@ -34,6 +34,9 @@ def parse(text):
         "security_assertions": None,
         "mysql_concurrency_tests": None,
         "mysql_concurrency_assertions": None,
+        "commerce_e2e_tests": None,
+        "commerce_e2e_assertions": None,
+        "commerce_e2e_skipped": None,
         "migration_gate": None,
         "composer_audit_advisories": None,
         "composer_audit_record_only": True,
@@ -53,10 +56,15 @@ def parse(text):
         if not any(m in text for m in markers):
             missing.append(step)
     metrics["missing_steps"] = missing
-    buckets = {"main": [], "security": [], "concurrency": []}
+    buckets = {"main": [], "security": [], "concurrency": [], "commerce": []}
     state = "main"
     for line in lines:
-        if ("Security harness suite" in line or "Security suite" in line
+        if "CommerceE2E" in line:
+            # WO Phase 4 suite: its own bucket so a release report can show
+            # the journey explicitly (checked first: its log never re-enters
+            # the other suites' markers).
+            state = "commerce"
+        elif ("Security harness suite" in line or "Security suite" in line
                 or "--testsuite Security" in line):
             state = "security"
         elif ("concurrency suite" in line or "MysqlConcurrency" in line):
@@ -86,6 +94,10 @@ def parse(text):
     conc = bucket_stats("concurrency")
     metrics["mysql_concurrency_tests"] = conc.get("Tests")
     metrics["mysql_concurrency_assertions"] = conc.get("Assertions")
+    com = bucket_stats("commerce")
+    metrics["commerce_e2e_tests"] = com.get("Tests")
+    metrics["commerce_e2e_assertions"] = com.get("Assertions")
+    metrics["commerce_e2e_skipped"] = com.get("Skipped")
 
     gates = re.findall(r"migrations:gate[^\\n]*?(PASSED|FAILED)", text)
     if gates:

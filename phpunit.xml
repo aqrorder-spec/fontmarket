@@ -69,6 +69,17 @@
         <testsuite name="MysqlConcurrency">
             <directory>./tests/mysql-concurrency</directory>
         </testsuite>
+        <!-- WO Phase 4 (§7.1): the commerce golden path on the REAL engine.
+             Env-gated exactly like MysqlConcurrency (FONTMARKET_MYSQL_*),
+             against the schema the all-namespaces migration produced; real
+             app composition, fakes only at external provider boundaries. It
+             runs for real ONLY in the dedicated CI step and skips VISIBLY
+             everywhere else. A named, separate suite so a release report
+             can show this journey explicitly (it also sits inside "Tests"
+             as a subset, never an exclusion). -->
+        <testsuite name="CommerceE2E">
+            <directory>./tests/commerce-e2e</directory>
+        </testsuite>
     </testsuites>
 
     <source>

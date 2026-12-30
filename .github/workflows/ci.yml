@@ -105,6 +105,17 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
 
+      # WO Phase 4 (2026-12-30): a committed ParseError under modules/ reached main
+      # unseen by 2,385 tests + every gate — its route had never been driven with
+      # the production registry. Nothing else loads every file: composer install
+      # does not parse, spark list boots registered commands only. This does.
+      - name: "Syntax gate — every PHP file under app/, modules/, tests/ must parse"
+        run: |
+          set -o pipefail
+          find app modules tests -name '*.php' -not -path '*/node_modules/*' -print0 \
+            | xargs -0 -P 4 -n 1 php -l > build-syntax-gate.log \
+            || { grep -B1 -E 'Errors parsing|Parse error' build-syntax-gate.log; exit 1; }
+          echo "$(grep -c 'No syntax errors detected' build-syntax-gate.log) PHP files parse" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: "Write app .env BEFORE the install gate — spark must boot under development so any boot exception renders verbose instead of being swallowed by the production error handler"
         run: |
           printf 'CI_ENVIRONMENT=development\n' > .env
@@ -177,6 +188,32 @@ jobs:
           FONTMARKET_MYSQL_PASSWORD: root
         run: php vendor/bin/phpunit --testsuite MysqlConcurrency
 
+      # WO Phase 4 (§7.1/§12.1): the Commerce golden path + failure/recovery +
+      # refund lanes — real app composition on the migrated MySQL 8.4 schema,
+      # fakes only at external provider boundaries, never SQLite. Same env
+      # gate as the concurrency suite, so it skips VISIBLY everywhere else.
+      # Runs AFTER the migrations of this job, by construction.
+      - name: "CommerceE2E suite (WO Phase 4 — golden path buyer to download, failure/recovery, refund mechanics; real composition on MySQL 8.4; never SQLite)"
+        env:
+          FONTMARKET_MYSQL_HOST: 127.0.0.1
+          FONTMARKET_MYSQL_PORT: '3306'
+          FONTMARKET_MYSQL_DB: fontmarket_ci
+          FONTMARKET_MYSQL_USER: root
+          FONTMARKET_MYSQL_PASSWORD: root
+        run: |
+          set -o pipefail
+          mkdir -p build/commerce-e2e
+          php vendor/bin/phpunit --testsuite CommerceE2E \
+            --log-junit build/commerce-e2e/junit.xml 2>&1 | tee build/commerce-e2e/commerce-e2e.log
+          grep -E '^(OK|Tests:|FAILURES|ERRORS)' build/commerce-e2e/commerce-e2e.log | tail -2 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Upload the CommerceE2E evidence pack (junit + log; always-on)"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: commerce-e2e-evidence
+          path: build/commerce-e2e/
+          if-no-files-found: warn
       - name: "Dependency advisories — composer audit (RECORD-ONLY: advisory triage is an owner security decision per docs/audit/README.md; deliberately NOT release-blocking)"
         run: |
           set +e
