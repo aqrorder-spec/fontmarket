@@ -64,6 +64,11 @@ jobs:
           set -Eeuo pipefail
           python3 -m unittest discover -s scripts/docs-audit-sync/tests -v 2>&1 | tail -5
 
+      - name: "Validate the 28-domain implementation register (WO Phase 0 gate: exactly 28 rows, status enums, real module roots, an owner decision behind every deferral, no COMPLETE claim, one denominator with the module registry)"
+        run: |
+          set -Eeuo pipefail
+          python3 -I scripts/docs-audit-sync/domain_register.py docs/audit/28-DOMAIN-IMPLEMENTATION-REGISTER.csv .
+
       - name: Validate event and resolve exact SHAs
         id: target
         env:
