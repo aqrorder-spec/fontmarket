@@ -12,7 +12,6 @@ use Modules\Settings\Application\SettingsService;
 use Modules\Settings\Domain\Exceptions\InvalidSettingValue;
 use Modules\Settings\Domain\Exceptions\SettingKeyNotFound;
 use Modules\Settings\Infrastructure\Stores\ArraySettingStore;
-use Modules\Settings\Infrastructure\Stores\VendorSettingStore;
 use Tests\Support\Settings\SpyAuditWriter;
 use Tests\Support\TestCase;
 

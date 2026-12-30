@@ -138,6 +138,39 @@ final class SettingsDatabasePersistenceTest extends TestCase
     }
 
     /**
+     * PM7-REM-01 (PM-AUD-07 PM7-SET-06b): the bool setting's round-trip
+     * through the REAL DatabaseHandler — maintenanceMode false/true read
+     * back STRICTLY typed by a fresh handler (restart semantics). The
+     * production persistence for the one setting that can take the
+     * storefront down, previously unlaned.
+     */
+    public function testMaintenanceModeRoundTripsAsBoolThroughTheDatabaseHandler(): void
+    {
+        self::vendorSettings()->set('Marketplace.maintenanceMode', false);
+        $this->assertFalse(self::vendorSettings()->get('Marketplace.maintenanceMode'));
+
+        self::vendorSettings()->set('Marketplace.maintenanceMode', true);
+
+        // Fresh handler: the read goes back to the database.
+        $this->assertTrue(self::vendorSettings()->get('Marketplace.maintenanceMode'));
+    }
+
+    /**
+     * PM7-REM-01 (PM-AUD-07 PM7-SET-06b): the list setting's round-trip
+     * through the REAL DatabaseHandler — activePaymentProviders read back
+     * as the same ordered list by a fresh handler.
+     */
+    public function testActivePaymentProvidersRoundTripsAsArrayThroughTheDatabaseHandler(): void
+    {
+        self::vendorSettings()->set('Marketplace.activePaymentProviders', ['paypal', 'fake']);
+
+        $this->assertSame(
+            ['paypal', 'fake'],
+            self::vendorSettings()->get('Marketplace.activePaymentProviders'),
+        );
+    }
+
+    /**
      * A fresh vendor Settings service bound to the DATABASE handler.
      *
      * The vendor base config defaults handlers=['database']; the app

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\Settings\Presentation\Admin;
 
 use CodeIgniter\HTTP\ResponseInterface;
+use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Permissions;
 use Modules\Settings\Config\Services as SettingsServices;
 use Modules\Settings\Config\SettingsCatalog;
@@ -87,10 +88,25 @@ final class SettingsController extends \CodeIgniter\Controller
         $failures = [];
 
         foreach (SettingsCatalog::keys() as $key) {
+            // PM7-REM-01 (PM-AUD-07 PM7-SET-04): an ABSENT field is
+            // off-contract (the bulk form always posts all inputs) — skip
+            // it rather than feed null into the normalizer (an omission
+            // must never silently reset a stored value). The checkbox
+            // keeps its implied presence (an unchecked box never POSTs).
+            if ($key !== 'maintenanceMode' && ! array_key_exists($key, $post)) {
+                continue;
+            }
+
             $value = $this->fieldValue($post, $key);
 
             try {
                 SettingsServices::settingsService()->update($actor, $key, $value, $reason);
+            } catch (AuthorizationDeniedException) {
+                // PM7-REM-01 (PM-AUD-07 PM7-SET-02): the service OWNS the
+                // gate — a denial under the pre-check-passed window gets
+                // the graceful denial UX (the FinanceController process()
+                // recipe), never the bare kernel 403.
+                return $this->renderDeniedRedirect('You do not have permission to manage marketplace settings.');
             } catch (InvalidSettingValue $invalid) {
                 $failures[] = $invalid->getMessage();
             }
@@ -163,13 +179,17 @@ final class SettingsController extends \CodeIgniter\Controller
     }
 
     /**
-     * ActorContext id for the audit trail (0 = system/no actor context).
+     * PM7-REM-01 (PM-AUD-07 PM7-SET-02): the POST-path denial UX — 403
+     * semantics + the flash + the redirect back to the form (the
+     * FinanceController::renderDeniedRedirect recipe; PM6-PAY-03 class).
      */
-    private function actorId(): int
+    private function renderDeniedRedirect(string $message): ResponseInterface
     {
-        $context = service('actorContext');
+        $this->response->setStatusCode(403);
 
-        return $context === null ? 0 : (int) $context->userId;
+        $this->flashError($message);
+
+        return redirect()->to('admin/settings');
     }
 
     /**
