@@ -69,6 +69,11 @@ jobs:
           set -Eeuo pipefail
           python3 -I scripts/docs-audit-sync/domain_register.py docs/audit/28-DOMAIN-IMPLEMENTATION-REGISTER.csv .
 
+      - name: "Validate the ten DOMAIN-DISCOVERY reports (WO Phase 1 gate: all ten present, the fourteen §4.2 sections in order, the audited SHA, a DO-NOT-IMPLEMENT list, exactly one SCOPE CLASSIFICATION, no MVP_REQUIRED with unresolved PROPOSED policy, owner approval never claimed)"
+        run: |
+          set -Eeuo pipefail
+          python3 -I scripts/docs-audit-sync/domain_discovery.py .
+
       - name: Validate event and resolve exact SHAs
         id: target
         env:
