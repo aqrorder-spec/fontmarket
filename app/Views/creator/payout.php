@@ -54,6 +54,11 @@
         <input type="text" id="routing_code" name="routing_code"
                value="" maxlength="64">
 
+        <label for="current_password">Current password</label>
+        <input type="password" id="current_password" name="current_password"
+               value="" maxlength="255" required autocomplete="current-password">
+        <p class="fm-muted">Re-enter your current password to confirm the change.</p>
+
         <button type="submit" class="fm-btn fm-btn--primary">
             <?= $hasSaved ? 'Update payout profile' : 'Save payout profile' ?>
         </button>

@@ -53,6 +53,28 @@ final class SubmitReviewTest extends TestCase
         return new ActorContext($userId, 'buyer@example.test', ['buyer'], [], 'req_eng');
     }
 
+    /**
+     * PM-RIDER-01 (PM-AUD-04 PM4-ENG-02, 2026-12-30): the entity floor
+     * runs FIRST — an invalid rating answers the SHAPE refusal without
+     * spending the eligibility read (before the fix the command burned a
+     * License read and answered the eligibility refusal for an input
+     * that never could pass).
+     */
+    public function testAnInvalidRatingIsRefusedWithoutTheEligibilityRead(): void
+    {
+        $this->eligibility->entitle(77, self::PRODUCT);
+
+        try {
+            $this->command->handle($this->buyer(), self::PRODUCT, 0, null, 'An invalid rating never reaches any query.');
+            self::fail('The invalid rating must be refused by the entity floor.');
+        } catch (\InvalidArgumentException $invalid) {
+            self::assertStringContainsString('between 1 and 5', $invalid->getMessage());
+        }
+
+        self::assertSame(0, $this->eligibility->checks, 'PM4-ENG-02: the shape refusal costs ZERO eligibility reads (was: one License read before the fix).');
+        self::assertSame([], $this->reviews->rows ?? [], 'No review row exists.');
+    }
+
     public function testGuestIsRefusedBeforeAnyRead(): void
     {
         $this->expectException(AuthorizationDeniedException::class);

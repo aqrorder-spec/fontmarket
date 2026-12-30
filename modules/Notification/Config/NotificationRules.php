@@ -27,6 +27,14 @@ final class NotificationRules
 {
     public const OUTBOX_MAX_ATTEMPTS     = 5;
     public const OUTBOX_BATCH            = 50;
+
+    /**
+     * PM-RIDER-01 (PM-AUD-05 §1.6d, 2026-12-30): the hard ceiling for a
+     * manual `spark outbox:process <limit>` — the (int) cast accepted any
+     * value (999999999) with no bound. The scheduled default stays
+     * OUTBOX_BATCH; the CLI's upper bound is THIS.
+     */
+    public const OUTBOX_BATCH_MAX        = 1000;
     public const BACKOFF_BASE_SECONDS    = 2;
     public const PROCESSING_LEASE_SECONDS = 300;
 

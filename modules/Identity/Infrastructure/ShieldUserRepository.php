@@ -143,6 +143,35 @@ final class ShieldUserRepository
     }
 
     /**
+     * PM-RIDER-01 (PM-AUD-05 PM5-CRE-04c, 2026-12-30): credential
+     * RE-VERIFICATION for privileged changes (the payout-profile save) —
+     * reads the stored bcrypt hash from the `auth_identities` row Shield's
+     * own login verification reads (`email_password`'s secret2) and
+     * answers a bare boolean: FALSE for a wrong password OR an unknown
+     * user (no existence oracle). No rehash, no session side effects —
+     * the actor is already authenticated; this is the second factor of
+     * intent, never a login.
+     */
+    public function verifyPassword(int $userId, string $password): bool
+    {
+        $row = db()->table('auth_identities')
+            ->select('secret2')
+            ->where('user_id', $userId)
+            ->where('type', 'email_password')
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        $hash = $row['secret2'] ?? null;
+
+        if ($hash === null || $hash === '') {
+            return false;
+        }
+
+        return password_verify($password, (string) $hash);
+    }
+
+    /**
      * @return list<string> Shield group names (empty for missing users)
      */
     public function groupsOf(int $userId): array

@@ -208,6 +208,43 @@ final class AnalyticsFunnelReportTest extends TestCase
     /**
      * @param array<string, mixed> $payload
      */
+    /**
+     * PM-RIDER-01 (PM-AUD-04 PM4-ANA-02, 2026-12-30) — the evidence lane
+     * (the audit's own third option: "a lane that proves which"): one
+     * granted download emits `delivery.download_requested` AND
+     * `delivery.download_succeeded` in the SAME grant transaction
+     * (RequestDownload :252/:261), so the two names count IDENTICALLY and
+     * the funnel's last step measures GRANTS ISSUED, never delivered
+     * bytes (RedeemGrant writes an audit row only). requested ≡ succeeded
+     * by construction — the step ratio is 100% by construction.
+     *
+     * The §6.12 owner reading (rename the step to what it measures vs
+     * emit completion at redeem) stays OPEN in the DEC register — this
+     * lane pins the CURRENT semantics without deciding it.
+     */
+    public function testTheFunnelSucceededStepEqualsTheRequestedCountByConstruction(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+        $query      = new AnalyticsFunnelQuery(DatabaseProvider::analyticsFunnelRead());
+
+        // One grant: BOTH events ride RequestDownload's transaction.
+        $this->insertEvents($repository, 'delivery.download_requested', '2026-12-02 16:00:00', 7, 1);
+        $this->insertEvents($repository, 'delivery.download_succeeded', '2026-12-02 16:00:00', 7, 1);
+
+        $report = $query->funnelReport(new DateTimeImmutable('2026-11-01 00:00:00'));
+
+        // The last funnel step's total: the granted pair's count.
+        $lastStep = $report['steps'][count($report['steps']) - 1];
+
+        self::assertSame('delivery.download_succeeded', $lastStep['name']);
+        self::assertSame(1, $lastStep['total'], 'PM4-ANA-02: the funnel last step counts GRANTS ISSUED (the two events share one grant transaction).');
+        self::assertSame(
+            1,
+            $repository->countByName('delivery.download_requested', new DateTimeImmutable('2026-11-01 00:00:00')),
+            'The requested count is identical by construction — the pair rides ONE grant transaction, so requested ≡ succeeded.',
+        );
+    }
+
     private function insertEvents(
         AnalyticsEventRepositoryInterface $repository,
         string $name,

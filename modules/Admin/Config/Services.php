@@ -23,19 +23,13 @@ use Modules\Admin\Infrastructure\Repositories\DatabaseAuditLogRepository;
  * pulled by other modules' use-cases, not pushed via events).
  *
  * ---------------------------------------------------------------------------
- * KERNEL WIRING (for the MAIN AGENT — do not edit app/Config from here):
+ * KERNEL WIRING — COMPLETED (recorded by PM-RIDER-01 §1.6e, 2026-12-30):
  * ---------------------------------------------------------------------------
- * `service('auditWriter')` still resolves Common\Audit\NullAuditWriter
- * until app/Config/Services::auditWriter() is rewired by the kernel owner
- * from
- *     return new \Common\Audit\NullAuditWriter();
- * to
- *     return \Modules\Admin\Config\Services::auditWriter();
- * (guarding with class_exists the way outbox() does — see the
- * DatabaseOutbox KERNEL WIRING NOTE precedent). Until then, cross-module
- * callers of service('auditWriter') keep hitting the no-op writer; this
- * module's factories are already in place. This file MUST NOT edit the
- * kernel file (ADR-0012).
+ * app/Config/Services::auditWriter() resolves this module's real writer
+ * (guarded by class_exists, the outbox() pattern) with NullAuditWriter
+ * applying only when the module tree is absent. The stale "until the
+ * rewire" instruction above is retired — the kernel owner landed it long
+ * ago; this file still never edits kernel files (ADR-0012).
  * ---------------------------------------------------------------------------
  *
  * @covers ADM

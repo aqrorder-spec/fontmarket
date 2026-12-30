@@ -55,23 +55,13 @@ final class CreatorApplicationRepository implements CreatorApplicationRepository
             ?? throw CreatorNotFound::forApplication((int) $insertId);
     }
 
-    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool
+    public function update(CreatorApplication $application, string $expectedStatus): bool
     {
-        if ($expectedStatus === null) {
-            // Legacy unconditional write (no post-wave-3 caller).
-            $this->model->update($application->id, [
-                'status'        => $application->status->value,
-                'decided_by'    => $application->decidedBy,
-                'decided_at'    => $application->decidedAt,
-                'decision_note' => $application->decisionNote,
-            ]);
-
-            return true;
-        }
-
         // CRT-001 (wave 3): conditional transition — the UPDATE carries
         // `WHERE status = expected`; an application raced past the expected
         // state by a parallel decision moves NOTHING and returns false.
+        // PM-RIDER-01 (§3.4 dead-code rider): the legacy unconditional arm
+        // (null expected status, zero post-wave-3 callers) is deleted.
         db()->table('creator_applications')
             ->where('id', $application->id)
             ->where('status', $expectedStatus)
@@ -80,6 +70,10 @@ final class CreatorApplicationRepository implements CreatorApplicationRepository
                 'decided_by'    => $application->decidedBy,
                 'decided_at'    => $application->decidedAt,
                 'decision_note' => $application->decisionNote,
+                // PM-RIDER-01 (§3.4): the CAS write stamps updated_at — the
+                // row moved under this decision, but the column stayed stale
+                // (the audit's hardening note).
+                'updated_at'    => $this->clock->nowString(),
             ]);
 
         return db()->affectedRows() > 0;

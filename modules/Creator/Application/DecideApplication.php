@@ -94,11 +94,16 @@ final class DecideApplication
                 // (2) The authoritative guard on the CANONICAL state.
                 $this->assertTransition($locked, $to);
 
+                // PM-RIDER-01 (§3.4): a note-less later decision PRESERVES
+                // the stored note — the single-row history keeps the
+                // reviewer's earlier context instead of silently nulling it
+                // (the audit's hardening note; the audit row keeps
+                // note_present either way).
                 $decided = $locked->withDecision(
                     to: $to,
                     decidedBy: $actor->userId ?? 0,
                     decidedAt: $this->clock->nowString(),
-                    decisionNote: $note !== '' ? $note : null,
+                    decisionNote: $note !== '' ? $note : $locked->decisionNote,
                 );
 
                 // (3) CRT-001 (wave 3): conditional status write — the

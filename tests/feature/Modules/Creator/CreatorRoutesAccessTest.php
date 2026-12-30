@@ -109,6 +109,97 @@ final class CreatorRoutesAccessTest extends TestCase
     }
 
     /**
+     * PM-RIDER-01 (PM-AUD-05 §3.4): bio gains the length bound (the
+     * module's motivation precedent, max_length[2000]) — a 2001-character
+     * bio is refused by validation, never stored raw into the TEXT column.
+     */
+    public function testAnOverlongBioIsRefusedByValidation(): void
+    {
+        $this->loginAs('buyer');
+
+        $result = $this->post('creator/store', $this->withCsrf([
+            'slug'         => 'bio-bound-lane',
+            'display_name' => 'Bio Bound Foundry',
+            'tagline'      => '',
+            'bio'          => str_repeat('x', 2001),
+        ]));
+
+        $result->assertStatus(302);
+
+        $errors = session()->getFlashdata('errors') ?? [];
+
+        self::assertNotSame([], $errors, 'PM-AUD-05 §3.4: the over-long bio is a validation error.');
+        self::assertArrayHasKey('bio', $errors, 'The bio field is the named error.');
+
+        self::assertSame(0, db()->table('creator_stores')->where('slug', 'bio-bound-lane')->countAllResults(), 'No store row lands for the over-long bio.');
+    }
+
+    /**
+     * PM-RIDER-01 (PM-AUD-05 §3.4): the collected motivation finally
+     * reaches the reviewer — the admin applications list renders it.
+     */
+    public function testTheAdminApplicationsListShowsTheApplicantsMotivation(): void
+    {
+        $this->loginAs('admin');
+
+        // Stage the FK parent row (the Shield users table the feature
+        // harness migrates).
+        if (db()->table('users')->select('id')->where('id', 4242)->limit(1)->get()->getRowArray() === null) {
+            db()->table('users')->insert([
+                'id'         => 4242,
+                'username'   => 'motivation_lane_user',
+                'email'      => 'motivation-lane@example.test',
+                'created_at' => '2026-12-30 09:00:00',
+                'updated_at' => '2026-12-30 09:00:00',
+            ]);
+        }
+
+        db()->table('creator_applications')->insert([
+            'user_id'      => 4242,
+            'display_name' => 'Motivation Lane Foundry',
+            'portfolio_url' => 'https://example.test/motivation-lane',
+            'motivation'   => 'I want to publish my first display family with you.',
+            'status'       => 'submitted',
+            'submitted_at' => '2026-12-30 09:00:00',
+            'created_at'   => '2026-12-30 09:00:00',
+            'updated_at'   => '2026-12-30 09:00:00',
+        ]);
+
+        $result = $this->get('admin/creators/applications');
+
+        $result->assertStatus(200);
+        $result->assertSee('I want to publish my first display family with you.');
+    }
+
+    /**
+     * PM-RIDER-01 (PM-AUD-05 §3.4): the decision route gates BEFORE it
+     * validates — an under-privileged operator POSTing INVALID input gets
+     * the DENIAL, never validation feedback about a form they are not
+     * allowed to drive (the PRO-04(d) recipe; the command re-gates as the
+     * authoritative check).
+     */
+    public function testAnUnderprivilegedDecisionPostWithInvalidInputGetsTheDenialNotValidationErrors(): void
+    {
+        $this->loginAs('buyer');
+
+        $result = $this->post('admin/creators/applications/1/decision', $this->withCsrf([
+            'status' => 'garbage-that-validation-would-reject',
+            'note'   => 'irrelevant',
+        ]));
+
+        $result->assertStatus(302);
+
+        $errors = session()->getFlashdata('errors') ?? [];
+
+        self::assertNotSame([], $errors, 'The refusal lands in the errors flash.');
+        self::assertStringContainsStringIgnoringCase(
+            'permission',
+            implode(' ', is_array($errors) ? $errors : [$errors]),
+            'The refusal is the PERMISSION denial — never the validation set.',
+        );
+    }
+
+    /**
      * The validation-refusal shape: an empty payout-profile submission
      * redirects back WITH errors (never a 500).
      */
@@ -140,10 +231,13 @@ final class CreatorRoutesAccessTest extends TestCase
         \Config\Services::injectMock('encrypter', $encrypter);
 
         $result = $this->post('creator/payout', $this->withCsrf([
-            'payout_method'   => 'bank',
+            'payout_method'    => 'bank',
             'account_holder'  => 'Ghost Holder',
             'account_number'  => '000123456789',
             'routing_code'    => '999999',
+            // PM-RIDER-01 (PM5-CRE-04c): the re-authentication credential —
+            // loginAs() stages the fixture with 'Secret1234!'.
+            'current_password' => 'Secret1234!',
         ]));
 
         \Config\Services::resetSingle('encrypter');
@@ -181,6 +275,45 @@ final class CreatorRoutesAccessTest extends TestCase
      *
      * @return array<string, mixed>
      */
+        /**
+     * PM-RIDER-01 (PM-AUD-05 PM5-CRE-04c): the payout save requires
+     * RE-AUTHENTICATION — a WRONG current password leaves the profile
+     * untouched (no row, no audit row) and the actor is redirected back
+     * with the refusal; the missing-field shape answers the validation
+     * redirect. The wrong-password lane runs through the REAL service
+     * wiring (the ShieldCredentialVerifier over the staged fixture's
+     * hash).
+     */
+    public function testAPayoutProfileSaveWithWrongCurrentPasswordIsRefusedAndWritesNothing(): void
+    {
+        $this->loginAs('buyer');
+
+        $config        = new \Config\Encryption();
+        $config->key   = bin2hex(random_bytes(32));
+        $encrypter     = (new \CodeIgniter\Encryption\Encryption($config))->initialize($config);
+
+        \Config\Services::injectMock('encrypter', $encrypter);
+
+        try {
+            $result = $this->post('creator/payout', $this->withCsrf([
+                'payout_method'   => 'bank',
+                'account_holder'  => 'Ghost Holder',
+                'account_number'  => '000123456789',
+                'routing_code'    => '999999',
+                'current_password' => 'definitely-wrong-password',
+            ]));
+
+            $status = $result->response()->getStatusCode();
+
+            self::assertContains($status, [302, 200], 'The refused payout save redirects back with the re-authentication error.');
+
+            self::assertSame(0, db()->table('creator_payout_profiles')->countAllResults(), 'PM5-CRE-04c: a failed re-authentication writes NO payout row.');
+            self::assertSame(0, db()->table('audit_logs')->where('action', 'creator.payout_profile_saved')->countAllResults(), 'PM5-CRE-04c: no audit row without the confirmed credential.');
+        } finally {
+            \Config\Services::resetSingle('encrypter');
+        }
+    }
+
     private function withCsrf(array $params): array
     {
         $params[csrf_token()] = csrf_hash();

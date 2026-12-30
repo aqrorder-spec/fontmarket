@@ -10,6 +10,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Creator\Domain\Contracts\CreatorStoreRepositoryInterface;
 use Modules\Creator\Domain\Entities\CreatorStore;
 use Modules\Creator\Domain\Exceptions\StoreSlugTaken;
@@ -57,58 +58,60 @@ final class UpdateStore
 
         $existing = $this->stores->findByUserId($userId);
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-01 (PM-AUD-05 PM5-CRE-03, the SubmitApplication/DecideApplication
+        // recipe): the business write + its audit row share ONE AtomicTransaction
+        // boundary — under `transException = false` a silent in-transaction failure
+        // of the audit insert must never commit the store row (the bare
+        // `transCommit()` the audit flagged committed it anyway).
+        $stored = AtomicTransaction::run(
+            'creator_stores#' . $userId,
+            function () use ($existing, $actor, $userId, $slug, $displayName, $tagline, $bio): CreatorStore {
+                if ($existing === null) {
+                    $store = new CreatorStore(
+                        id: null,
+                        userId: $userId,
+                        slug: $slug,
+                        displayName: $displayName,
+                        tagline: $tagline !== '' ? $tagline : null,
+                        bio: $bio !== '' ? $bio : null,
+                        createdAt: null,
+                        updatedAt: null,
+                    );
 
-        try {
-            if ($existing === null) {
-                $store = new CreatorStore(
-                    id: null,
-                    userId: $userId,
-                    slug: $slug,
-                    displayName: $displayName,
-                    tagline: $tagline !== '' ? $tagline : null,
-                    bio: $bio !== '' ? $bio : null,
-                    createdAt: null,
-                    updatedAt: null,
+                    $stored = $this->stores->insert($store);
+                    $action = 'creator.store_created';
+                } else {
+                    $stored = $existing->withProfile(
+                        slug: $slug,
+                        displayName: $displayName,
+                        tagline: $tagline !== '' ? $tagline : null,
+                        bio: $bio !== '' ? $bio : null,
+                    );
+                    $this->stores->update($stored);
+                    $action = 'creator.store_updated';
+                }
+
+                // Audit WITHOUT free-text content: identifiers + field names only.
+                $this->audit->record(
+                    $action,
+                    'creator_store',
+                    $stored->id,
+                    [
+                        'user_id'        => $userId,
+                        'slug'           => $stored->slug,
+                        'fields'         => ['slug', 'display_name', 'tagline', 'bio'],
+                        'correlation_id' => $actor->correlationId,
+                    ],
                 );
 
-                $stored = $this->stores->insert($store);
-                $action = 'creator.store_created';
-            } else {
-                $stored = $existing->withProfile(
-                    slug: $slug,
-                    displayName: $displayName,
-                    tagline: $tagline !== '' ? $tagline : null,
-                    bio: $bio !== '' ? $bio : null,
-                );
-                $this->stores->update($stored);
-                $action = 'creator.store_updated';
-            }
+                return $stored;
+            },
+        );
 
-            // Audit WITHOUT free-text content: identifiers + field names only.
-            $this->audit->record(
-                $action,
-                'creator_store',
-                $stored->id,
-                [
-                    'user_id'        => $userId,
-                    'slug'           => $stored->slug,
-                    'fields'         => ['slug', 'display_name', 'tagline', 'bio'],
-                    'correlation_id' => $actor->correlationId,
-                ],
-            );
+        // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
+        // AFTER the confirmed commit — a rollback must never drop a live entry.
+        CacheAside::invalidate(CacheNamespaces::CREATOR_STORES);
 
-            $db->transCommit();
-
-            // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
-            // AFTER commit — a rollback must never drop a live entry.
-            CacheAside::invalidate(CacheNamespaces::CREATOR_STORES);
-
-            return $stored;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+        return $stored;
     }
 }

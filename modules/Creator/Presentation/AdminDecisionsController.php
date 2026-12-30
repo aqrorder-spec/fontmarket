@@ -126,6 +126,19 @@ final class AdminDecisionsController extends Controller
             return redirect()->to('/login');
         }
 
+        // PM-RIDER-01 (§3.4, the PRO-04(d) recipe): the permission gate runs
+        // BEFORE form validation — an under-privileged operator POSTing
+        // garbage gets the DENIAL, never validation feedback about a form
+        // they are not allowed to drive (the command re-gates as the
+        // authoritative check either way).
+        try {
+            \Common\Authorization\Authorizer::forActor($actor)
+                ->requirePermission(\Common\Authorization\Permissions::CREATOR_APPLICATIONS_DECIDE);
+        } catch (\Common\Authorization\AuthorizationDeniedException $refused) {
+            return redirect()->to('/admin/creators/applications')
+                ->with('errors', [$refused->getMessage()]);
+        }
+
         $rules = [
             'status' => ['required', 'in_list[' . implode(',', ApplicationTransitions::decisionTargets()) . ']'],
             'note'   => ['permit_empty', 'max_length[2000]'],

@@ -61,6 +61,15 @@ final class EmailComposer
      * Token map for {placeholder} replacement. Payload values participate
      * only when scalar (nested structures are not renderable tokens).
      *
+     * PM-RIDER-01 (PM-AUD-05 §1.6a, 2026-12-30): token values are
+     * HTML-ESCAPED at the composer — the body renders as HTML, so any
+     * future string payload field is safe by default (today only
+     * operator-controlled refs reach the map, but the sink was an
+     * HTML-injection hazard by default). The subject tokens carry the
+     * same escaped form: the mapped payloads are ids/refs (no special
+     * characters in practice), and a subject sink must never be the one
+     * place raw payload bytes survive.
+     *
      * @param array<string, mixed> $payload
      *
      * @return array<string, string>
@@ -68,8 +77,8 @@ final class EmailComposer
     public static function tokens(string $eventName, string $aggregateId, array $payload): array
     {
         $tokens = [
-            '{event_name}'   => $eventName,
-            '{aggregate_id}' => $aggregateId,
+            '{event_name}'   => self::e($eventName),
+            '{aggregate_id}' => self::e($aggregateId),
         ];
 
         foreach ($payload as $key => $value) {
@@ -77,7 +86,7 @@ final class EmailComposer
                 continue;
             }
 
-            $tokens['{' . $key . '}'] = (string) $value;
+            $tokens['{' . $key . '}'] = self::e((string) $value);
         }
 
         return $tokens;

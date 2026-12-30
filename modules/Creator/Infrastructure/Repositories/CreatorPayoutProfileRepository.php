@@ -18,6 +18,14 @@ use RuntimeException;
  * hardcoded). Ciphertext is base64-wrapped because the CI4 default
  * OpenSSLHandler returns raw binary; the *_enc columns are TEXT.
  *
+ * PM-RIDER-01 (PM-AUD-05 PM5-CRE-04b, 2026-12-30): every ciphertext now
+ * BINDS its context into the plaintext — "<user_id>|<column>|" rides
+ * ahead of the value and is VERIFIED at decrypt. A swapped column or a
+ * replayed foreign row (an attacker with DB write access) no longer
+ * validates: the binding mismatch fails closed exactly like the
+ * base64/tamper posture below. Pre-production, no ciphertext migration
+ * path exists (dev rows simply re-save).
+ *
  * Decrypted values exist only in the in-memory entity returned by reads.
  * Nothing here logs values; audit context is produced by the use case
  * (field names only).
@@ -50,9 +58,9 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
         $encryptedRow = [
             'user_id'            => $profile->userId,
             'payout_method'      => $profile->payoutMethod,
-            'account_holder_enc' => $this->encrypt($profile->accountHolder),
-            'account_number_enc' => $this->encrypt($profile->accountNumber),
-            'routing_code_enc'   => $profile->routingCode === null ? null : $this->encrypt($profile->routingCode),
+            'account_holder_enc' => $this->encrypt($profile->accountHolder, $this->binding($profile->userId, 'account_holder_enc')),
+            'account_number_enc' => $this->encrypt($profile->accountNumber, $this->binding($profile->userId, 'account_number_enc')),
+            'routing_code_enc'   => $profile->routingCode === null ? null : $this->encrypt($profile->routingCode, $this->binding($profile->userId, 'routing_code_enc')),
         ];
 
         if ($existing === null) {
@@ -81,11 +89,11 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
             'id'            => $row['id'],
             'user_id'       => $row['user_id'],
             'payout_method' => $row['payout_method'],
-            'account_holder' => $this->decrypt((string) $row['account_holder_enc']),
-            'account_number' => $this->decrypt((string) $row['account_number_enc']),
+            'account_holder' => $this->decrypt((string) $row['account_holder_enc'], $this->binding((int) $row['user_id'], 'account_holder_enc')),
+            'account_number' => $this->decrypt((string) $row['account_number_enc'], $this->binding((int) $row['user_id'], 'account_number_enc')),
             'routing_code'   => $row['routing_code_enc'] === null
                 ? null
-                : $this->decrypt((string) $row['routing_code_enc']),
+                : $this->decrypt((string) $row['routing_code_enc'], $this->binding((int) $row['user_id'], 'routing_code_enc')),
             'created_at'    => $row['created_at'],
             'updated_at'    => $row['updated_at'],
         ]);
@@ -104,6 +112,18 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
     }
 
     /**
+     * PM5-CRE-04b: the binding string a ciphertext must carry — the user
+     * and the column it belongs to, "<user_id>|<column>|". The trailing
+     * separator makes the value-side split a single prefix test (neither
+     * side of the binding can contain the separator: an integer id and a
+     * fixed column literal).
+     */
+    private function binding(int $userId, string $column): string
+    {
+        return $userId . '|' . $column . '|';
+    }
+
+    /**
      * Lazy encrypter resolution so the service is only built (and the
      * environment key only demanded) when payout data is actually touched.
      */
@@ -112,12 +132,18 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
         return $this->encrypter ??= service('encrypter');
     }
 
-    private function encrypt(string $plaintext): string
+    /**
+     * PM5-CRE-04b: the binding rides INSIDE the plaintext (ahead of the
+     * value) — encrypt-then-MAC already guards integrity; this additionally
+     * binds CONTEXT so a swapped column or a replayed foreign row fails at
+     * decrypt.
+     */
+    private function encrypt(string $plaintext, string $binding): string
     {
-        return base64_encode($this->encrypter()->encrypt($plaintext));
+        return base64_encode($this->encrypter()->encrypt($binding . $plaintext));
     }
 
-    private function decrypt(string $storedCiphertext): string
+    private function decrypt(string $storedCiphertext, string $binding): string
     {
         $ciphertext = base64_decode($storedCiphertext, true);
 
@@ -125,6 +151,16 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
             throw new RuntimeException('Stored payout ciphertext is not valid base64 (possible tampering).');
         }
 
-        return $this->encrypter()->decrypt($ciphertext);
+        $plaintext = $this->encrypter()->decrypt($ciphertext);
+
+        if (! str_starts_with($plaintext, $binding)) {
+            // PM5-CRE-04b: the ciphertext's context binding does not match
+            // this (user, column) — a column swap or a foreign row replay.
+            throw new RuntimeException(
+                'Stored payout ciphertext does not match its expected context binding (possible row or column swap).',
+            );
+        }
+
+        return substr($plaintext, strlen($binding));
     }
 }

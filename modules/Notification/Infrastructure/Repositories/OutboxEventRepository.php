@@ -75,12 +75,26 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
         // still being due (pending, or processing with an elapsed lease),
         // exactly mirroring findDue's window; zero affected rows means
         // another drain claimed it first (or the row completed).
+        //
+        // PM-RIDER-01 (PM-AUD-05 §1.6b, 2026-12-30): the PENDING arm now
+        // carries the same next_attempt_at window findDue applies to both
+        // statuses — before this, a pending row rescheduled by another
+        // drain (its backoff stamped into next_attempt_at) was claimable
+        // with ZERO backoff by any drain that had scanned it earlier; the
+        // "exactly mirroring findDue's window" comment is TRUE for both
+        // arms now.
         $nowString = $now->format('Y-m-d H:i:s');
 
         $this->db->table('outbox_events')
             ->where('id', $id)
             ->groupStart()
-                ->where('status', OutboxStatus::Pending->value)
+                ->groupStart()
+                    ->where('status', OutboxStatus::Pending->value)
+                    ->groupStart()
+                        ->where('next_attempt_at', null)
+                        ->orWhere('next_attempt_at <=', $nowString)
+                    ->groupEnd()
+                ->groupEnd()
                 ->orGroupStart()
                     ->where('status', OutboxStatus::Processing->value)
                     ->groupStart()

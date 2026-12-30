@@ -122,6 +122,39 @@ final class OutboxRepositoryTest extends TestCase
         );
     }
 
+    /**
+     * PM-RIDER-01 (PM-AUD-05 §1.6b, 2026-12-30): the ATOMIC claim's PENDING
+     * arm honors the backoff window exactly like findDue — a pending row
+     * rescheduled by another drain (next_attempt_at in the future) is NOT
+     * claimable with zero backoff; once the window elapses it is. Before
+     * the fix the pending arm claimed the row regardless of the window.
+     */
+    public function testAPendingRowInsideItsBackoffWindowIsNotClaimable(): void
+    {
+        $id = $this->events->insert($this->newOutboxRow('OE-claim-window-1', 'order.created', '2026-12-18 13:00:00'));
+
+        // The window (12:00) has NOT elapsed — the row is inside its backoff.
+        $claimed = $this->events->claim(
+            $id,
+            new DateTimeImmutable('2026-12-18 12:00:00'),
+            new DateTimeImmutable('2026-12-18 12:05:00'),
+        );
+
+        $this->assertFalse($claimed, 'PM-AUD-05 §1.6b: a pending row inside its backoff window is not claimable.');
+
+        $row = $this->events->findById($id);
+        $this->assertSame(OutboxStatus::Pending, $row?->status, 'The refused claim leaves the row pending.');
+
+        // Once the window elapses the row is claimable (mirroring findDue).
+        $claimedLater = $this->events->claim(
+            $id,
+            new DateTimeImmutable('2026-12-18 13:00:00'),
+            new DateTimeImmutable('2026-12-18 13:05:00'),
+        );
+
+        $this->assertTrue($claimedLater, 'The row becomes claimable exactly when its window elapses.');
+    }
+
     public function testMarkProcessingSetsLeaseThenTerminalStatesPersist(): void
     {
         $id = $this->events->insert($this->newOutboxRow('OE-lifecycle-1'));

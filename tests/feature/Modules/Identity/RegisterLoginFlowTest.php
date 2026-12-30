@@ -131,6 +131,41 @@ final class RegisterLoginFlowTest extends TestCase
         $this->dontSeeInDatabase('user_profiles', ['display_name' => null]);
     }
 
+    /**
+     * PM-RIDER-01 (PM-AUD-05 PM5-IDN-04, 2026-12-30): a 31-character
+     * username is refused by VALIDATION (the Shield users.username
+     * varchar(30) floor) and never reaches the registration transaction
+     * (on MySQL strict mode it used to die there with the generic
+     * "Registration could not be completed" flash); the 30-character
+     * bound itself still registers cleanly.
+     */
+    public function testRegistrationRejectsAUsernameLongerThanTheShieldColumn(): void
+    {
+        $payload = array_merge(self::NEW_USER, [
+            'email'    => 'username-bound@example.test',
+            'username' => str_repeat('a', 31),
+        ]);
+
+        $response = $this->registerUser($payload);
+
+        $response->assertRedirect();
+        $this->dontSeeInDatabase('users', ['username' => str_repeat('a', 31)]);
+        $this->dontSeeInDatabase('user_profiles', ['user_id' => 0]);
+    }
+
+    public function testRegistrationAcceptsAUsernameAtTheShieldColumnBound(): void
+    {
+        $payload = array_merge(self::NEW_USER, [
+            'email'    => 'username-bound-ok@example.test',
+            'username' => str_repeat('b', 30),
+        ]);
+
+        $response = $this->registerUser($payload);
+
+        $response->assertRedirect();
+        $this->seeInDatabase('users', ['username' => str_repeat('b', 30)]);
+    }
+
     // --------------------------------------------------------------------
     // Helpers
     // --------------------------------------------------------------------

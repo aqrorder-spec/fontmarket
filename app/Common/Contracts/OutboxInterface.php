@@ -11,8 +11,13 @@ use Common\Events\DomainEvent;
  *
  * The Notification module owns the `outbox_events` table and implements this
  * interface; application handlers append domain events through it INSIDE the
- * same database transaction as the state change. `Common\Outbox\NullOutbox`
- * is bound until the Notification module lands.
+ * same database transaction as the state change. The kernel binding
+ * (app/Config/Services::outbox()) resolves the REAL Notification-module
+ * implementation (Modules\Notification\Infrastructure\Outbox\DatabaseOutbox)
+ * with the NullOutbox fallback applying only when the module tree is absent
+ * (the landing the PM5-REM-01 batch recorded; docblock corrected by
+ * PM-RIDER-01 §1.6e — the old "is bound until the Notification module lands"
+ * wording described a pre-landing state).
  */
 interface OutboxInterface
 {

@@ -17,6 +17,7 @@ use Modules\Finance\Application\DTO\PayoutView;
 use Modules\Finance\Application\DTO\StatementSummary;
 use Modules\Finance\Config\FinanceRules;
 use Modules\Finance\Config\Services as FinanceServices;
+use Common\Money\SupportedCurrencies;
 use Modules\Finance\Domain\Exceptions\InsufficientPayable;
 use Modules\Finance\Domain\Exceptions\PayoutExceedsPayable;
 use Throwable;
@@ -49,12 +50,16 @@ final class SalesController extends Controller
     private const SORTS = ['newest'];
 
     /**
-     * Currencies offered in the payout form (TBD DEC-011: single-platform
-     * currency assumption until the Product Owner defines the list).
-     *
-     * @var list<string>
+     * PM-RIDER-01 (PM-AUD-06 §2.4d, 2026-12-30): the payout form's offered
+     * currencies DERIVE from the closed marketplace allowlist — the same
+     * authority the command's `SupportedCurrencies::assertSupported`
+     * enforces — instead of a hand-copied subset (the display-only
+     * duplication the audit flagged; the copy had already drifted to
+     * USD-only against ALL = ['IDR','USD']). DEC-011's payout-currency
+     * narrowing stays an owner decision; when it lands, the form narrows
+     * with the derivation intact, never by re-copying.
      */
-    private const PAYOUT_CURRENCIES = ['USD'];
+    private const PAYOUT_CURRENCIES = SupportedCurrencies::ALL;
 
     public function index(): string|RedirectResponse
     {

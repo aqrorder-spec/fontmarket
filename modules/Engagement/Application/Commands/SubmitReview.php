@@ -69,6 +69,13 @@ final class SubmitReview
 
         $buyerId = (int) $actor->userId;
 
+        // PM-RIDER-01 (PM-AUD-04 PM4-ENG-02): the entity floor runs FIRST —
+        // shape is validated before ANY query (an invalid rating no longer
+        // costs a License read and no longer answers the eligibility
+        // refusal, which confused the operator; the bounds are unchanged).
+        // (4) Entity floor (rating 1..5, bounded content).
+        $review = Review::submit($productId, $buyerId, $rating, $title, $body);
+
         // (2) Verified-purchase floor (License seam — no client claims).
         $eligible = $this->eligibility->check($buyerId, $productId);
 
@@ -80,9 +87,6 @@ final class SubmitReview
         if ($this->reviews->findByBuyerProduct($buyerId, $productId) !== null) {
             throw DuplicateReview::forBuyerProduct($buyerId, $productId);
         }
-
-        // (4) Entity floor (rating 1..5, bounded content).
-        $review = Review::submit($productId, $buyerId, $rating, $title, $body);
 
         // (5) Atomic insert + audit (transBegin/commit/rollback pattern).
         $db = db_connect();

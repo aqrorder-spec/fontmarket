@@ -38,6 +38,7 @@
                 <th scope="col">Applicant user</th>
                 <th scope="col">Creator name</th>
                 <th scope="col">Portfolio</th>
+                <th scope="col">Motivation</th>
                 <th scope="col">Status</th>
                 <th scope="col">Submitted at</th>
                 <th scope="col">Decision</th>
@@ -58,6 +59,15 @@
                     </td>
                     <td><span class="fm-badge"><?= esc($application['status_label']) ?></span></td>
                     <td><?= esc($application['submitted_at']) ?></td>
+                    <?php if (! empty($application['motivation'])): ?>
+                        <!-- PM-RIDER-01 (§3.4): the collected motivation finally reaches
+                             the reviewer (bounded at collection, max_length[2000]). -->
+                        <td class="fm-motivation-cell" title="<?= esc($application['motivation'], 'attr') ?>">
+                            <?= esc(mb_strimwidth($application['motivation'], 0, 160, '…')) ?>
+                        </td>
+                    <?php else: ?>
+                        <td><span class="fm-muted">—</span></td>
+                    <?php endif; ?>
                     <td>
                         <form method="post"
                               action="/admin/creators/applications/<?= esc((string) $application['id'], 'attr') ?>/decision"

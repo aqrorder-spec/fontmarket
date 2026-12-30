@@ -116,6 +116,10 @@ final class CreatorApplication
             'user_id'       => $this->userId,
             'display_name'  => $this->displayName,
             'portfolio_url' => $this->portfolioUrl,
+            // PM-RIDER-01 (§3.4): motivation rides the serialization so the
+            // reviewer finally sees what the applicant wrote (bounded at
+            // collection, max_length[2000]).
+            'motivation'    => $this->motivation,
             'status'        => $this->status->value,
             'submitted_at'  => $this->submittedAt,
             'decided_by'    => $this->decidedBy,

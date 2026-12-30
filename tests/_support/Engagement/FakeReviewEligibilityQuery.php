@@ -18,6 +18,9 @@ final class FakeReviewEligibilityQuery implements ReviewEligibilityQueryInterfac
     /** @var array<int, list<int>> buyerId => entitled product ids */
     private array $entitled = [];
 
+    /** @var int PM-RIDER-01 (PM4-ENG-02): check() call counter — proves shape-first saves the License read. */
+    public int $checks = 0;
+
     /**
      * @param array<int, list<int>> $entitled buyerId => product ids
      */
@@ -33,6 +36,8 @@ final class FakeReviewEligibilityQuery implements ReviewEligibilityQueryInterfac
 
     public function check(int $buyerId, int $productId): ReviewEligibilityResult
     {
+        $this->checks++;
+
         return in_array($productId, $this->entitled[$buyerId] ?? [], true)
             ? ReviewEligibilityResult::eligible(900 + $buyerId)
             : ReviewEligibilityResult::noActiveEntitlement();

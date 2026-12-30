@@ -12,6 +12,7 @@ use Common\Pagination\PageRequest;
 use DateTimeImmutable;
 use Modules\Admin\Application\Contracts\AuditLogQueryInterface;
 use Modules\Admin\Config\AdminRules;
+use Modules\Admin\Application\Contracts\UsersMonitorQueryInterface;
 use Modules\Analytics\Application\Contracts\AnalyticsDashboardQueryInterface;
 use Modules\Catalog\Application\Contracts\ModerationQueueQueryInterface;
 use Modules\Finance\Application\Contracts\FinanceOverviewQueryInterface;
@@ -86,6 +87,7 @@ final class DashboardController extends Controller
             \Modules\Payment\Config\Services::paymentAdminQuery(),
             \Modules\Catalog\Config\Services::moderationQueueQuery(),
             \Modules\Admin\Config\Services::auditLogQuery(),
+            \Modules\Admin\Config\Services::usersMonitorQuery(),
         );
 
         return view('admin/admin/dashboard', [
@@ -112,6 +114,7 @@ final class DashboardController extends Controller
         PaymentAdminQueryInterface $payments,
         ModerationQueueQueryInterface $moderation,
         AuditLogQueryInterface $audit,
+        UsersMonitorQueryInterface $users,
     ): array {
         $tiles = [];
 
@@ -152,6 +155,21 @@ final class DashboardController extends Controller
             $tiles['payments'] = [
                 'total'  => $paymentsPage->total,
                 'recent' => count($paymentsPage->items),
+            ];
+        }
+
+        if ($authorizer->can(Permissions::ADMIN_USERS_MANAGE)) {
+            // PM-RIDER-01 (PM-AUD-05 §5.7, 2026-12-30): the users monitor
+            // tile — a holder of ONLY admin.users.manage previously saw an
+            // EMPTY dashboard (the permission was listed in
+            // TILE_PERMISSIONS but no tile was ever assembled for it). The
+            // read is the existing monitor query (id/email/active/created_at
+            // only — no hashes, no tokens, no IPs).
+            $usersPage = $users->list($small);
+
+            $tiles['users'] = [
+                'total'  => $usersPage->total,
+                'recent' => count($usersPage->items),
             ];
         }
 

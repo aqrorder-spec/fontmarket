@@ -28,11 +28,10 @@ use Modules\Admin\Domain\Entities\AuditLogEntry;
  * would desynchronize the audit trail from the business write it guards
  * (invariant 15 analogue; DatabaseOutbox precedent).
  *
- * KERNEL WIRING NOTE: `service('auditWriter')` still resolves
- * NullAuditWriter until app/Config/Services::auditWriter() is rewired by
- * the kernel owner (main agent) to Modules\Admin\Config\Services::auditWriter()
- * — the module's own Config\Services registers the factory; it must NOT
- * edit the kernel file (mirror of the DatabaseOutbox outbox() note).
+ * KERNEL WIRING — COMPLETED (PM-RIDER-01 §1.6e): app/Config/Services::
+ * auditWriter() resolves this writer through the module registrar
+ * (class_exists-guarded); the stale "still resolves NullAuditWriter"
+ * note described a pre-landing state and is retired.
  *
  * @covers ADM (audit writer)
  */

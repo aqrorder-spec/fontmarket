@@ -17,21 +17,15 @@ use Throwable;
  * It must NOT edit kernel files.
  *
  * ################################################################################
- * KERNEL WIRING STEP (for the MAIN AGENT, post-wave — recorded here because
- * this module must not touch app/Config itself):
+ * KERNEL WIRING — COMPLETED (recorded by PM-RIDER-01 §1.6e, 2026-12-30):
+ * the step below landed long ago and the stale instruction is retired.
  *
- *   app/Config/Services::outbox() still returns `new \Common\Outbox\NullOutbox()`.
- *   Rewire its non-shared branch to:
- *
- *       return \Modules\Notification\Config\Services::databaseOutbox();
- *
- *   so `service('outbox')` (the shared instance) resolves the REAL
- *   outbox_events implementation (Infrastructure\Outbox\DatabaseOutbox)
- *   instead of the drop-on-purpose NullOutbox fallback (ADR-0011).
- *
- *   The same aggregator step should include this module's routes file
- *   (modules/Notification/Config/Routes.php) in app/Config/Routes.php — the
- *   same explicit-wiring pattern every other module's route file uses.
+ *   app/Config/Services::outbox() resolves the REAL implementation
+ *   (\Modules\Notification\Config\Services::databaseOutbox(), guarded by
+ *   class_exists) with NullOutbox applying only when the module tree is
+ *   absent; app/Config/Routes.php includes this module's routes file with
+ *   every other module's. This module still never edits kernel files
+ *   (ADR-0012) — the kernel owner did the wiring.
  * ################################################################################
  *
  * Domain-event subscriptions (PRD §8.3/§8.4 — notification delivery flow):

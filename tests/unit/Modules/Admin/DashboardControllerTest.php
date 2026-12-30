@@ -15,6 +15,7 @@ use Tests\Support\Admin\FakeFinanceOverview;
 use Tests\Support\Admin\FakeModerationQueue;
 use Tests\Support\Admin\FakeOrderQuery;
 use Tests\Support\Admin\FakePaymentAdminQuery;
+use Tests\Support\Admin\FakeUsersMonitorQuery;
 use Tests\Support\Admin\FixedClock;
 use Tests\Support\Admin\InMemoryAuditLogRepository;
 use Tests\Support\TestCase;
@@ -86,6 +87,7 @@ final class DashboardControllerTest extends TestCase
             new FakePaymentAdminQuery(),
             new FakeModerationQueue(),
             new AuditLogQuery($this->auditStore, $this->clock),
+            new FakeUsersMonitorQuery(),
         );
     }
 
@@ -95,14 +97,30 @@ final class DashboardControllerTest extends TestCase
             Permissions::FINANCE_LEDGER_READ,
             Permissions::ANALYTICS_READ,
             Permissions::ORDERS_ANY_READ,
+            Permissions::ADMIN_USERS_MANAGE,
             Permissions::ADMIN_AUDIT_READ,
         ]);
 
         self::assertSame(
-            ['finance', 'analytics', 'orders', 'payments', 'moderation', 'audit'],
+            ['finance', 'analytics', 'orders', 'payments', 'users', 'moderation', 'audit'],
             array_keys($tiles),
-            'Tile presence and ordering follow the capability checks.',
+            'Tile presence and ordering follow the capability checks (the users tile added by PM-RIDER-01 §5.7).',
         );
+    }
+
+    /**
+     * PM-RIDER-01 (PM-AUD-05 §5.7): the empty-dashboard gap — a holder of
+     * ONLY admin.users.manage previously passed the umbrella gate (the
+     * permission is listed in TILE_PERMISSIONS) yet saw ZERO tiles. The
+     * users tile assembles for exactly that holder now.
+     */
+    public function testUsersManageOnlyActorSeesExactlyTheUsersTile(): void
+    {
+        $tiles = $this->tiles([Permissions::ADMIN_USERS_MANAGE]);
+
+        self::assertSame(['users'], array_keys($tiles), 'A users.manage-only holder gets the users monitor tile, never an empty dashboard.');
+        self::assertSame(7, $tiles['users']['total']);
+        self::assertSame(5, $tiles['users']['recent'], 'The recent count is the small page (perPage 5) slice.');
     }
 
     public function testBuyerSeesNoTiles(): void

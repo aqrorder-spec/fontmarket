@@ -115,6 +115,18 @@ declare(strict_types=1);
     </p>
 <?php endif ?>
 
+<?php if (isset($tiles['users'])): ?>
+    <h2>Users</h2>
+
+    <p>
+        <?= esc(sprintf(
+            '%s accounts total; %s on the latest monitor page (the full monitor is one click away in the navigation above).',
+            number_format((int) $tiles['users']['total']),
+            number_format((int) $tiles['users']['recent']),
+        )) ?>
+    </p>
+<?php endif ?>
+
 <?php if (isset($tiles['moderation'])): ?>
     <h2>Moderation queue</h2>
 

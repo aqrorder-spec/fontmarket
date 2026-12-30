@@ -46,7 +46,22 @@ final class DatabaseProvider
     {
         $db = $this->connection();
 
+        $depthBefore = $db->transDepth;
+
         $db->transBegin();
+
+        // PM-RIDER-01 (PM-AUD-05 §2.4, the AtomicTransaction P1-RF-01
+        // discipline): only the boundary that OPENS the physical
+        // transaction may clear the strict-mode poison — CI4's
+        // handleTransStatus() flips transStatus on ANY failed statement
+        // and nothing else resets it, so a same-process bounded retry
+        // (an outbox-redelivery loop) would inherit the stale false flag
+        // and fail spuriously forever. A NESTED no-op BEGIN must NOT
+        // reset — it would wipe the OUTER boundary's already-flagged
+        // silent failure mid-flight (the S3 masking regression).
+        if ($depthBefore === 0) {
+            $db->resetTransStatus();
+        }
 
         try {
             $result = $action();

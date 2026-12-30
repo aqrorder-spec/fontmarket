@@ -128,6 +128,16 @@ final class ProductionPostureGuard
             );
         }
 
+        // PM-RIDER-01 (PM-AUD-05 PM5-CRE-04d, 2026-12-30): payout data at
+        // rest depends on the encryption key; an empty `encryption.key` under
+        // production surfaces only at the FIRST payout save (a fail-closed
+        // 500) — the guard surfaces it at BOOT instead (the ACK-able
+        // deferral family: the owner acknowledges payouts stay fail-closed
+        // until the key is set).
+        if ($this->encryptionKeyEmpty()) {
+            $violations[] = 'encryption.key is empty — creator payout data at rest cannot be encrypted and the first payout save fails closed (CRT-005); set the key before serving production traffic';
+        }
+
         if ($violations === []) {
             return [];
         }
@@ -191,6 +201,21 @@ final class ProductionPostureGuard
                 $provider,
             ),
         ];
+    }
+
+    /**
+     * PM5-CRE-04d: raw (pre-framework-safe) encryption key resolution —
+     * empty/missing means the payout ciphertext key is unset. Mirrors
+     * acknowledged()'s resolution order on purpose (the guard also runs
+     * from the spark entry before the framework's common functions load).
+     *
+     * @return bool true when the key is absent or empty
+     */
+    private function encryptionKeyEmpty(): bool
+    {
+        $key = $_ENV['encryption.key'] ?? $_SERVER['encryption.key'] ?? getenv('encryption.key');
+
+        return $key === false || $key === null || $key === '';
     }
 
     private function acknowledged(): bool

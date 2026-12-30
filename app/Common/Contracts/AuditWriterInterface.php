@@ -9,7 +9,11 @@ namespace Common\Contracts;
  *
  * The Admin module owns the `audit_logs` table and implements this
  * interface; every other module writes audit rows ONLY through it.
- * `Common\Audit\NullAuditWriter` is bound until the Admin module lands.
+ * The kernel binding (app/Config/Services::auditWriter()) resolves the
+ * REAL Admin-module writer (Modules\Admin\...\DatabaseAuditWriter) with
+ * the NullAuditWriter fallback applying only when the module tree is
+ * absent (docblock corrected by PM-RIDER-01 §1.6e — the old "is bound
+ * until the Admin module lands" wording described a pre-landing state).
  */
 interface AuditWriterInterface
 {

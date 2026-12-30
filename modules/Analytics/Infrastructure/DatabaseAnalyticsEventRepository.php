@@ -35,8 +35,24 @@ final class DatabaseAnalyticsEventRepository implements AnalyticsEventRepository
 
     public function insert(AnalyticsEvent $event): int
     {
+        // PM-RIDER-01 (PM-AUD-04 PM4-ANA-03, 2026-12-30): a json_encode
+        // failure on the fact's payload no longer DROPS SILENTLY to '{}'
+        // — the drop stays (the analytics sink must never break a business
+        // flow), but it is logged so the lost context is observable.
         try {
-            db()->table(self::TABLE)->insert($event->toArray());
+            $row = $event->toArray();
+
+            if ($event->payload !== [] && ($row['payload'] ?? null) === '{}') {
+                // A non-empty payload that encoded to the literal '{}' is
+                // the entity's documented json_encode-failure fallback.
+                log_message(
+                    'warning',
+                    '[analytics] fact {name}: payload context dropped — json_encode failed (invalid UTF-8?); the row stores the empty object',
+                    ['name' => $event->eventName],
+                );
+            }
+
+            db()->table(self::TABLE)->insert($row);
         } catch (DatabaseException $failure) {
             // PM4-ANA-01 (PM-AUD-04): the THROWN shape. The outbox delivers at
             // least once, so a redelivered fact arrives with an event_id the

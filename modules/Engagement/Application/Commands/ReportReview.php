@@ -55,6 +55,14 @@ final class ReportReview
             throw AuthorizationDeniedException::forResource($actor);
         }
 
+        // PM-RIDER-01 (PM-AUD-04 PM4-ENG-02): the entity floor runs FIRST —
+        // reason/details shape is validated before ANY read (an invalid
+        // reason no longer costs the review lookup and no longer answers
+        // ReviewNotFound for a review the reporter cannot see; the bounds
+        // are unchanged).
+        // (3) Reason normalization + validation live in the entity.
+        $report = ReviewReport::file($reviewId, (int) $actor->userId, $reason, $details);
+
         // (1) Review exists and is reportable (publicly visible).
         $review = $this->reviews->find($reviewId);
 
@@ -62,13 +70,16 @@ final class ReportReview
             throw ReviewNotFound::forId($reviewId);
         }
 
-        // (4) Duplicate active-report policy (advisory; UNIQUE is the floor).
+        // (4) Duplicate-report policy (advisory; the UNIQUE constraint is
+        // the floor). PM-RIDER-01 (PM-AUD-04 ENG-04, comment/code drift
+        // corrected): findByReviewReporter carries NO status filter — a
+        // DISMISSED report blocks re-reporting the same review; whether a
+        // dismissed report should block stays the owner's ADR-0026 §6
+        // reading (recorded OPEN, never decided here — the code's
+        // behavior is what the comment now says).
         if ($this->reports->findByReviewReporter($reviewId, (int) $actor->userId) !== null) {
             throw DuplicateReviewReport::forReporter((int) $actor->userId, $reviewId);
         }
-
-        // (3) Reason normalization + validation live in the entity.
-        $report = ReviewReport::file($reviewId, (int) $actor->userId, $reason, $details);
 
         $db = db_connect();
         $db->transBegin();

@@ -186,6 +186,37 @@ final class AnalyticsRepositoryTest extends TestCase
         );
     }
 
+    /**
+     * PM-RIDER-01 (PM-AUD-04 PM4-ANA-03, 2026-12-30): a payload whose
+     * json_encode FAILS (invalid UTF-8) still lands as a row — the
+     * analytics sink must never break a business flow — but the dropped
+     * context is now LOGGED (before the fix it vanished silently as '{}' —
+     * the audit's exact words: "the fact's context is dropped without a
+     * log line").
+     */
+    public function testAnUndecodablePayloadLandsWithTheEmptyObjectAndIsLogged(): void
+    {
+        $repository = DatabaseProvider::analyticsEventRepository();
+
+        $id = $repository->insert(new AnalyticsEvent(
+            null,
+            'catalog.product_viewed',
+            'Test',
+            new DateTimeImmutable('2026-12-18 10:00:00'),
+            42,
+            'req_ana03',
+            ['order_id' => 1, 'tainted' => "\xC3\x28"], // invalid UTF-8 byte sequence
+            new DateTimeImmutable('2026-12-18 10:00:00'),
+        ));
+
+        self::assertNotSame(0, $id, 'The row lands — the sink never breaks a business flow.');
+
+        $row = db()->table('analytics_events')->select('payload')->where('id', $id)->get()->getRowArray();
+
+        self::assertSame('{}', $row['payload'], 'The undecodable context is stored as the empty object (the entity fallback).');
+        self::assertLogContains('warning', '[analytics] fact catalog.product_viewed: payload context dropped', 'PM4-ANA-03: the drop is observable, never silent.');
+    }
+
     private function insertEvent(AnalyticsEventRepositoryInterface $repository, string $name, string $occurredAt, ?int $actorId): int
     {
         $at = new DateTimeImmutable($occurredAt);

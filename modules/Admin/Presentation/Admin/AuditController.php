@@ -85,7 +85,15 @@ final class AuditController extends Controller
         return $int > 0 ? $int : null;
     }
 
-    /** 'Y-m-d' date filter; null for empty/invalid input. */
+    /**
+     * 'Y-m-d' date filter; null for empty/invalid input.
+     *
+     * PM-RIDER-01 (PM-AUD-05 §5.7, 2026-12-30): ROLLED dates are invalid —
+     * `createFromFormat('Y-m-d', '2026-02-31')` happily normalizes to March
+     * 3rd and silently moved the operator's window; the round-trip check
+     * rejects any input that does not re-format to itself (the filter is
+     * then ignored, never silently reinterpreted).
+     */
     private static function dateFilter(mixed $value): ?DateTimeImmutable
     {
         if (! is_string($value) || $value === '') {
@@ -94,6 +102,10 @@ final class AuditController extends Controller
 
         $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
 
-        return $date === false ? null : $date;
+        if ($date === false) {
+            return null;
+        }
+
+        return $date->format('Y-m-d') === $value ? $date : null;
     }
 }

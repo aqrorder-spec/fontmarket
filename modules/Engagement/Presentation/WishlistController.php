@@ -87,6 +87,15 @@ final class WishlistController extends Controller
             return redirect()->to('/login');
         }
 
+        // PM-RIDER-01 (PM-AUD-04 PM4-ENG-02): the shape validates at the
+        // presentation edge FIRST (the entity bound mirrored, no second
+        // hand-copied policy).
+        if (! $this->validate([
+            'name' => 'required|max_length[' . EngagementRules::WISHLIST_NAME_MAX_LENGTH . ']',
+        ])) {
+            return $this->backWith(implode(' ', $this->validator->getErrors()));
+        }
+
         $name = trim((string) ($this->request->getPost('name') ?? ''));
 
         try {

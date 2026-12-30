@@ -26,15 +26,22 @@ final class RegisterController extends Controller
     /**
      * Explicit rule array (allowlist — PRD §14.1 L3).
      *
-     * Password floor is a conservative technical minimum (PRD is silent on
-     * the exact policy; Shield's strong-password rule applies in addition
-     * once the package is installed).
+     * Password floor is a conservative technical minimum (PRD is silent
+     * on the exact policy; the effective policy is exactly this rule set —
+     * min_length[10]; Shield's strong-password rule has ZERO callers here,
+     * PM-AUD-05 PM5-IDN-04 — the earlier "applies in addition" claim was
+     * false and is corrected by this batch).
+     *
+     * PM5-IDN-04: username bound to Shield's `users.username varchar(30)`
+     * (the vendor migration; LIVE DDL) — a 31..100-char username passed
+     * validation and died on MySQL strict mode inside the registration
+     * transaction; the bound is the column's.
      *
      * @var array<string, string>
      */
     private const RULES = [
         'email'            => 'required|valid_email|max_length[254]',
-        'username'         => 'required|min_length[3]|max_length[100]|alpha_dash',
+        'username'         => 'required|min_length[3]|max_length[30]|alpha_dash',
         'password'         => 'required|min_length[10]|max_length[255]',
         'password_confirm' => 'required|matches[password]',
     ];

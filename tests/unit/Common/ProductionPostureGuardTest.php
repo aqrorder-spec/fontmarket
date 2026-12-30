@@ -40,12 +40,22 @@ final class ProductionPostureGuardTest extends TestCase
 
         self::clearAckEnv();
         self::setProvider('paypal'); // isolate storage/scanner semantics (ADR-0027)
+
+        // PM-RIDER-01 (PM5-CRE-04d): stage a SET encryption key — the same
+        // isolation discipline for the new posture dimension (lanes that
+        // exercise the EMPTY-key arm unset it themselves).
+        putenv('encryption.key=pm7-rider-guard-lane-key');
+        $_ENV['encryption.key']    = 'pm7-rider-guard-lane-key';
+        $_SERVER['encryption.key'] = 'pm7-rider-guard-lane-key';
     }
 
     protected function tearDown(): void
     {
         self::clearAckEnv();
         self::clearProviderEnv();
+
+        putenv('encryption.key');
+        unset($_ENV['encryption.key'], $_SERVER['encryption.key']);
 
         // Restore the module's default bindings + clear shared instances.
         AssetServices::register();
@@ -82,14 +92,60 @@ final class ProductionPostureGuardTest extends TestCase
     {
         AssetServices::register();
 
+        // PM5-CRE-04d: unset the key so the lane observes the FULL deferral
+        // family (storage, scanner, encryption key).
+        putenv('encryption.key');
+        unset($_ENV['encryption.key'], $_SERVER['encryption.key']);
+
         putenv(ProductionPostureGuard::ACK_ENV . '=1');
         $_SERVER[ProductionPostureGuard::ACK_ENV] = '1';
 
         $violations = $this->guard->assert('production');
 
-        self::assertCount(2, $violations, 'Acknowledged deferral returns the violations for loud logging.');
+        self::assertCount(3, $violations, 'Acknowledged deferral returns the violations for loud logging (storage, scanner, and the PM5-CRE-04d encryption key).');
         self::assertStringContainsString('local filesystem', $violations[0]);
         self::assertStringContainsString('no-op engine', $violations[1]);
+        self::assertStringContainsString('encryption.key', $violations[2], 'The empty encryption key is a third ACK-able deferral (payout data at rest).');
+    }
+
+    /**
+     * PM-RIDER-01 (PM-AUD-05 PM5-CRE-04d): an EMPTY encryption key under
+     * production is a boot-time refusal — the payout ciphertext key must
+     * not surface for the first time at the first payout save (a
+     * fail-closed 500).
+     */
+    public function testProductionWithAnEmptyEncryptionKeyFailsClosed(): void
+    {
+        AssetServices::register(); // unsafe adapters (the family the lane isolates from)
+
+        putenv('encryption.key');
+        unset($_ENV['encryption.key'], $_SERVER['encryption.key']);
+
+        try {
+            $this->guard->assert('production');
+            self::fail('The guard must refuse to boot production with an empty encryption key.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('production posture gate (ERN-6)', $exception->getMessage());
+            self::assertStringContainsString('encryption.key is empty', $exception->getMessage());
+            self::assertStringContainsString('CRT-005', $exception->getMessage());
+        }
+    }
+
+    /**
+     * PM-RIDER-01 (PM5-CRE-04d) — the other arm: with the key SET and the
+     * adapters acknowledged-deferred, the deferral list carries exactly the
+     * TWO adapter violations (the key dimension stays clean).
+     */
+    public function testAcknowledgedDeferralWithTheKeySetListsOnlyTheAdapterViolations(): void
+    {
+        AssetServices::register();
+
+        putenv(ProductionPostureGuard::ACK_ENV . '=1');
+        $_SERVER[ProductionPostureGuard::ACK_ENV] = '1';
+
+        $violations = $this->guard->assert('production');
+
+        self::assertCount(2, $violations, 'A set encryption key keeps the deferral family to the two adapter violations.');
     }
 
     /**

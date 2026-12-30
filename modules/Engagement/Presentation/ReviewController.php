@@ -107,6 +107,18 @@ final class ReviewController extends Controller
             return redirect()->to('/login');
         }
 
+        // PM-RIDER-01 (PM-AUD-04 PM4-ENG-02): the shape validates at the
+        // presentation edge FIRST (mirroring the entity bounds from
+        // EngagementRules — no second hand-copied policy), so an invalid
+        // submission never reaches the command's queries.
+        if (! $this->validate([
+            'rating' => 'required|integer|in_list[' . implode(',', range(EngagementRules::RATING_MIN, EngagementRules::RATING_MAX)) . ']',
+            'title'  => 'permit_empty|max_length[' . EngagementRules::REVIEW_TITLE_MAX_LENGTH . ']',
+            'body'   => 'required|min_length[' . EngagementRules::REVIEW_BODY_MIN_LENGTH . ']|max_length[' . EngagementRules::REVIEW_BODY_MAX_LENGTH . ']',
+        ])) {
+            return $this->backWith($slug, implode(' ', $this->validator->getErrors()));
+        }
+
         $rating = (int) ($this->request->getPost('rating') ?? 0);
         $title  = trim((string) ($this->request->getPost('title') ?? ''));
         $body   = trim((string) ($this->request->getPost('body') ?? ''));
@@ -149,6 +161,15 @@ final class ReviewController extends Controller
 
         if ($actor === null) {
             return redirect()->to('/login');
+        }
+
+        // PM-RIDER-01 (PM4-ENG-02): shape-first at the presentation edge.
+        if (! $this->validate([
+            'rating' => 'required|integer|in_list[' . implode(',', range(EngagementRules::RATING_MIN, EngagementRules::RATING_MAX)) . ']',
+            'title'  => 'permit_empty|max_length[' . EngagementRules::REVIEW_TITLE_MAX_LENGTH . ']',
+            'body'   => 'required|min_length[' . EngagementRules::REVIEW_BODY_MIN_LENGTH . ']|max_length[' . EngagementRules::REVIEW_BODY_MAX_LENGTH . ']',
+        ])) {
+            return $this->backWithProduct($this->productOf($reviewId), implode(' ', $this->validator->getErrors()));
         }
 
         $rating = (int) ($this->request->getPost('rating') ?? 0);
@@ -213,6 +234,14 @@ final class ReviewController extends Controller
 
         if ($actor === null) {
             return redirect()->to('/login');
+        }
+
+        // PM-RIDER-01 (PM4-ENG-02): shape-first at the presentation edge.
+        if (! $this->validate([
+            'reason'  => 'required|max_length[' . EngagementRules::REPORT_REASON_MAX_LENGTH . ']',
+            'details' => 'permit_empty|max_length[' . EngagementRules::REPORT_DETAILS_MAX_LENGTH . ']',
+        ])) {
+            return $this->backWithProduct($this->productOf($reviewId), implode(' ', $this->validator->getErrors()));
         }
 
         $reason  = trim((string) ($this->request->getPost('reason') ?? ''));

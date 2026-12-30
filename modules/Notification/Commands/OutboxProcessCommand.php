@@ -52,14 +52,28 @@ final class OutboxProcessCommand extends BaseCommand
     ];
 
     /**
+     * PM-RIDER-01 (PM-AUD-05 §1.6d): the bounded limit resolution — a
+     * manual value is clamped to OUTBOX_BATCH_MAX; a zero/negative/absent
+     * value resolves the scheduled default (OUTBOX_BATCH). Public static
+     * so the bound is unit-pinable without booting the drain itself.
+     */
+    public static function boundedLimit(int $input): int
+    {
+        return $input > 0
+            ? min($input, NotificationRules::OUTBOX_BATCH_MAX)
+            : NotificationRules::OUTBOX_BATCH;
+    }
+
+    /**
      * @param array<string, mixed>|list<string> $params
      */
     public function run(array $params): void
     {
-        $limit = (int) ($params[0] ?? 0);
-
+        // PM-RIDER-01 (PM-AUD-05 §1.6d): the manual limit is bounded to
+        // OUTBOX_BATCH_MAX — the (int) cast previously accepted any value
+        // (999999999) with no bound; the default resolution stays.
         $published = NotificationServices::outboxProcessor()->process(
-            $limit > 0 ? $limit : NotificationRules::OUTBOX_BATCH,
+            self::boundedLimit((int) ($params[0] ?? 0)),
         );
 
         if ($published > 0) {

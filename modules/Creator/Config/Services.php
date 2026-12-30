@@ -19,6 +19,7 @@ use Modules\Creator\Infrastructure\IdentityCreatorGroupGranter;
 use Modules\Creator\Infrastructure\Repositories\CreatorApplicationRepository;
 use Modules\Creator\Infrastructure\Repositories\CreatorPayoutProfileRepository;
 use Modules\Creator\Infrastructure\Repositories\CreatorStoreRepository;
+use Modules\Creator\Infrastructure\ShieldCredentialVerifier;
 
 /**
  * Module service registry (BaseService-style, module-local).
@@ -188,6 +189,11 @@ final class Services
             return new SavePayoutProfile(
                 self::creatorPayoutProfileRepository(),
                 service('auditWriter'),
+                // PM-RIDER-01 (PM5-CRE-04c): the payout save re-authenticates
+                // through the Identity Shield seam (the password credential —
+                // the only implemented one; MFA stays owner-side OPEN, the
+                // port stays swappable).
+                new ShieldCredentialVerifier(),
             );
         });
     }

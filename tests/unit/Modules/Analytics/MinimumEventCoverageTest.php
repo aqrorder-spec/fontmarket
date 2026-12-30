@@ -23,7 +23,11 @@ use Tests\Support\TestCase;
  * style): the Analytics module's own files are EXCLUDED — a name that
  * only exists in Analytics rules/services is an UNWIRED name and fails
  * the gate. NameMapTest proves map reachability; THIS test proves the
- * emitting side exists.
+ * emitting side EXISTS IN SOURCE — it is NOT runtime emission evidence
+ * (PM-RIDER-01's correction of the gate's docblock overclaim, the
+ * PM4-COV-01 carried note): the runtime emission lanes beside it
+ * (AnalyticsWildcardWiringTest, the PM4-COV-01 emission lanes) carry
+ * the execution half.
  *
  * @covers ANA-001 ANA-002
  */

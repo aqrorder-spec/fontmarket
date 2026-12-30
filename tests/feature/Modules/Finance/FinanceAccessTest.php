@@ -140,6 +140,14 @@ final class FinanceAccessTest extends TestCase
      * Stage a real Shield principal in the given group (the
      * ReviewSubmitOwnTest stageUser + loginShieldUserById idiom).
      */
+    /** @param array<string, string> $params */
+    private function withCsrf(array $params): array
+    {
+        $params[csrf_token()] = csrf_hash();
+
+        return $params;
+    }
+
     private function stageShieldUser(string $group): \CodeIgniter\Shield\Entities\User
     {
         helper('auth');
@@ -164,6 +172,31 @@ final class FinanceAccessTest extends TestCase
     // ----------------------------------------------------------------
     // IDOR negative (creator B must never see creator A's statements)
     // ----------------------------------------------------------------
+
+    /**
+     * PM-RIDER-01 (PM-AUD-06 §2.4d): the payout form's currency allowlist
+     * DERIVES from the closed marketplace list (SupportedCurrencies::ALL —
+     * the same authority the command's assertSupported enforces) instead
+     * of the hand-copied ['USD'] that had drifted against ALL =
+     * ['IDR','USD'] — IDR passes the form's validation now (it always
+     * passed the command's).
+     */
+    public function testThePayoutFormAcceptsEveryCurrencyTheClosedAllowlistCarries(): void
+    {
+        $this->loginShieldUser($this->stageShieldUser('creator'));
+
+        $result = $this->post('creator/sales/payouts', $this->withCsrf([
+            'amount'   => '25',
+            'currency' => 'IDR',
+            'reason'   => 'derived allowlist lane',
+        ]));
+
+        $result->assertStatus(302);
+
+        $errors = session()->getFlashdata('errors') ?? [];
+
+        self::assertArrayNotHasKey('currency', $errors, 'PM6-2.4d: IDR is a supported payout currency at the form — the derivation tracks the closed allowlist.');
+    }
 
     public function testForeignCreatorSeesNoStatementsForAnotherCreator(): void
     {

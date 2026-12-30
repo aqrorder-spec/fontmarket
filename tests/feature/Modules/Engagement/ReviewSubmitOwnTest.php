@@ -85,6 +85,27 @@ final class ReviewSubmitOwnTest extends TestCase
         $public->assertSee('No reviews yet.');
     }
 
+    /**
+     * PM-RIDER-01 (PM-AUD-04 PM4-ENG-02): an invalid rating is refused by
+     * the CONTROLLER validation set (rating 1..5, title 120, body 10..4000)
+     * — the redirect lands with form errors and no review row; the
+     * eligibility read is never spent on malformed input.
+     */
+    public function testAnInvalidRatingIsRefusedByControllerValidation(): void
+    {
+        [$buyerId, $productId, $slug] = $this->entitledBuyer('eng-feat-submit-invalid');
+        $this->loginShieldUserById($buyerId);
+
+        $result = $this->post("catalog/products/{$slug}/reviews", $this->withCsrf([
+            'rating' => 0,
+            'title'  => 'Invalid shape',
+            'body'   => 'This submission never reaches the command layer.',
+        ]));
+
+        $result->assertRedirect();
+        self::assertSame(0, db()->table('reviews')->where('buyer_id', $buyerId)->where('product_id', $productId)->countAllResults(), 'PM4-ENG-02: malformed input writes no row.');
+    }
+
     public function testUnentitledBuyerIsRefusedWithASafeMessage(): void
     {
         $productId = EngagementTestDatabase::publishedProduct('eng-feat-submit-unentitled');

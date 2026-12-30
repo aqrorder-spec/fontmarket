@@ -52,7 +52,7 @@ final class CreatorStoreIdorTest extends TestCase
         // Real encryption seam is not needed to prove IDOR; repository works
         // against the staged table with lazy encrypter resolution deferred
         // until an actual save, which the payout-denial test never reaches.
-        $this->savePayout = new SavePayoutProfile(new CreatorPayoutProfileRepository(), new SpyAuditWriter());
+        $this->savePayout = new SavePayoutProfile(new CreatorPayoutProfileRepository(), new SpyAuditWriter(), new \Tests\Support\Creator\FixedCredentialVerifier(true));
     }
 
     public function testCrossCreatorStoreMutationIsDenied(): void
@@ -155,6 +155,7 @@ final class CreatorStoreIdorTest extends TestCase
             'bank',
             'Not My Name',
             '0000000',
+            'irrelevant-under-refusal',
         );
     }
 

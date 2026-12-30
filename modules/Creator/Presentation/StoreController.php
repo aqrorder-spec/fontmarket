@@ -58,7 +58,10 @@ final class StoreController extends Controller
             'slug'         => ['required', 'max_length[120]', 'regex_match[/^[a-z0-9]+(?:-[a-z0-9]+)*$/]'],
             'display_name' => ['required', 'max_length[120]'],
             'tagline'      => ['permit_empty', 'max_length[160]'],
-            'bio'          => ['permit_empty'],
+            // PM-RIDER-01 (§3.4): bio gains the length bound (the module's
+            // own motivation precedent, max_length[2000]; the column is TEXT
+            // so the DB never truncated — the form was the only guard).
+            'bio'          => ['permit_empty', 'max_length[2000]'],
         ];
 
         if (! $this->validate($rules)) {

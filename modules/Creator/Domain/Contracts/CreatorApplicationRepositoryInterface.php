@@ -28,13 +28,14 @@ interface CreatorApplicationRepositoryInterface
      * `WHERE status = expected` and succeeds only while the row still
      * holds it (compare-and-set; zero affected rows -> false, the
      * application raced past the expected state and the caller surfaces
-     * the typed transition failure). Null keeps the legacy unconditional
-     * write (no caller uses it after wave 3; the parameter exists to keep
-     * the seam explicit).
+     * the typed transition failure). PM-RIDER-01 (§3.4 dead-code rider,
+     * 2026-12-30): the legacy unconditional arm (null expected status —
+     * zero callers after wave 3) is DELETED; the expected state is the
+     * contract, always.
      *
      * @return bool true when the row moved under this call's expected state
      */
-    public function update(CreatorApplication $application, ?string $expectedStatus = null): bool;
+    public function update(CreatorApplication $application, string $expectedStatus): bool;
 
     /**
      * Application-row serialization point (audit CRT-001, wave 3): re-read
