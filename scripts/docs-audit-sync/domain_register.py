@@ -3,7 +3,9 @@
 Work order "28-Domain Completion, Commerce E2E, and Demo/Live-Site" (Task 0.2):
 exactly 28 unique target-domain rows; valid status enums; a real ``module_root``
 directory; an explicit decision (or the recorded ABSENCE of one) behind every
-deferral; no ``COMPLETE`` status unsupported by evidence. The register is also
+deferral; no ``COMPLETE`` status unsupported by evidence; every row cites the
+versioned architecture SSOT (``docs/architecture/…28_modules.md``) — the WO's
+"identified and versioned" criterion, made mechanical. The register is also
 cross-checked against the synchronizer's own machine registry
 (``.github/audit/module-registry.json``) so the denominator has ONE source: the
 ids, names and roots must agree row for row.
@@ -39,6 +41,7 @@ DEFERRED = {"POST_MVP", "OUT_OF_SCOPE_APPROVED"}
 DECISION_CITE = re.compile(r"PRD|ADR-\d+|DEC-\d+")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 REGISTRY = ".github/audit/module-registry.json"
+SSOT = "docs/architecture/global_architecture_production_readiness_source_of_truth_28_modules.md"
 DOMAIN_COUNT = 28
 
 
@@ -61,6 +64,12 @@ def validate(register_path, repo_root):
     for r in rows:
         if not re.fullmatch(r"D\d{2}", r["domain_id"]):
             errors.append(f"{r['domain_id']!r}: domain_id must match D<two digits>")
+
+    if not os.path.isfile(os.path.join(repo_root, SSOT)):
+        errors.append(f"the architecture SSOT is not versioned in the repo: {SSOT}")
+    for r in rows:
+        if SSOT not in r["architecture_source"]:
+            errors.append(f"{r['domain_id']}: architecture_source must cite the versioned SSOT ({SSOT})")
 
     registry_path = os.path.join(repo_root, REGISTRY)
     if os.path.isfile(registry_path):

@@ -102,6 +102,9 @@ class Mutations(unittest.TestCase):
     def test_an_evidenced_row_needs_an_exact_sha(self):
         self.assertViolation(lambda rows: one(rows, evidence_sha="latest"), "requires an exact evidence_sha")
 
+    def test_a_row_not_citing_the_versioned_ssot_is_rejected(self):
+        self.assertViolation(lambda rows: one(rows, architecture_source="somewhere else"), "must cite the versioned SSOT")
+
     def test_a_duplicate_id_is_rejected(self):
         def dup(rows):
             out = [dict(r) for r in rows]
