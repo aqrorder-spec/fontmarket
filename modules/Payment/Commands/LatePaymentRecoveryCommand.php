@@ -18,7 +18,7 @@ use Modules\Payment\Config\Services as PaymentServices;
  *                                               (identity, order, attempt,
  *                                               amounts, provider txn,
  *                                               detected_at);
- *   spark payment:late-recovery <id> --note "..." [--by <adminUserId>]
+ *   spark payment:late-recovery <id> --note "..." --by <adminUserId>
  *                                            — resolve the case with the
  *                                              operator disposition (the
  *                                              refund/void/manual-review
@@ -95,12 +95,30 @@ final class LatePaymentRecoveryCommand extends BaseCommand
 
         if ($note === '') {
             CLI::error('A resolution --note is required (the operator disposition is the audit record).');
-            CLI::write('usage: spark payment:late-recovery <id> --note "..." [--by <adminUserId>]', 'dark_gray');
+            CLI::write('usage: spark payment:late-recovery <id> --note "..." --by <adminUserId>', 'dark_gray');
 
             return 1;
         }
 
-        $resolved = PaymentServices::resolveLateRecovery()->resolve($recoveryId, $note, $by);
+        // PM6-REM-01 (PM-AUD-06 PM6-PAY-01): the resolution is a GATED
+        // operator decision — the --by principal must hold
+        // finance.refunds.process (the use case resolves it against the
+        // real RBAC directory and refuses unknown/unprivileged operators
+        // fail-closed with an audited refusal row).
+        if ($by <= 0) {
+            CLI::error('An operator --by <adminUserId> is required (the resolution is a gated operator decision — finance.refunds.process).');
+            CLI::write('usage: spark payment:late-recovery <id> --note "..." --by <adminUserId>', 'dark_gray');
+
+            return 1;
+        }
+
+        try {
+            $resolved = PaymentServices::resolveLateRecovery()->resolve($recoveryId, $note, $by);
+        } catch (\RuntimeException $refused) {
+            CLI::error($refused->getMessage());
+
+            return 1;
+        }
 
         if (! $resolved) {
             CLI::write(sprintf('payment:late-recovery — case #%d was already resolved (or does not exist); no change.', $recoveryId), 'yellow');

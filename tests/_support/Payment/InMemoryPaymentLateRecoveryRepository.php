@@ -89,8 +89,14 @@ final class InMemoryPaymentLateRecoveryRepository implements PaymentLateRecovery
             return false;
         }
 
-        $this->rows[$recoveryId] = PaymentLateRecovery::fromRow(
-            $case->toInsertRow() + [
+        // PM6-REM-01 (PM-AUD-06 PM6-QA-01): array_replace, NOT the array
+        // union — `toInsertRow() + [overrides]` kept the LEFT side's
+        // status/resolved_* keys on every collision, so the double
+        // answered true while the stored row stayed open (a lying
+        // fixture, invisible until a lane re-read the stored state).
+        $this->rows[$recoveryId] = PaymentLateRecovery::fromRow(array_replace(
+            $case->toInsertRow(),
+            [
                 'id'              => $recoveryId,
                 'status'          => PaymentLateRecovery::STATUS_RESOLVED,
                 'resolution_note' => $resolutionNote,
@@ -100,7 +106,7 @@ final class InMemoryPaymentLateRecoveryRepository implements PaymentLateRecovery
                 'updated_at'      => '2026-12-18 12:00:00',
                 'detected_at'     => $case->detectedAt,
             ],
-        );
+        ));
 
         return true;
     }

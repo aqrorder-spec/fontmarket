@@ -11,7 +11,15 @@ use Modules\Payment\Config\Services as PaymentServices;
 
 /**
  * Same-operation refund retry command (P1-RF-02 follow-up — retry &
- * recovery; WP-8): `spark payment:retry-refund <refundRef>`.
+ * recovery; WP-8): `spark payment:retry-refund <refundRef> --by
+ * <operatorUserId>`.
+ *
+ * PM6-REM-01 (PM-AUD-06 PM6-PAY-02): the interactive retry is a GATED
+ * operator surface — the --by principal must hold finance.refunds.process
+ * (the use case resolves it against the real RBAC directory and refuses
+ * unknown/unprivileged operators fail-closed with an audited refusal row).
+ * The system arm (the scheduled/internal recovery lanes) invokes the use
+ * case without an operator — never through this CLI.
  *
  * Retries the EXISTING operation only — the persisted reservation, the
  * exact provider capture/amount/currency/custom_id, and the
@@ -39,7 +47,7 @@ final class RetryRefundCommand extends BaseCommand
 
     /** @var list<string> */
     protected $usage = [
-        'spark payment:retry-refund <refundRef>',
+        'spark payment:retry-refund <refundRef> --by <operatorUserId>',
     ];
 
     /**
@@ -51,13 +59,29 @@ final class RetryRefundCommand extends BaseCommand
 
         if ($refundRef === '') {
             CLI::error('A refundRef positional argument is required.');
-            CLI::write('usage: spark payment:retry-refund <refundRef>', 'dark_gray');
+            CLI::write('usage: spark payment:retry-refund <refundRef> --by <operatorUserId>', 'dark_gray');
+
+            return 1;
+        }
+
+        // PM6-REM-01 (PM-AUD-06 PM6-PAY-02): the interactive retry is a
+        // gated operator surface — --by is required (positive); the use
+        // case resolves it against the real RBAC directory.
+        $operatorId = (int) (CLI::getOption('by') ?? 0);
+
+        if ($operatorId <= 0) {
+            CLI::error('An operator --by <operatorUserId> is required (the retry is a gated operator surface — finance.refunds.process).');
+            CLI::write('usage: spark payment:retry-refund <refundRef> --by <operatorUserId>', 'dark_gray');
 
             return 1;
         }
 
         try {
-            $outcome = PaymentServices::retryRefundOperation()->handle($refundRef);
+            $outcome = PaymentServices::retryRefundOperation()->handle($refundRef, $operatorId);
+        } catch (\RuntimeException $refused) {
+            CLI::error($refused->getMessage());
+
+            return 1;
         } catch (\Modules\Payment\Domain\Exceptions\GatewayUnavailable $unavailable) {
             CLI::write(sprintf(
                 'payment:retry-refund %s — UNAVAILABLE (the reservation stays open, never rejected): %s',

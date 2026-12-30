@@ -163,6 +163,12 @@ final class FinanceController extends Controller
 
         try {
             FinanceServices::processPayout()->handle($actor, $payoutRequestId, $providerRef);
+        } catch (AuthorizationDeniedException) {
+            // PM6-REM-01 (PM-AUD-06 PM6-PAY-03): the denial renders its own
+            // message (the approve() sibling's arm) — never the generic
+            // "try again shortly" error. The gate itself is the command's
+            // (PM5-REM-02); this is the denial UX only.
+            return $this->renderDeniedRedirect('You do not have permission to process payouts.');
         } catch (PayoutRequestNotFound $exception) {
             return $this->redirectError($exception->getMessage());
         } catch (\Common\State\InvalidTransitionException $exception) {

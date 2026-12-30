@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\Payment\Application\Commands;
 
+use Common\Authorization\ActorContextFactory;
+use Common\Authorization\Authorizer;
+use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Identity\OpaqueId;
 use Common\Persistence\UniqueKeyViolation;
@@ -96,10 +99,51 @@ final class RetryRefundOperation
     }
 
     /**
+     * PM6-REM-01 (PM-AUD-06 PM6-PAY-02, 2026-12-30): the INTERACTIVE retry
+     * surface gains a gated operator — `--by <operatorUserId>` resolves
+     * against the real RBAC directory and must hold
+     * finance.refunds.process (the 'finance' group / the admin wildcard);
+     * an unknown or unprivileged operator is refused fail-closed with an
+     * AUDITED refusal row and zero movement. The DEFAULT operator id 0 is
+     * the explicit SYSTEM arm — the scheduled/internal recovery lanes
+     * (ProcessRefund, ReconcileRefunds, the settle_child workers) where
+     * no operator exists: the gate never applies there.
+     *
+     * @throws \RuntimeException an operator id that resolves to no
+     *                            authorized principal (the audited refusal)
      * @throws \Modules\Payment\Domain\Exceptions\GatewayUnavailable surfaced transport failure (reservation stays OPEN)
      */
-    public function handle(string $refundRef): RetryRefundOutcome
+    public function handle(string $refundRef, int $operatorId = 0): RetryRefundOutcome
     {
+        if ($operatorId !== 0) {
+            $operator = ActorContextFactory::forUserId($operatorId);
+
+            if ($operator === null || ! Authorizer::forActor($operator)->can(Permissions::FINANCE_REFUNDS_PROCESS)) {
+                log_message(
+                    'error',
+                    '[payment] refund retry REFUSED for "{ref}": operator #{id} is not an authorized principal (finance.refunds.process required).',
+                    ['ref' => $refundRef, 'id' => $operatorId],
+                );
+
+                $this->audit->record(
+                    'payment.retry_refund_refused_unauthorized',
+                    'user',
+                    $operatorId,
+                    [
+                        'refund_ref'          => $refundRef,
+                        'operator_id'         => $operatorId,
+                        'required_permission' => Permissions::FINANCE_REFUNDS_PROCESS,
+                        'correlation'         => 'payment.refund_retry',
+                    ],
+                );
+
+                throw new \RuntimeException(sprintf(
+                    'Operator #%d is not an authorized principal for refund retry (finance.refunds.process required — the finance group or the admin wildcard).',
+                    $operatorId,
+                ));
+            }
+        }
+
         $refundRef = trim($refundRef);
 
         if ($refundRef === '') {
