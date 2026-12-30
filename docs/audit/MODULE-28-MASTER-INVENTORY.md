@@ -420,3 +420,50 @@ The work order's §4 executed: one discovery report per no-root domain under [do
 **One normalization, recorded:** the discovery pass classified Marketing `POST_MVP` on the strength of PRD §4.2 + ADR-0019; the SSOT mandates the module. Two owner records conflict → `OWNER_DECISION_REQUIRED` with both citations (the register's rule), with a normalization note in the file and the pass's reasoning kept verbatim.
 
 **Acceptance (§4):** met — all ten reports exist and each concludes with a scope classification; no report with unresolved business policy marks implementation unblocked. **The owner-side gate this phase opens:** the horizon of all ten (SSOT "28 mandatory" vs the PRD) and 28 proposed decisions. **Next per the work order's §11/§17:** Phase 3 — the 18-root matrix + production-wiring proof with mutation acceptance, at one SHA; then Phase 4, the CommerceE2E golden path. No implementation of any missing domain starts before the owner's scope decisions.
+
+## 13. WO Phase 3 — the production-wiring proof + the 18-root matrix (append-only, 2026-12-30; tree at `6d73263`)
+
+The work order's §6.2: "for every cross-module event subscription … identify the production registration path … cold registry … real outbox row … real processor … assert the persisted effect … mutation acceptance." Executed on this box, **every mutation probe SOLO** (exactly one phpunit process — see the process lesson below), every restoration proven by git blob (`git hash-object` == `git rev-parse HEAD:<file>`).
+
+**The inventory of production subscriptions — six sites, five handlers:** Search `catalog.product_published` (`Search/Config/Services.php:89`) · Notification's loop over the eight MAP events (`Notification/Config/Services.php:125`) · Analytics `subscribeToAll` wildcard (`Analytics/Config/Services.php:97`) · Finance `order.paid` + `finance.refund_processed` (`Finance/Config/Services.php:170-171`) · License `order.paid` issuance (`License/Config/Services.php:128`). No other `->subscribe(`/`subscribeToAll(` call exists under `app/` or `modules/`.
+
+**The finding — License's `order.paid` subscription had NO lane (P1, PROVEN by mutation).** The owner asked the question directly ("apakah punya lane wiring lewat registry asli? Ini jalur penerbitan entitlement satu-satunya"). Reading: every issuance test (`IssueEntitlementsForOrderTest`, `IssueEntitlementsDuplicateTranslationTest`, `LicenseIssuanceConcurrencyTest`, `settle_child.php`) calls `issueEntitlements()->issue($orderId)` directly; the only test touching `LicenseServices::register()` is `CatalogQueryPinsTest` (for pricing). Execution: with the subscription REMOVED the full Tests suite answered **byte-identically** to the clean baseline — `2384 / 10499 / 66 skipped`, exit 0. Not one of 2,384 tests depended on the only path by which a buyer's paid order becomes an entitlement. Class: PM6-FIN-01 (the ledger's settlement wiring, PM-AUD-06 §2.3), on the LICENSE side of `order.paid`.
+
+| Subscription | Lane (real registry + real OutboxProcessor) | Mutation acceptance — re-proven at this head, each SOLO |
+|---|---|---|
+| Search `catalog.product_published` | **NEW** `tests/integration/Modules/Search/SearchProjectionWiringTest.php` — the adapter seam swapped for the recording `InMemorySearchAdapter` (the handler swallows Throwable and the real `refreshProjection()` is a documented no-op marker, so the adapter call is the only honest effect) | RED: `Failed asserting that two arrays are identical` (spy empty) → blob-restored → GREEN |
+| License `order.paid` | **NEW** `tests/integration/Modules/License/LicenseIssuanceWiringTest.php` — two items → two `entitlements` rows, two `license.entitlement_issued` audit rows, order `paid → fulfilled` | RED: `Failed asserting that 0 is identical to 2` → blob-restored → GREEN |
+| Analytics wildcard | `AnalyticsWildcardWiringTest.php` (PM4-REM-01) | RED `actual size 0 matches expected size 1` → blob-restored → GREEN (6) |
+| Finance `order.paid` | `SettlementWiringTest.php` (PM6-REM-01) | RED `actual size 0` → blob-restored → GREEN (6) |
+| Finance `finance.refund_processed` | `RefundAdjustmentWiringTest.php` (PM6-REM-01) | RED `actual size 0` → blob-restored → GREEN (8) |
+| Notification's 8 MAP events | `NotificationEmailWiringTest.php` (PM-RIDER-01) | RED `actual size 0` → blob-restored → GREEN (10) |
+
+**6 / 6 production subscriptions are laned and mutation-accepted at this head.** GREEN, observed locally first, SOLO: **Tests 2385 / 10504 with 66 env-skips · Security 278 / 881 · MysqlConcurrency 66 / 2786 on MySQL 8.4.10** (the MySQL run's first attempt answered 66 `Connection refused` errors — the local server had been shut down by a user signal at 14:14, two hours before and unrelated to this work; restarted with `mysql84-start`, data directory intact, 75 tables, 0 pending migrations, then green).
+
+**The 18-root matrix (§6.1), by scripted extraction at this SHA.** Test files = `*Test.php` under `tests/{unit,feature,integration}/Modules/<Root>/`; MySQL lanes = files under `tests/mysql-concurrency/` referencing the module's namespace; bare = files under `modules/<Root>/Application/` calling `transBegin()` (the sweep's 42 counts the whole module — see discrepancy 2).
+
+| Root | Test files | MySQL lanes | Migrations | Bare `transBegin()` | Deep audit | Registers |
+|---|---:|---:|---:|---:|---|---|
+| Identity | 9 | 3 | 3 | 0 | PM-AUD-05 | — |
+| Creator | 10 | 1 | 2 | 0 | PM-AUD-05 | — |
+| Catalog | 32 | 1 | 4 | **22** | PM-AUD-03 | — |
+| Asset | 46 | 0 | 5 | 2 | **no PM-AUD installment** (ASSET-S3 wave) | — |
+| Search | 9 | 1 | 0 | 0 | PM-AUD-03 | `catalog.product_published` |
+| Cart | 6 | 1 | 1 | 0 | PM-AUD-01 | — |
+| Checkout | 12 | 1 | 3 | 2 | PM-AUD-01 | — |
+| Order | 10 | 1 | 2 | 0 | PM-AUD-01 | — |
+| Payment | 29 | 1 | 7 | 2 | PM-AUD-06 | — |
+| License | 13 | 1 | 2 | 2 | PM-AUD-02 | `order.paid` |
+| Delivery | 10 | 1 | 2 | 0 | PM-AUD-02 | — |
+| Finance | 22 | 2 | 4 | 0 | PM-AUD-06 | `order.paid`, `finance.refund_processed` |
+| Notification | 14 | 3 | 1 | 0 | PM-AUD-05 | 8 MAP events |
+| Analytics | 16 | 2 | 2 | 0 | PM-AUD-04 | wildcard |
+| Promotion | 6 | 2 | 1 | 0 | PM-AUD-05 | — |
+| Admin | 7 | 1 | 1 | 0 | PM-AUD-05 | — |
+| Settings | 6 | 0 | 0 | 0 | PM-AUD-07 | — |
+| Engagement | 17 | 3 | 3 | **10** | PM-AUD-04 | — |
+| **Σ** | **274** | **25** | **43** | **40** | 17 roots in PM-AUD-01..07 | 6 sites |
+
+**Discrepancies the matrix makes visible (recorded, not resolved):** (1) Asset — 46 test files, the S3-M01..M15 closures, but NO per-module deep-audit installment and 0 MySQL lanes → it enters Phase 3's behavioural audit like every other root (PM-AUD-07's "LAST PRESENT row" claim superseded, §11). (2) The bare-commit class counts **40 files in 6 modules under `modules/<Root>/Application/`** (Catalog 22, Engagement 10, Asset/Checkout/License/Payment 2 each). The ledger sweep's `42 files in 8 modules` (§10.17) counted `modules/<M>/` whole — the extra two are `Identity/Infrastructure/DatabaseProvider.php` and `Order/Infrastructure/Repositories/DatabaseOrderRepository.php`. Both numbers are correct under their own definitions; NO code changed between them (`git log d7c0898..HEAD -- modules` is empty). The PM-RIDER-02 gate must state which path it scans — the sweep's whole-module count is the honest denominator. (3) Settings has 0 migrations and 0 MySQL lanes (the operating-mode control plane MOM-00..08 is the owner-side gap). (4) The MySQL-lane count is by namespace reference, not substring — the first extraction answered `Order = 19` on a substring match and was discarded.
+
+**Process lessons paid for today (recorded so they are not paid again):** the suite uses ONE hard-coded on-disk SQLite file (`app/Config/Database.php:74`, `WRITEPATH . 'test-db.sqlite'`, not `:memory:`) — two concurrent phpunit processes collide on it (`attempt to write a readonly database` × 814, `disk I/O error`) and produce noise indistinguishable from real failures. The first License probe was run while a verification agent ran lanes: **contaminated, discarded, re-run SOLO.** The agent, stopped mid-cycle, left `Analytics/Config/Services.php` mutated on disk after its process died — restored from HEAD and blob-verified. Three instrument errors of mine in one hour, each caught by cross-checking: `grep` with an unescaped `$` in double quotes answered 0 for present lines (use `grep -F`); `sha256sum` compared against a git blob id (compare `git hash-object` with `git rev-parse HEAD:<file>`); `pgrep -f phpunit` counted its own shell wrapper (iterate `/proc/*/exe`). **Next per the work order's §11/§17:** Phase 4 — the CommerceE2E golden path (`tests/commerce-e2e/`, its own suite + CI job), fakes only at external provider boundaries. Nothing of Phase 4 is executed by this section.
