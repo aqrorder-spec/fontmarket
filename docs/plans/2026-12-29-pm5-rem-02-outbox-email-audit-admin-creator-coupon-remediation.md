@@ -65,11 +65,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Produces: `NotificationAttemptRepositoryInterface::hasSent(int $outboxEventId): bool` (a `sent` row for that outbox row and channel `email`); `final class EmailTransportFailed extends RuntimeException { public static function forEvent(int $outboxEventId, Throwable $cause): self }` (message = the truncated transport message, `previous` = cause).
 - Consumes: nothing new.
 
-- [ ] **Step 1: Write the failing lanes** — `testARedeliveredRowWithASentAttemptSendsNothing` (a pre-seeded `sent` attempt for outbox id 5 → `handle()` → sender count 0, attempts count unchanged 1); `testATransportFailureRecordsTheAttemptAndThrowsTyped` (sender throws → one `failed` row, then `EmailTransportFailed` with the previous exception); `testATransportFailureRetriesWithBackoffThenSendsOnce` (processor + `InMemoryOutboxEventRepository`, sender fails once then succeeds → after two drains: attempts = 1 `failed` + 1 `sent`, row `processed`, second drain returns 1); `testAFinanceRefundAdjustmentIsBookedOnceAcrossAnEmailRetry` (a counting subscriber on `finance.refund_processed` standing in for Finance's idempotent arm → count 1 after the retry).
-- [ ] **Step 2: Run** `php vendor/bin/phpunit --filter 'DispatchEmailTest|OutboxRetryThroughEmailSubscriberTest'` → 4 failures, every other lane green.
-- [ ] **Step 3: Implement** — `hasSent` on the three repositories; `EmailTransportFailed::forEvent`; in `handle()` right after the replayed guard: `if ($this->attempts->hasSent($event->outboxEventId)) { log_message('info', …); return; }`; in the transport `catch`: `$this->record(… Failed …); throw EmailTransportFailed::forEvent($event->outboxEventId, $failure);`.
-- [ ] **Step 4: Run** the same filter → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): the email subscriber dedupes on a sent attempt and lets a transport failure reach the budget`.
+- [x] **Step 1: Write the failing lanes** — `testARedeliveredRowWithASentAttemptSendsNothing` (a pre-seeded `sent` attempt for outbox id 5 → `handle()` → sender count 0, attempts count unchanged 1); `testATransportFailureRecordsTheAttemptAndThrowsTyped` (sender throws → one `failed` row, then `EmailTransportFailed` with the previous exception); `testATransportFailureRetriesWithBackoffThenSendsOnce` (processor + `InMemoryOutboxEventRepository`, sender fails once then succeeds → after two drains: attempts = 1 `failed` + 1 `sent`, row `processed`, second drain returns 1); `testAFinanceRefundAdjustmentIsBookedOnceAcrossAnEmailRetry` (a counting subscriber on `finance.refund_processed` standing in for Finance's idempotent arm → count 1 after the retry).
+- [x] **Step 2: Run** `php vendor/bin/phpunit --filter 'DispatchEmailTest|OutboxRetryThroughEmailSubscriberTest'` → 4 failures, every other lane green.
+- [x] **Step 3: Implement** — `hasSent` on the three repositories; `EmailTransportFailed::forEvent`; in `handle()` right after the replayed guard: `if ($this->attempts->hasSent($event->outboxEventId)) { log_message('info', …); return; }`; in the transport `catch`: `$this->record(… Failed …); throw EmailTransportFailed::forEvent($event->outboxEventId, $failure);`.
+- [x] **Step 4: Run** the same filter → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): the email subscriber dedupes on a sent attempt and lets a transport failure reach the budget`.
 
 ### Task 2: NOT-02 (b) — the processor fences its terminal writes
 
@@ -84,11 +84,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Produces: `markProcessed(int $id, DateTimeImmutable $lease): bool`; `markFailed(int $id, int $attempts, string $lastError, DateTimeImmutable $lease): bool`; `reschedule(int $id, int $attempts, DateTimeImmutable $nextAttemptAt, string $lastError, DateTimeImmutable $lease): bool` — `true` iff a row moved under `WHERE id = ? AND status = 'processing' AND next_attempt_at = ?`; a missing row still throws `OutboxRowNotFound` (the explicit existence read stays).
 - Consumes: Task 1's rethrow (a throwing handler reaches `handleFailure`).
 
-- [ ] **Step 1: Write the failing lanes** — `testAStaleDrainsTerminalWritesAreFencedOut` (claim under L1 → clock past L1 → re-claim under L2 → `markProcessed($id, L1) === false`, row still `processing` under L2; `reschedule(…, L1) === false`); `testAMarkProcessedFailureAbortsTheDrainLoudly` (the fake throws on `markProcessed` → `process()` throws, `handleFailure` never ran — attempts unchanged); MySQL `testTwoDrainsOverOneSentRowSendOnce` (a staged `order.created` row, the real handler with a spy sender → two `process()` passes → sender 1, one `sent` attempt, `processed`); MySQL `testAStaleLeaseCannotResurrectAProcessedRow`.
-- [ ] **Step 2: Run** unit filter + `--testsuite MysqlConcurrency --filter OutboxRedeliveryMySqlTest` → 4 failures.
-- [ ] **Step 3: Implement** — the predicate in `mutate()`; `process()`: `try { dispatch } catch (Throwable $failure) { $this->handleFailure($id, …, $leaseUntil, $failure); continue; }` then `if (! $this->events->markProcessed($id, $leaseUntil)) { log_message('warning', '[outbox] row {id} fenced: a newer claim owns it', …); continue; } $processed++;`.
-- [ ] **Step 4: Run** → OK (incl. the Finance retry lanes).
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): the outbox processor fences its terminal writes with its own lease`.
+- [x] **Step 1: Write the failing lanes** — `testAStaleDrainsTerminalWritesAreFencedOut` (claim under L1 → clock past L1 → re-claim under L2 → `markProcessed($id, L1) === false`, row still `processing` under L2; `reschedule(…, L1) === false`); `testAMarkProcessedFailureAbortsTheDrainLoudly` (the fake throws on `markProcessed` → `process()` throws, `handleFailure` never ran — attempts unchanged); MySQL `testTwoDrainsOverOneSentRowSendOnce` (a staged `order.created` row, the real handler with a spy sender → two `process()` passes → sender 1, one `sent` attempt, `processed`); MySQL `testAStaleLeaseCannotResurrectAProcessedRow`.
+- [x] **Step 2: Run** unit filter + `--testsuite MysqlConcurrency --filter OutboxRedeliveryMySqlTest` → 4 failures.
+- [x] **Step 3: Implement** — the predicate in `mutate()`; `process()`: `try { dispatch } catch (Throwable $failure) { $this->handleFailure($id, …, $leaseUntil, $failure); continue; }` then `if (! $this->events->markProcessed($id, $leaseUntil)) { log_message('warning', '[outbox] row {id} fenced: a newer claim owns it', …); continue; } $processed++;`.
+- [x] **Step 4: Run** → OK (incl. the Finance retry lanes).
+- [x] **Step 5: Commit** `fix(pm5-rem-02): the outbox processor fences its terminal writes with its own lease`.
 
 ### Task 3: PRO-03 (c)/(d) — coupon rules never rewrite the flag; the claim re-validates the locked row
 
@@ -99,11 +99,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `modules/Promotion/Config/Services.php` (the recorder factory passes `service('clock')`)
 - Test: `tests/unit/Modules/Promotion/CouponClaimTest.php`, `tests/unit/Modules/Promotion/UpdateCouponRulesTest.php`, `tests/mysql-concurrency/CouponClaimMySqlTest.php`
 
-- [ ] **Step 1: Write the failing lanes** — `testARuleUpdateNeverRewritesTheActiveFlag` (assert `array_key_exists('is_active', $coupon->toRulesUpdateRow()) === false` and the update payload through a spy repository carries no `is_active`); `testTheClaimRefusesACouponDeactivatedAfterEvaluation`, `testTheClaimRefusesACouponWhoseWindowClosedAfterEvaluation` (`CouponExhausted::inactive()` / `::outOfWindow()`, no ledger insert); MySQL `testACouponDeactivatedBetweenEvaluationAndClaimIsRefusedOnTheLockedRow`.
-- [ ] **Step 2: Run** → 4 failures.
-- [ ] **Step 3: Implement** as the Files block states.
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): coupon rule updates leave is_active alone; the claim re-validates the locked row`.
+- [x] **Step 1: Write the failing lanes** — `testARuleUpdateNeverRewritesTheActiveFlag` (assert `array_key_exists('is_active', $coupon->toRulesUpdateRow()) === false` and the update payload through a spy repository carries no `is_active`); `testTheClaimRefusesACouponDeactivatedAfterEvaluation`, `testTheClaimRefusesACouponWhoseWindowClosedAfterEvaluation` (`CouponExhausted::inactive()` / `::outOfWindow()`, no ledger insert); MySQL `testACouponDeactivatedBetweenEvaluationAndClaimIsRefusedOnTheLockedRow`.
+- [x] **Step 2: Run** → 4 failures.
+- [x] **Step 3: Implement** as the Files block states.
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): coupon rule updates leave is_active alone; the claim re-validates the locked row`.
 
 ### Task 4: ADM-02 — a decodable truncation
 
@@ -112,11 +112,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `modules/Admin/Config/AdminRules.php:25-:28` (docblock: no longer "a non-decodable JSON prefix")
 - Test: `tests/unit/Modules/Admin/DatabaseAuditWriterTest.php`, `tests/mysql-concurrency/AuditWriterMySqlTest.php`
 
-- [ ] **Step 1: Write the failing lanes** — `testAContextAtTheByteBudgetIsStoredWhole` (strlen == 4096 → stored verbatim, no marker); `testAnOversizedContextIsTruncatedOnACharacterBoundaryAsDecodableJson` (the `é` straddling byte 4096 → `mb_check_encoding($stored, 'UTF-8')`, `json_decode($stored, true)['_truncated'] === true`, `strlen($stored) <= 4096`); MySQL `testAStraddlingContextLandsOnMysqlStrictMode`.
-- [ ] **Step 2: Run** → 3 failures (the MySQL one with `Incorrect string value`).
-- [ ] **Step 3: Implement** — the envelope `['_truncated' => true, 'preview' => mb_strcut($json, 0, $n)]`, `$n` from the budget down by 64 bytes while `strlen(json_encode($envelope, same flags)) > MAX_CONTEXT_BYTES`.
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): the audit context truncation stays decodable and multibyte-safe`.
+- [x] **Step 1: Write the failing lanes** — `testAContextAtTheByteBudgetIsStoredWhole` (strlen == 4096 → stored verbatim, no marker); `testAnOversizedContextIsTruncatedOnACharacterBoundaryAsDecodableJson` (the `é` straddling byte 4096 → `mb_check_encoding($stored, 'UTF-8')`, `json_decode($stored, true)['_truncated'] === true`, `strlen($stored) <= 4096`); MySQL `testAStraddlingContextLandsOnMysqlStrictMode`.
+- [x] **Step 2: Run** → 3 failures (the MySQL one with `Incorrect string value`).
+- [x] **Step 3: Implement** — the envelope `['_truncated' => true, 'preview' => mb_strcut($json, 0, $n)]`, `$n` from the budget down by 64 bytes while `strlen(json_encode($envelope, same flags)) > MAX_CONTEXT_BYTES`.
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): the audit context truncation stays decodable and multibyte-safe`.
 
 ### Task 5: ADM-01 — the privileged mutations and their audit rows share one boundary
 
@@ -127,11 +127,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `modules/Notification/Application/Commands/TemplateCrud.php:51-:85` (+ `toggle` → `:114`)
 - Test: NEW `tests/unit/Modules/License/TemplateCommandsBoundaryTest.php` (the three License commands — none has a command lane today), NEW `tests/unit/Modules/Finance/ApprovePayoutBoundaryTest.php`, `tests/unit/Modules/Settings/SettingsServiceTest.php` (+1), NEW `tests/unit/Modules/Notification/TemplateCrudBoundaryTest.php` (upsert + toggle) — each lane `testAFailedAuditRowRollsTheMutationBack` (a throwing `AuditWriterInterface` injected; the template row absent / the payout still `requested` / the setting unchanged and the cache not bumped)
 
-- [ ] **Step 1: Write the 7 failing lanes** (each: the audit writer throws → the command throws the SAME exception → the business row did not land).
-- [ ] **Step 2: Run** → 7 failures.
-- [ ] **Step 3: Implement** — `AtomicTransaction::run('<module>.<command>#<id>', static fn () => …)` around the business write + the audit write; the Settings cache bump after `run()` returns.
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): seven privileged mutations commit with their audit row or not at all`.
+- [x] **Step 1: Write the 7 failing lanes** (each: the audit writer throws → the command throws the SAME exception → the business row did not land).
+- [x] **Step 2: Run** → 7 failures.
+- [x] **Step 3: Implement** — `AtomicTransaction::run('<module>.<command>#<id>', static fn () => …)` around the business write + the audit write; the Settings cache bump after `run()` returns.
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): seven privileged mutations commit with their audit row or not at all`.
 
 ### Task 6: PRO-04 — the coupon surface: no oracle, paged, gated before parsed, honest zeros, atomic
 
@@ -141,11 +141,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `modules/Promotion/Application/Commands/CreateCoupon.php:75-:92`, `UpdateCoupon.php:87-:104`, `SetCouponActive.php:46-:61`, `modules/Checkout/Application/Commands/ApplyCouponToCheckout.php:90-:101`
 - Test: `tests/feature/Modules/Checkout/CheckoutCouponFlowTest.php` (+1), NEW `tests/architecture/CouponApplyRateLimitTest.php`, `tests/feature/Modules/Promotion/CouponsAdminTest.php` (+4), NEW `tests/unit/Modules/Promotion/CouponCommandsBoundaryTest.php` (CreateCoupon / UpdateCoupon / SetCouponActive, +1 each), `tests/unit/Modules/Checkout/CheckoutCouponCommandsTest.php` (+1, ApplyCouponToCheckout)
 
-- [ ] **Step 1: Write the failing lanes** — `testARefusedCouponNamesNoReasonToTheBuyer` (flash == 'This coupon code is not valid.'; the log line carries the reason); `testTheApplyRouteCarriesTheConfirmRoutesRateLimit` (reads `service('routes')` → the `ratelimit` filter on `checkout-coupon-apply`); admin: `testCouponsPagePastTwentyAreReachable`, `testAGarbageDiscountTypeFromANonAdminIsRefusedNotCrashed` (buyer actor → 302/403, no `\ValueError`), `testAZeroUsageLimitIsAnErrorNotUnlimited`; the four `testAFailedAuditRowRollsTheCommandBack`.
-- [ ] **Step 2: Run** → 8 failures.
-- [ ] **Step 3: Implement** as the Files block and §1 state.
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): the coupon surface — one refusal vocabulary, paged admin lists, gate before parse, honest zeros, atomic commands`.
+- [x] **Step 1: Write the failing lanes** — `testARefusedCouponNamesNoReasonToTheBuyer` (flash == 'This coupon code is not valid.'; the log line carries the reason); `testTheApplyRouteCarriesTheConfirmRoutesRateLimit` (reads `service('routes')` → the `ratelimit` filter on `checkout-coupon-apply`); admin: `testCouponsPagePastTwentyAreReachable`, `testAGarbageDiscountTypeFromANonAdminIsRefusedNotCrashed` (buyer actor → 302/403, no `\ValueError`), `testAZeroUsageLimitIsAnErrorNotUnlimited`; the four `testAFailedAuditRowRollsTheCommandBack`.
+- [x] **Step 2: Run** → 8 failures.
+- [x] **Step 3: Implement** as the Files block and §1 state.
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): the coupon surface — one refusal vocabulary, paged admin lists, gate before parse, honest zeros, atomic commands`.
 
 ### Task 7: CRE-01 — the open-application anchor (THE schema path)
 
@@ -155,11 +155,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `scripts/database/schema-contract.json` + fixtures (the PM4-ANA-01 recipe in docs/MEMORY.md), `tests/architecture/MigrationInventoryTest.php:72` (43)
 - Test: NEW `tests/mysql-concurrency/CreatorSubmitRaceTest.php`, `tests/feature/Modules/Creator/CreatorApplicationDecisionAuthzTest.php`
 
-- [ ] **Step 1: Write the failing lanes** — MySQL `testTwoConnectionsSubmittingAtOnceLeaveOneRow` (two children, a user with NO prior row → exactly one `submitted` row, one `creator.application_submitted` outbox row, one audit row; the loser's exception is the pending `RuntimeException`, never a database error); unit `testADuplicateApplicationShapeIsRefusedAsPending` (an in-memory repository whose insert throws the duplicate-key shape `UniqueKeyViolation` recognises → the pending refusal).
-- [ ] **Step 2: Run** → 2 failures (the MySQL one: 2 rows).
-- [ ] **Step 3: Implement** — the migration (MySQL/MariaDB: `ALTER TABLE … ADD COLUMN open_user_id BIGINT UNSIGNED NULL GENERATED ALWAYS AS (CASE WHEN status IN ('submitted','under_review') THEN user_id END) VIRTUAL`; SQLite: the same without the type's `UNSIGNED`; then `CREATE UNIQUE INDEX uk_creator_applications_open_user ON … (open_user_id)`; both guarded by introspection; `down()` drops index then column); the contract counts/fingerprints; `SubmitApplication` in `AtomicTransaction::run('creator_apply#' . $userId, …)`, `catch (DatabaseException | TransactionFailure)` → `UniqueKeyViolation::onTable($e, 'creator_applications')` → re-read → pending refusal, else rethrow.
-- [ ] **Step 4: Run** the MySQL lane on the local 8.4.10 + the unit lane → OK; then the Schema Contract Matrix recipe locally (the PM4 closure record) before the push.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): creator applications carry a DB anchor against duplicate pending rows`.
+- [x] **Step 1: Write the failing lanes** — MySQL `testTwoConnectionsSubmittingAtOnceLeaveOneRow` (two children, a user with NO prior row → exactly one `submitted` row, one `creator.application_submitted` outbox row, one audit row; the loser's exception is the pending `RuntimeException`, never a database error); unit `testADuplicateApplicationShapeIsRefusedAsPending` (an in-memory repository whose insert throws the duplicate-key shape `UniqueKeyViolation` recognises → the pending refusal).
+- [x] **Step 2: Run** → 2 failures (the MySQL one: 2 rows).
+- [x] **Step 3: Implement** — the migration (MySQL/MariaDB: `ALTER TABLE … ADD COLUMN open_user_id BIGINT UNSIGNED NULL GENERATED ALWAYS AS (CASE WHEN status IN ('submitted','under_review') THEN user_id END) VIRTUAL`; SQLite: the same without the type's `UNSIGNED`; then `CREATE UNIQUE INDEX uk_creator_applications_open_user ON … (open_user_id)`; both guarded by introspection; `down()` drops index then column); the contract counts/fingerprints; `SubmitApplication` in `AtomicTransaction::run('creator_apply#' . $userId, …)`, `catch (DatabaseException | TransactionFailure)` → `UniqueKeyViolation::onTable($e, 'creator_applications')` → re-read → pending refusal, else rethrow.
+- [x] **Step 4: Run** the MySQL lane on the local 8.4.10 + the unit lane → OK; then the Schema Contract Matrix recipe locally (the PM4 closure record) before the push.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): creator applications carry a DB anchor against duplicate pending rows`.
 
 ### Task 8: CRE-02 — the lanes Creator never had
 
@@ -169,11 +169,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Create: `tests/feature/Modules/Creator/CreatorRoutesAccessTest.php`
 - Modify: `tests/mysql-concurrency/support/settle_child.php` (+ `creator-submit` / `creator-decide` child modes — Task 7 uses `creator-submit`)
 
-- [ ] **Step 1: Write the failing lanes** — `testACompareAndSetMissWritesNothing` (a repository whose `update()` answers `false` after a real `lockForUpdate` → `InvalidTransitionException`, 0 history / outbox / audit / profile rows); MySQL `testLockForUpdateHoldsOnMysql` (second connection → lock wait timeout under `innodb_lock_wait_timeout = 2`), `testTwoDecidersRacingLeaveOneDecision` (approve × reject → one decision, one `creator.application_decided` outbox row, one audit row); HTTP provider over the 9 routes + the admin decision POST: guest → login redirect; buyer → refused; validation → redirect with errors; `SavePayoutProfile` success → `creator.payout_profile_saved` audit row present.
-- [ ] **Step 2: Run** → the CAS lane and the MySQL lock lane fail today ONLY if the arm/branch is missing — expected: the CAS lane PASSES at RED (the arm exists; the lane is the coverage), the lock lane PASSES, the HTTP lanes expose whatever the routes do (record the observed statuses verbatim in the push record). This task's RED is an EVIDENCE RED: the deliverable is the observation, not a failure count.
-- [ ] **Step 3: Implement** only what the lanes expose (each exposure is recorded; nothing speculative).
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `test(pm5-rem-02): Creator's CAS arm, MySQL lock branch and HTTP surface finally have lanes`.
+- [x] **Step 1: Write the failing lanes** — `testACompareAndSetMissWritesNothing` (a repository whose `update()` answers `false` after a real `lockForUpdate` → `InvalidTransitionException`, 0 history / outbox / audit / profile rows); MySQL `testLockForUpdateHoldsOnMysql` (second connection → lock wait timeout under `innodb_lock_wait_timeout = 2`), `testTwoDecidersRacingLeaveOneDecision` (approve × reject → one decision, one `creator.application_decided` outbox row, one audit row); HTTP provider over the 9 routes + the admin decision POST: guest → login redirect; buyer → refused; validation → redirect with errors; `SavePayoutProfile` success → `creator.payout_profile_saved` audit row present.
+- [x] **Step 2: Run** → the CAS lane and the MySQL lock lane fail today ONLY if the arm/branch is missing — expected: the CAS lane PASSES at RED (the arm exists; the lane is the coverage), the lock lane PASSES, the HTTP lanes expose whatever the routes do (record the observed statuses verbatim in the push record). This task's RED is an EVIDENCE RED: the deliverable is the observation, not a failure count.
+- [x] **Step 3: Implement** only what the lanes expose (each exposure is recorded; nothing speculative).
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `test(pm5-rem-02): Creator's CAS arm, MySQL lock branch and HTTP surface finally have lanes`.
 
 ### Task 9: ADM-03 — a denial is 403 by construction
 
@@ -181,11 +181,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Modify: `app/Common/Authorization/AuthorizationDeniedException.php` (implements `HTTPExceptionInterface`; both factories construct with code 403)
 - Test: NEW `tests/unit/Common/Authorization/AuthorizationDeniedStatusTest.php`, `tests/feature/Modules/Admin/AdminAccessTest.php`
 
-- [ ] **Step 1: Write the failing lanes** — `testBothFactoriesCarryThe403Code` (`getCode() === 403`, `instanceof HTTPExceptionInterface`); `testTheProductionHandlerMapsADenialTo403` (`determineCodes` through a bound closure → `[403, EXIT_ERROR]`); `AdminAccessTest` +3 `testABuyerOnThe<Dashboard|Audit|Users>RouteIsDeniedWith403Semantics` (the harness rethrows what production renders — the audit's own observation at §5.5 — so the caught `AuthorizationDeniedException` must implement the interface with code 403; if the harness ever renders instead, the lane accepts a 403 response — never a 500, never anything else).
-- [ ] **Step 2: Run** → 5 failures (`getCode() === 0`).
-- [ ] **Step 3: Implement** — `new self($message, 403)`.
-- [ ] **Step 4: Run** → OK.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): an authorization denial carries 403 semantics in the exception`.
+- [x] **Step 1: Write the failing lanes** — `testBothFactoriesCarryThe403Code` (`getCode() === 403`, `instanceof HTTPExceptionInterface`); `testTheProductionHandlerMapsADenialTo403` (`determineCodes` through a bound closure → `[403, EXIT_ERROR]`); `AdminAccessTest` +3 `testABuyerOnThe<Dashboard|Audit|Users>RouteIsDeniedWith403Semantics` (the harness rethrows what production renders — the audit's own observation at §5.5 — so the caught `AuthorizationDeniedException` must implement the interface with code 403; if the harness ever renders instead, the lane accepts a 403 response — never a 500, never anything else).
+- [x] **Step 2: Run** → 5 failures (`getCode() === 0`).
+- [x] **Step 3: Implement** — `new self($message, 403)`.
+- [x] **Step 4: Run** → OK.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): an authorization denial carries 403 semantics in the exception`.
 
 ### Task 10: ADM-04 — the gate becomes a lane; the three commands own their permission
 
@@ -200,11 +200,11 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 - Produces: `ProcessPayout::handle(ActorContext $actor, int $payoutRequestId, ?string $providerRef = null): void`; `SettingsService::update(ActorContext $actor, string $key, mixed $value, string $reason): void` (the audit's actor id = `$actor->userId`); `TemplateCrud::upsert(ActorContext $actor, string $templateKey, string $name, string $subject, string $bodyHtml, bool $isActive = true): NotificationTemplate`; `TemplateCrud::toggleActive(ActorContext $actor, string $templateKey, bool $active): NotificationTemplate`. The `actorId`-only parameters are GONE (a bare id carries no groups — the gate needs the context).
 - Consumes: Task 9's 403-carrying exception (the behavioral lane's accepted outcome).
 
-- [ ] **Step 1: Write the failing lanes** — the BEHAVIORAL lane over every `/admin` POST route (guest → 302 login; buyer → no exception, status ∈ {302, 403, 404}, `audit_logs` count unchanged) — RED on the routes that 500 today (the two `readForm()`-before-gate coupon routes until Task 6 lands; whatever else the enumeration exposes, recorded verbatim); the LEXICAL lane (29 gate files: `requirePermission(` + `->record(`); the three command lanes (a buyer actor → `AuthorizationDeniedException`, nothing written) — RED because the signatures take no actor.
-- [ ] **Step 2: Run** → record the exposed routes verbatim in the push record.
-- [ ] **Step 3: Implement** as the Files block states.
-- [ ] **Step 4: Run** → OK; then the MUTATION ACCEPTANCE for the wiring: remove one `requirePermission` from a command → the behavioral lane goes RED; restore.
-- [ ] **Step 5: Commit** `fix(pm5-rem-02): every admin mutation is gated by a lane; three commands own their permission`.
+- [x] **Step 1: Write the failing lanes** — the BEHAVIORAL lane over every `/admin` POST route (guest → 302 login; buyer → no exception, status ∈ {302, 403, 404}, `audit_logs` count unchanged) — RED on the routes that 500 today (the two `readForm()`-before-gate coupon routes until Task 6 lands; whatever else the enumeration exposes, recorded verbatim); the LEXICAL lane (29 gate files: `requirePermission(` + `->record(`); the three command lanes (a buyer actor → `AuthorizationDeniedException`, nothing written) — RED because the signatures take no actor.
+- [x] **Step 2: Run** → record the exposed routes verbatim in the push record.
+- [x] **Step 3: Implement** as the Files block states.
+- [x] **Step 4: Run** → OK; then the MUTATION ACCEPTANCE for the wiring: remove one `requirePermission` from a command → the behavioral lane goes RED; restore.
+- [x] **Step 5: Commit** `fix(pm5-rem-02): every admin mutation is gated by a lane; three commands own their permission`.
 
 ## 3. Order of work
 
@@ -226,3 +226,16 @@ Phase discipline (the house shape): **Phase A** = every task's Steps 1–2, ONE 
 ## 5. Push record (append-only) + deviations, recorded honestly
 
 __PUSH_RECORD__
+
+> 2026-12-30 — EXECUTED AND CLOSED (the session picked the batch up mid-flight: the RED below + Tasks 1+2's GREEN `f22b658` were already on the box; Tasks 3–10 + the closures landed here).
+
+__PUSH_RECORD__
+
+- **RED push** `7c53430` — observed locally first on the full three suites (the record in the commit), then pushed; **CI 52613687754 RED (by design — the intended failure lanes)** + Docs Audit Sync 52614870353 SUCCESS.
+- **GREEN push** `e68e05d` — ONE push of the ten task commits (`f22b658` Tasks 1+2, `e37d188` T3, `35a2a81` T4, `7f66fe7` T5, `6da50af` T9, `5937027` T6, `913f5c1` T7 — Task 8 resolved to ZERO new commits: its lanes were committed at RED and its evidence came back clean, recorded in the closure docs) + the full-suite fix `e68e05d-1` `test(…)` closing the transDepth leak (the pre-existing commit-failure lane; see the deviations). Observed locally first on the full three suites: **Tests 2338 / 10363 with 66 env-skips · Security 271 / 867 · MysqlConcurrency 66 / 2721** on the local MySQL 8.4.13. CI 52638812833 SUCCESS; Schema Contract Matrix 52638812698 FAILURE — the MariaDB leg rejected the migration's `VIRTUAL NULL` tail (a MySQL-only spelling; the post-migration gate caught the pending row).
+- **CI-feedback fix** `559d725` — the NULL token dropped (the schema UNCHANGED: the contract fingerprint identical); CI 52640404308 SUCCESS; Matrix 52640404415 FAILURE — the parity leg: the generated column's EXPRESSION is spelled differently by engine (introducers + parentheses vs bare).
+- **CI-feedback fix** `28938d5` — the parity comparator's third MariaDB normalizer `normalizeGenerationExpression` + the fixture pair; CI 52641079706 SUCCESS; Matrix 52641079755 FAILURE — the remaining drift was MySQL's backslash-ESCAPED quotes in the expression string.
+- **CI-feedback fix** `c84ce43` — the backslash strip; **CI 52641991374 SUCCESS · Schema Contract Matrix 52641991360 SUCCESS (Contract on PHP 8.4 / MySQL 8.4, Contract on PHP 8.4 / MariaDB 11.4, parity — the contract DELIBERATELY changed: version 5, 43 files / 628 columns / 63 unique-index assertions) · Docs Audit Sync 52642174582 SUCCESS.**
+- **Closure push (docs-only):** the deliverable's §11, master inventory §10.10, SDD_LEDGER / PROGRESS / MEMORY rows, this push record.
+
+**Deviations from the plan, recorded honestly:** (1) the recycled-sandbox toolchain rebuild (PHP 8.4.29 via Debian debs — the spc static route was blocked by the exhausted anonymous api.github.com quota — and MySQL **8.4.13** where the plan's Tech Stack named 8.4.10; `max_connections` 200 for the full concurrency suite); (2) MariaDB's rejection of the `VIRTUAL NULL` spelling (the token dropped, the schema unchanged — no fallback path was needed); (3) the parity comparator gained the `normalizeGenerationExpression` normalizer (the plan's "Fallback if the generated column proves non-portable: the locking-read variant, recorded as a deviation" did not apply — the generated column stayed, only the SQL spelling and the metadata normalization changed); (4) the pre-existing `RetryRefundOperationTest` commit-failure lane's transDepth leak (the plan's Step 2 counts could not have seen it — it surfaced only in the full-suite run against the new boundary lanes; the lane's tearDown closes it); (5) the behavioral gate lane's three exposures became in-batch production fixes (the License validate-before-gate pair + the missing `use …SuspendProduct` import — the plan's Task 10 Step 2 said "record the exposed routes verbatim"; the record is the closures' ADM-04 disposition); (6) the boundary lanes' fixture holes (the registerModules idiom, the users staging, the settings timestamps — the PM4 lesson-5 pattern); (7) the rate-limit lane's route-table key is the TRANSLATED pattern and its collection is materialized fresh (the unit harness never routes a request); (8) Task 8's RED resolved to ZERO implementations (the plan's own "expected: the CAS lane PASSES at RED … This task's RED is an EVIDENCE RED" — the observation: everything the lanes probed was already correct); (9) the opening queue's three stale items (the `6b08565` re-verification, the HARN-11 T06 closure statement, the HOLD gate report) were verified as ALREADY closed in the ledgers by the intervening sessions — recorded in the MEMORY row, not re-executed.
