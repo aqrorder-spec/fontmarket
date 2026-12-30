@@ -132,3 +132,12 @@ The user's work order carried the remediation ("audit + remediasi"): every PM-AU
 **Next per the recorded sequencing: Settings (28)** — the last PRESENT row without a deep audit; then the per-module deep-audit series is COMPLETE through the recorded group.
 
 **Closure addendum (verified first-hand):** the remediation code head `4254ec3` — CI [52735802657](https://github.com/aqrorder-spec/fontmarket/actions/runs/52735802657) **SUCCESS** (the full matrix: Tests + Security + **the MySQL 8.4 concurrency suite — the engine-side evidence the local sandbox could not provide — all steps green, the job steps named in the run's log**) · the closure head `5daf6be` — CI [52735892240](https://github.com/aqrorder-spec/fontmarket/actions/runs/52735892240) + Docs Audit Sync [52735942973](https://github.com/aqrorder-spec/fontmarket/actions/runs/52735942973) **SUCCESS** (docs-only, the matrix skipped by the change detector). The batch is CLOSED agent-side; the owner-side remainder (F14/PD-02/03/04 + the PRODUCTION_GAPS list) stays OPEN, never implied by these greens.
+
+## 8. Rider closure — PM-RIDER-01 (append-only, 2026-12-30 — head `6d45b61`)
+
+| Rider | Disposition (2026-12-30, verified first-hand locally) |
+|---|---|
+| §2.4(d) — `SalesController::PAYOUT_CURRENCIES` duplication | **REMEDIATED.** The payout form's offered list now DERIVES from the closed marketplace allowlist (`SupportedCurrencies::ALL`) — the same authority the command's `assertSupported` enforces — instead of the hand-copied `['USD']` that had already drifted against `ALL = ['IDR','USD']` (the exact drift the finding named). DEC-011's payout-currency narrowing stays an owner decision; when it lands, the form narrows WITH the derivation, never by re-copying. Lane: `testThePayoutFormAcceptsEveryCurrencyTheClosedAllowlistCarries` — an IDR payout POST passes the form's currency validation (rejected before). |
+| §2.4(a) PAY-03 | REMEDIATED earlier (PM6-REM-01). (b) the fake-transport posture + (c) the O(1) running-balance policy question stay as recorded (posture by design / policy decision, never findings). |
+
+**PK/FK posture:** ZERO schema paths. Owner-side (unchanged): F14 / PD-02 / PD-03 / PD-04 / the PRODUCTION_GAPS list — recorded OPEN, never decided here.
