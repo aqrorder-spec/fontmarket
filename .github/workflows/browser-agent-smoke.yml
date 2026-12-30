@@ -39,6 +39,9 @@ jobs:
     name: "PHP 8.4 / agent-browser — five journeys on the isolated app"
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: write   # the summary check run below — readable without repository access
     services:
       mysql:
         image: mysql:8.4
@@ -128,12 +131,26 @@ jobs:
           [ "$code" = 200 ]
 
       - name: "Agent Browser smoke — guest, buyer, creator, access, responsive"
+        id: smoke
         run: |
           set -o pipefail
           scripts/browser-agent/smoke.sh 2>&1 | tee build/browser-agent/smoke.log
           status=${PIPESTATUS[0]}
           grep -E '^steps:' build/browser-agent/smoke.log | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      # Job logs and artifacts need repository access; a check run's output
+      # does not. The job-scoped token lives in the publisher's environment
+      # only — never echoed, never written to a file (GitHub masks it in logs).
+      - name: "Publish the smoke summary as a check run (readable without repository access)"
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          API: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 -I scripts/browser-agent/publish_check.py build/browser-agent
 
       - name: "Upload the smoke evidence (summary, steps, screenshots of seeded fictional pages; never seed.json)"
         if: always()

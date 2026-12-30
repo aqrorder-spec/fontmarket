@@ -1,0 +1,6 @@
+agent-browser 0.45.1 against http://127.0.0.1:8089/
+== guest
+  [PASS      ] the first step — ok
+  [FAIL      ] the second step — text absent: x
+  [KNOWN-FAIL] the third — F-9
+steps: 1 passed, 1 failed, 0 known-fail (recorded findings), 0 via workaround
