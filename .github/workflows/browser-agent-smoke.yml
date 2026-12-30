@@ -56,7 +56,10 @@ jobs:
       SMOKE_DB_USER: root
       SMOKE_DB_PASS: root
       SMOKE_BASE_URL: http://127.0.0.1:8089/
-      SMOKE_CI_ENV: testing
+      # development, exactly like the local green run: under ENVIRONMENT=testing
+      # CodeIgniter's Database\Config swaps in the `tests` group (SQLite), no
+      # matter what the router injects into database.default.*.
+      SMOKE_CI_ENV: development
       ENVIRONMENT: ci
       # agent-browser on a GitHub runner: no sandbox user, shared memory is small.
       AB_ARGS: "--no-sandbox,--disable-dev-shm-usage,--disable-gpu"

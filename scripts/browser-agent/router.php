@@ -14,7 +14,9 @@ declare(strict_types=1);
  * drops environment names that are not identifiers, and the repository's
  * own .env fills $_ENV first anyway (BaseConfig::getEnvValue reads $_ENV
  * before getenv). The developer's .env is never touched. Static files fall
- * through to the server itself.
+ * through to the server itself. Never serve this under ENVIRONMENT=testing:
+ * CodeIgniter's Database\Config then swaps in the `tests` group (SQLite)
+ * whatever database.default.* says.
  *
  * The database name must declare itself a test database: this application
  * is served with seeded fictional data and the development error handler.
@@ -41,6 +43,7 @@ $_ENV['database.default.port']     = (string) (getenv('SMOKE_DB_PORT') ?: '3306'
 $_ENV['database.default.database'] = $name;
 $_ENV['database.default.username'] = (string) (getenv('SMOKE_DB_USER') ?: 'root');
 $_ENV['database.default.password'] = (string) getenv('SMOKE_DB_PASS');
+$_ENV['database.default.DBDriver']   = (string) (getenv('SMOKE_DB_DRIVER') ?: 'MySQLi');
 $_ENV['CI_ENVIRONMENT']            = (string) (getenv('SMOKE_CI_ENV') ?: 'development');
 
 // The application builds every redirect and route URL from Config\App's
