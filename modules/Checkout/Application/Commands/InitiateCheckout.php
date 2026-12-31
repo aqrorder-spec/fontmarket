@@ -10,6 +10,7 @@ use Common\Contracts\OutboxInterface;
 use Common\Identity\OpaqueId;
 use Common\Money\Money;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Cart\Application\Contracts\CartReadQueryInterface;
 use Modules\Cart\Application\DTO\CartItemView;
 use Modules\Checkout\Application\DTO\CheckoutSessionView;
@@ -155,25 +156,25 @@ final class InitiateCheckout
         );
 
         // Insert + outbox append in ONE transaction (invariant 15).
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): inside the AtomicTransaction kernel —
+        // a silently failed statement can never commit through the bare
+        // primitive.
+        $stored = AtomicTransaction::run(
+            'checkout_sessions#' . $userId,
+            function () use ($session, $userId, $total, $currency, $activeItems) {
+                $stored = $this->sessions->insert($session);
 
-        try {
-            $stored = $this->sessions->insert($session);
+                $this->outbox->append(new CheckoutStarted(
+                    $stored->sessionRef,
+                    $userId,
+                    $total,
+                    $currency,
+                    count($activeItems),
+                ));
 
-            $this->outbox->append(new CheckoutStarted(
-                $stored->sessionRef,
-                $userId,
-                $total,
-                $currency,
-                count($activeItems),
-            ));
-
-            $db->transCommit();
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                return $stored;
+            },
+        );
 
         return new CheckoutSessionView(
             sessionRef: $stored->sessionRef,

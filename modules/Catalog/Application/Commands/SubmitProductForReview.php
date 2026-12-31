@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Common\Contracts\OutboxInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
@@ -84,10 +85,12 @@ final class SubmitProductForReview
 
         $submitted = $product->withStatus(ProductStatus::SUBMITTED);
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $final = AtomicTransaction::run(
+            'products#' . $productId,
+            function () use ($submitted, $note, $actor, $productId, $product) {
             $final = $this->versions->recordChange(
                 $submitted,
                 'submitted for review',
@@ -116,12 +119,12 @@ final class SubmitProductForReview
                 ],
             );
 
-            $db->transCommit();
 
             return $final;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+            },
+        );
+
+
+        return $final;
     }
 }

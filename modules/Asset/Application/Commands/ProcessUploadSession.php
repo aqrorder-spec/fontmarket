@@ -10,6 +10,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
+use Common\Tx\AtomicTransaction;
 use Common\Identity\OpaqueId;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
@@ -299,77 +300,67 @@ final class ProcessUploadSession
             ),
         );
 
-        $db = db_connect();
-        $db->transBegin();
-
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive. The AST-DC-03(b) catch-extra
+        // (the minted-but-unreferenced FINAL key) is preserved by the
+        // wrapping catch: the kernel rolls the boundary back and rethrows
+        // the ORIGINAL exception, then the orphan delete runs.
         try {
-            // STR-006 machine backing: assert the passed scan row exists
-            // before the ready status is written.
-            if (! $this->scans->hasPassedScan((int) $version->id)) {
-                throw new \RuntimeException(
-                    'Refusing promotion: no passed inspection record (STR-006).',
-                );
-            }
+            $session = AtomicTransaction::run(
+                'asset_upload_sessions#' . $session->id . ':promote',
+                function () use ($version, $finalKey, $contentType, $content, $asset, $session, $correlationId) {
+                    // STR-006 machine backing: assert the passed scan row exists
+                    // before the ready status is written.
+                    if (! $this->scans->hasPassedScan((int) $version->id)) {
+                        throw new \RuntimeException(
+                            'Refusing promotion: no passed inspection record (STR-006).',
+                        );
+                    }
 
-            $promoted = $version->promoteKey(
-                finalKey: $finalKey,
-                contentType: $contentType,
-                checksum: $content->checksumSha256 ?? (string) $version->checksumSha256,
-                sizeBytes: $content->sizeBytes ?? (int) $version->sizeBytes,
-                encryption: null,
+                    $promoted = $version->promoteKey(
+                        finalKey: $finalKey,
+                        contentType: $contentType,
+                        checksum: $content->checksumSha256 ?? (string) $version->checksumSha256,
+                        sizeBytes: $content->sizeBytes ?? (int) $version->sizeBytes,
+                        encryption: null,
+                    );
+
+                    if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $promoted)) {
+                        throw $this->versionConflict((int) $version->id, $version->status);
+                    }
+
+                    $this->assets->update($asset->withCurrentVersion((int) $version->id));
+
+                    $readySession = $session->withStatus(UploadStatus::READY);
+
+                    if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $readySession)) {
+                        throw $this->sessionConflict((int) $session->id, $session->status);
+                    }
+
+                    // Outbox event + audit share the promotion transaction (invariant 15).
+                    $this->outbox->append(new AssetValidationPassed(
+                        (int) $version->assetId,
+                        (int) $version->id,
+                        $readySession->productId,
+                    ));
+
+                    $this->audit->record(
+                        'asset.validation_passed',
+                        'asset_version',
+                        $version->id,
+                        [
+                            'asset_id'        => $version->assetId,
+                            'asset_version_id' => $version->id,
+                            'user_id'         => $readySession->userId,
+                            'correlation_id'  => $correlationId,
+                        ],
+                    );
+
+                    return $readySession;
+                },
             );
-
-            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $promoted)) {
-                throw $this->versionConflict((int) $version->id, $version->status);
-            }
-
-            $this->assets->update($asset->withCurrentVersion((int) $version->id));
-
-            $readySession = $session->withStatus(UploadStatus::READY);
-
-            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $readySession)) {
-                throw $this->sessionConflict((int) $session->id, $session->status);
-            }
-
-            $session = $readySession;
-
-            // Outbox event + audit share the promotion transaction (invariant 15).
-            $this->outbox->append(new AssetValidationPassed(
-                (int) $version->assetId,
-                (int) $version->id,
-                $session->productId,
-            ));
-
-            $this->audit->record(
-                'asset.validation_passed',
-                'asset_version',
-                $version->id,
-                [
-                    'asset_id'        => $version->assetId,
-                    'asset_version_id' => $version->id,
-                    'user_id'         => $session->userId,
-                    'correlation_id'  => $correlationId,
-                ],
-            );
-
-            $db->transCommit();
-
-            // S3-M12: the ready row now references the final key — the
-            // intent row closes as referenced (quiet: a surviving pending
-            // row self-heals through the reconciler's re-check).
-            $this->markIntentReferencedQuietly($finalKey->value);
-
-            // AST-DC-03(a): the staging object's DB anchor is GONE with the
-            // promotion (the committed row carries the FINAL key) — delete
-            // the quarantine bytes now so successful uploads stop leaking
-            // them forever. Best-effort: the promotion is already durable;
-            // a failed delete is logged for the operator, never thrown.
-            $this->deleteQuietly($version->objectKey->value);
-
-            return $session;
         } catch (\Throwable $exception) {
-            $db->transRollback();
-
             // AST-DC-03(b): the fresh FINAL key was minted by THIS attempt
             // and is referenced by no committed row — delete it so a failed
             // promotion stops leaking the copy (the DB never claimed ready;
@@ -378,6 +369,20 @@ final class ProcessUploadSession
 
             throw $exception;
         }
+
+        // S3-M12: the ready row now references the final key — the
+        // intent row closes as referenced (quiet: a surviving pending
+        // row self-heals through the reconciler's re-check).
+        $this->markIntentReferencedQuietly($finalKey->value);
+
+        // AST-DC-03(a): the staging object's DB anchor is GONE with the
+        // promotion (the committed row carries the FINAL key) — delete
+        // the quarantine bytes now so successful uploads stop leaking
+        // them forever. Best-effort: the promotion is already durable;
+        // a failed delete is logged for the operator, never thrown.
+        $this->deleteQuietly($version->objectKey->value);
+
+        return $session;
     }
 
     /**
@@ -389,35 +394,32 @@ final class ProcessUploadSession
      */
     private function reject(AssetUploadSession $session, AssetVersion $version, string $reason): void
     {
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): inside the AtomicTransaction kernel —
+        // both CAS-fenced writes and the audit row land together or not at
+        // all (a silent statement failure can never commit).
+        AtomicTransaction::run(
+            'asset_upload_sessions#' . $session->id . ':reject',
+            function () use ($session, $version, $reason) {
+                $rejectedVersion = $version->withStatus(UploadStatus::REJECTED);
 
-        try {
-            $rejectedVersion = $version->withStatus(UploadStatus::REJECTED);
+                if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $rejectedVersion)) {
+                    throw $this->versionConflict((int) $version->id, $version->status);
+                }
 
-            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $rejectedVersion)) {
-                throw $this->versionConflict((int) $version->id, $version->status);
-            }
+                $rejectedSession = $session->withStatus(UploadStatus::REJECTED, $reason);
 
-            $rejectedSession = $session->withStatus(UploadStatus::REJECTED, $reason);
+                if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $rejectedSession)) {
+                    throw $this->sessionConflict((int) $session->id, $session->status);
+                }
 
-            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $rejectedSession)) {
-                throw $this->sessionConflict((int) $session->id, $session->status);
-            }
-
-            $this->audit->record(
-                'asset.rejected',
-                'asset_version',
-                $version->id,
-                ['asset_id' => $version->assetId, 'reason' => $reason, 'user_id' => $session->userId],
-            );
-
-            $db->transCommit();
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-
-            throw $exception;
-        }
+                $this->audit->record(
+                    'asset.rejected',
+                    'asset_version',
+                    $version->id,
+                    ['asset_id' => $version->assetId, 'reason' => $reason, 'user_id' => $session->userId],
+                );
+            },
+        );
     }
 
     /**
@@ -438,30 +440,27 @@ final class ProcessUploadSession
             throw InvalidUploadState::fromTransitionFailure($exception);
         }
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): inside the AtomicTransaction kernel —
+        // both machine rows move together or not at all (a silent
+        // statement failure can never commit through the bare primitive).
+        return AtomicTransaction::run(
+            'asset_upload_sessions#' . $session->id . ':advance',
+            function () use ($session, $version, $to): array {
+                $nextSession = $session->withStatus($to);
 
-        try {
-            $nextSession = $session->withStatus($to);
+                if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $nextSession)) {
+                    throw $this->sessionConflict((int) $session->id, $session->status);
+                }
 
-            if (! $this->sessions->updateWhenStatus((int) $session->id, $session->status, $nextSession)) {
-                throw $this->sessionConflict((int) $session->id, $session->status);
-            }
+                $nextVersion = $version->withStatus($to);
 
-            $nextVersion = $version->withStatus($to);
+                if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $nextVersion)) {
+                    throw $this->versionConflict((int) $version->id, $version->status);
+                }
 
-            if (! $this->versions->updateWhenStatus((int) $version->id, $version->status, $nextVersion)) {
-                throw $this->versionConflict((int) $version->id, $version->status);
-            }
-
-            $db->transCommit();
-
-            return [$nextSession, $nextVersion];
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-
-            throw $exception;
-        }
+                return [$nextSession, $nextVersion];
+            },
+        );
     }
 
     /**

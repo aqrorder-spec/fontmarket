@@ -6,6 +6,7 @@ namespace Modules\Checkout\Application\Commands;
 
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Tx\AtomicTransaction;
 use Modules\Checkout\Application\DTO\CheckoutSessionView;
 use Modules\Checkout\Application\Queries\CheckoutSessionQuery;
 use Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface;
@@ -76,22 +77,20 @@ final class RemoveCouponFromCheckout
 
         $updated = $session->withoutCoupon();
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
-            $moved = $this->sessions->clearCoupon(
-                (int) $session->id,
-                CheckoutSessionStatus::INITIATED,
-                $updated->discountMinor,
-                $updated->totalMinor,
-            );
-
-            $db->transCommit();
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+        // PM-RIDER-02 (PM3-CAT-08): inside the AtomicTransaction kernel —
+        // a silently failed statement can never commit through the bare
+        // primitive.
+        $moved = AtomicTransaction::run(
+            'checkout_sessions#' . $session->id . ':coupon',
+            function () use ($session, $updated) {
+                return $this->sessions->clearCoupon(
+                    (int) $session->id,
+                    CheckoutSessionStatus::INITIATED,
+                    $updated->discountMinor,
+                    $updated->totalMinor,
+                );
+            },
+        );
 
         if (! $moved) {
             // PM1-CHK-01 (2026-12-28): the conditional write refused — the

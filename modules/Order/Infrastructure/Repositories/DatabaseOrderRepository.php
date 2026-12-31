@@ -7,6 +7,7 @@ namespace Modules\Order\Infrastructure\Repositories;
 use Common\Pagination\PageRequest;
 use Common\Pagination\PageResult;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Order\Domain\Contracts\OrderRepositoryInterface;
 use Modules\Order\Domain\Entities\Order;
 use Modules\Order\Domain\Entities\OrderItem;
@@ -108,35 +109,34 @@ final class DatabaseOrderRepository implements OrderRepositoryInterface
      */
     public function insert(Order $order, array $items): int
     {
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): inside the AtomicTransaction kernel —
+        // a silently failed statement can never commit through the bare
+        // primitive (the order row and its item lines land together or not
+        // at all).
+        return AtomicTransaction::run(
+            'orders#' . $order->orderNumber,
+            function () use ($order, $items): int {
+                $this->model->insert($order->toInsertRow());
 
-        try {
-            $this->model->insert($order->toInsertRow());
+                $orderId = (int) $this->model->getInsertID();
 
-            $orderId = (int) $this->model->getInsertID();
+                $rows = [];
 
-            $rows = [];
+                foreach ($items as $item) {
+                    $row        = $item->toInsertRow();
+                    $row['order_id']   = $orderId;
+                    $row['created_at'] = $this->clock->nowString();
 
-            foreach ($items as $item) {
-                $row        = $item->toInsertRow();
-                $row['order_id']   = $orderId;
-                $row['created_at'] = $this->clock->nowString();
+                    $rows[] = $row;
+                }
 
-                $rows[] = $row;
-            }
+                if ($rows !== []) {
+                    $this->itemModel->insertBatch($rows);
+                }
 
-            if ($rows !== []) {
-                $this->itemModel->insertBatch($rows);
-            }
-
-            $db->transCommit();
-
-            return $orderId;
-        } catch (Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+                return $orderId;
+            },
+        );
     }
 
     /**

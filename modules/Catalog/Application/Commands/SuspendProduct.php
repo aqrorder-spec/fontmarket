@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
+use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Common\State\InvalidTransitionException;
@@ -79,10 +80,12 @@ final class SuspendProduct
 
         $suspended = $product->withStatus(ProductStatus::SUSPENDED);
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $final = AtomicTransaction::run(
+            'products#' . $productId,
+            function () use ($suspended, $reason, $actor, $productId, $product) {
             $final = $this->versions->recordChange(
                 $suspended,
                 'suspended by moderation',
@@ -105,7 +108,10 @@ final class SuspendProduct
                 ],
             );
 
-            $db->transCommit();
+
+            return $final;
+            },
+        );
 
             // CAT-001 residual (wave 4): published → suspended is a public
             // visibility transition exactly like archive/resolve — the
@@ -115,10 +121,7 @@ final class SuspendProduct
             // ceiling (the pre-wave-4 miss the audit flagged).
             CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS, CacheNamespaces::CATALOG_COLLECTIONS);
 
-            return $final;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+
+        return $final;
     }
 }

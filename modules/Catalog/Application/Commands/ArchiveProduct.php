@@ -10,6 +10,7 @@ use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
+use Common\Tx\AtomicTransaction;
 use Common\Contracts\AuditWriterInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
@@ -78,39 +79,39 @@ final class ArchiveProduct
             archivedAt: $this->clock->nowString(),
         );
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $final = AtomicTransaction::run(
+            'products#' . $productId,
+            function () use ($archived, $note, $actor, $productId, $product) {
+                $final = $this->versions->recordChange(
+                    $archived,
+                    'archived',
+                    $note !== '' ? $note : null,
+                    $actor->userId,
+                );
 
-        try {
-            $final = $this->versions->recordChange(
-                $archived,
-                'archived',
-                $note !== '' ? $note : null,
-                $actor->userId,
-            );
+                $this->audit->record(
+                    'catalog.product_archived',
+                    'product',
+                    $productId,
+                    [
+                        'creator_id'    => $product->creatorId,
+                        'archived_at'   => $final->archivedAt,
+                        'version'       => $final->version,
+                        'correlation_id' => $actor->correlationId,
+                    ],
+                );
 
-            $this->audit->record(
-                'catalog.product_archived',
-                'product',
-                $productId,
-                [
-                    'creator_id'    => $product->creatorId,
-                    'archived_at'   => $final->archivedAt,
-                    'version'       => $final->version,
-                    'correlation_id' => $actor->correlationId,
-                ],
-            );
+                return $final;
+            },
+        );
 
-            $db->transCommit();
+        // Phase-6 cache-aside: bump the namespaces version(s) (PRD §15.2)
+        // AFTER commit — a rollback must never drop a live entry.
+        CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS, CacheNamespaces::CATALOG_COLLECTIONS);
 
-            // Phase-6 cache-aside: bump the namespaces version(s) (PRD §15.2)
-            // AFTER commit — a rollback must never drop a live entry.
-            CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS, CacheNamespaces::CATALOG_COLLECTIONS);
-
-            return $final;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+        return $final;
     }
 }

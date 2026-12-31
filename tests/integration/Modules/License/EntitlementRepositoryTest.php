@@ -668,4 +668,59 @@ final class EntitlementRepositoryTest extends TestCase
             'updated_at'         => '2026-12-18 12:10:00',
         ]);
     }
+
+    /**
+     * PM-RIDER-02 (ledger-sweep A1 / PM3-CAT-08): the entitlement status
+     * change boundary — a FAILING audit write inside the boundary must
+     * roll the status write back (the ADM-01/CRE-03 failure-injection
+     * recipe on the REAL repository: the conditional update is a physical
+     * DB write inside the boundary, so the rollback is physical).
+     *
+     * Regression pin across the batch's floor: the thrown-failure rollback
+     * held before (the manual catch) and must hold identically with the
+     * fail-closed transStatus floor added before the final commit.
+     */
+    public function testAFailingAuditWriteRollsTheStatusChangeBack(): void
+    {
+        // orderItemRow() pins order_id = 1 — the fixture follows it (the
+        // tearDown truncation keeps every lane's rows private).
+        $this->insertOrderFixture(1, 'FM-2026-0002', 7, 'paid', 102, 201, 41);
+
+        $repository = DatabaseProvider::entitlementRepository();
+
+        $entitlementId = $repository->insertWithSnapshot(
+            LicenseSnapshot::fromOrderItem($this->orderItemRow(102, 201, 41), 'USD'),
+            Entitlement::issue(7, 1, 102, 201, 41),
+        );
+
+        $outbox = new SpyOutbox();
+        $audit  = new class () implements \Common\Contracts\AuditWriterInterface {
+            public function record(
+                string $action,
+                string $targetType,
+                int|string|null $targetId,
+                array $context = [],
+            ): void {
+                throw new \RuntimeException('audit_logs insert failed (boundary lane)');
+            }
+        };
+
+        $command = new ChangeEntitlementStatus($repository, $outbox, $audit, new FixedClock());
+
+        try {
+            $command->handle(99, $entitlementId, 'revoked', 'boundary lane revocation');
+            $this->fail('The failing audit write must roll the status change back.');
+        } catch (\RuntimeException $failure) {
+            $this->assertSame('audit_logs insert failed (boundary lane)', $failure->getMessage());
+        }
+
+        $stored = $repository->findById($entitlementId);
+
+        // The PHYSICAL rollback assertion: the conditional status write is
+        // a real DB row inside the boundary, so the rollback must land. (The
+        // SpyOutbox is an in-memory fake — it records the append CALL, which
+        // the DB rollback cannot undo, so the outbox row itself is asserted
+        // by the thrown-failure lane set, not by the spy.)
+        $this->assertSame(EntitlementStatus::ACTIVE, $stored->status, 'PM3-CAT-08: the revocation never landed without its audit row.');
+    }
 }

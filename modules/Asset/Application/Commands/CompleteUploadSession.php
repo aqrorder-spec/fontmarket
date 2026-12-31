@@ -12,6 +12,7 @@ use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
+use Common\Tx\AtomicTransaction;
 use Modules\Asset\Domain\Contracts\AssetCleanupJobRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetRepositoryInterface;
 use Modules\Asset\Domain\Contracts\AssetUploadSessionRepositoryInterface;
@@ -252,65 +253,63 @@ final class CompleteUploadSession
         // ---- uploading -> uploaded (version row created) ------------------
         $this->assertTransition($session, UploadStatus::UPLOADED);
 
-        $db = db_connect();
-        $db->transBegin();
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive. The raced CAS still refuses
+        // loudly (the kernel rolls the boundary back and rethrows the
+        // typed sessionConflict); the session deliberately STAYS in
+        // `uploading`: pre-completion sessions are retry/purge material
+        // (STR-005 cleanup seam), and the machine owns no other fail edge
+        // from this state. The sealed copy is an unreferenced orphan on a
+        // roll back (no version row) — S3-M09 reconciliation material; the
+        // STAGING object stays in place for the retry.
+        $session = AtomicTransaction::run(
+            'asset_upload_sessions#' . $session->id . ':complete',
+            function () use ($session, $sealedKey, $actor) {
+                $asset = $this->resolveAsset($session);
 
-        try {
-            $asset = $this->resolveAsset($session);
+                $version = $this->versions->insert(AssetVersion::uploaded(
+                    assetId: (int) $asset->id,
+                    versionNo: $this->versions->nextVersionNumberFor((int) $asset->id),
+                    stagingKey: $sealedKey ?? $session->stagingKey,
+                    uploadedBy: (int) $actor->userId,
+                    storageBucket: $this->storage->bucketName(),
+                ));
 
-            $version = $this->versions->insert(AssetVersion::uploaded(
-                assetId: (int) $asset->id,
-                versionNo: $this->versions->nextVersionNumberFor((int) $asset->id),
-                stagingKey: $sealedKey ?? $session->stagingKey,
-                uploadedBy: (int) $actor->userId,
-                storageBucket: $this->storage->bucketName(),
-            ));
+                // AST-DC-08 CAS: the session row must STILL be in `uploading` at
+                // commit time — a purge that deleted the row mid-complete (or a
+                // concurrent completion) makes this refuse loudly, rolling the
+                // version insert back instead of committing an anchor-less row.
+                $uploaded = $session
+                    ->withProduced(assetId: (int) $asset->id, versionId: (int) $version->id)
+                    ->withStatus(UploadStatus::UPLOADED);
 
-            // AST-DC-08 CAS: the session row must STILL be in `uploading` at
-            // commit time — a purge that deleted the row mid-complete (or a
-            // concurrent completion) makes this refuse loudly, rolling the
-            // version insert back instead of committing an anchor-less row.
-            $uploaded = $session
-                ->withProduced(assetId: (int) $asset->id, versionId: (int) $version->id)
-                ->withStatus(UploadStatus::UPLOADED);
+                if (! $this->sessions->updateWhenStatus((int) $session->id, UploadStatus::UPLOADING, $uploaded)) {
+                    throw $this->sessionConflict((int) $session->id, UploadStatus::UPLOADING);
+                }
 
-            if (! $this->sessions->updateWhenStatus((int) $session->id, UploadStatus::UPLOADING, $uploaded)) {
-                throw $this->sessionConflict((int) $session->id, UploadStatus::UPLOADING);
-            }
+                // Outbox event + audit share the completion transaction (invariant 15).
+                $this->outbox->append(new AssetUploaded(
+                    (int) $asset->id,
+                    (int) $version->id,
+                    $uploaded->productId,
+                ));
 
-            $session = $uploaded;
+                $this->audit->record(
+                    'asset.uploaded',
+                    'asset_version',
+                    $version->id,
+                    [
+                        'asset_id'        => $asset->id,
+                        'asset_version_id' => $version->id,
+                        'user_id'          => $actor->userId,
+                        'correlation_id'   => $actor->correlationId,
+                    ],
+                );
 
-            // Outbox event + audit share the completion transaction (invariant 15).
-            $this->outbox->append(new AssetUploaded(
-                (int) $asset->id,
-                (int) $version->id,
-                $session->productId,
-            ));
-
-            $this->audit->record(
-                'asset.uploaded',
-                'asset_version',
-                $version->id,
-                [
-                    'asset_id'        => $asset->id,
-                    'asset_version_id' => $version->id,
-                    'user_id'          => $actor->userId,
-                    'correlation_id'   => $actor->correlationId,
-                ],
-            );
-
-            $db->transCommit();
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-
-            // The session deliberately STAYS in `uploading`: pre-completion
-            // sessions are retry/purge material (STR-005 cleanup seam), and
-            // the machine owns no other fail edge from this state. The
-            // sealed copy is an unreferenced orphan here (no version row) —
-            // S3-M09 reconciliation material; the STAGING object stays in
-            // place for the retry.
-            throw $exception;
-        }
+                return $uploaded;
+            },
+        );
 
         // ---- S3-M02 post-commit staging cleanup (DIRECT mode only) ----------
         // The version row now anchors the SEALED key; the staging object lost

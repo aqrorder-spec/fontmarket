@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
+use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Catalog\Domain\Contracts\CollectionRepositoryInterface;
@@ -48,10 +49,12 @@ final class CreateCollection
 
         $collection = Collection::draft(title: $title, slug: $slug, description: $description, isVisible: $isVisible);
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $id = AtomicTransaction::run(
+            'collections#' . $slug,
+            function () use ($collection, $title, $slug, $isVisible, $actor) {
             $id = $this->collections->insert($collection);
 
             $this->audit->record(
@@ -66,16 +69,16 @@ final class CreateCollection
                 ],
             );
 
-            $db->transCommit();
+
+            return $id;
+            },
+        );
 
             // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
             // AFTER commit — a rollback must never drop a live entry.
             CacheAside::invalidate(CacheNamespaces::CATALOG_COLLECTIONS);
 
-            return $id;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+
+        return $id;
     }
 }

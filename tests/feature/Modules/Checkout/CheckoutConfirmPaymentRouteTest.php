@@ -464,7 +464,11 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
             'total_minor'    => 2500,
             'status'         => 'initiated',
             'idempotency_key' => 'route-key-' . $suffix,
-            'expires_at'     => '2027-06-01 12:00:00',
+            // The window must be OPEN at run time — the checkout page's
+            // expiry check evaluates WALL time (a hard-coded expiry is a time
+            // bomb; this family detonated on 2026-12-31 12:00 UTC in the
+            // sibling coupon lane — Lesson 47). Computed from the test clock.
+            'expires_at'     => date('Y-m-d H:i:s', time() + 86400),
             'created_at'     => '2026-12-20 10:00:00',
             'updated_at'     => '2026-12-20 10:00:00',
         ]);

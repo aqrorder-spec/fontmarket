@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\License\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\TransactionFailure;
 use Common\Contracts\OutboxInterface;
 use Common\Persistence\UniqueKeyViolation;
 use Common\State\InvalidTransitionException;
@@ -206,9 +207,27 @@ final class IssueEntitlementsForOrder
                     $granted++;
                 }
 
+                // PM-RIDER-02 (PM3-CAT-08): the fail-closed floor — this
+                // command keeps its deliberate bounded-restart structure
+                // (the raced-duplicate translation), so the bare primitive
+                // gains the guard the class was missing: a silently failed
+                // statement can never commit through transCommit.
+                if ($db->transStatus() === false) {
+                    $db->transRollback();
+
+                    throw TransactionFailure::silentFailure(
+                        'license.issuance#' . $orderId,
+                    );
+                }
+
                 $db->transCommit();
 
                 break;
+            } catch (TransactionFailure $poisoned) {
+                // A poisoned boundary is NEVER a raced duplicate — the
+                // rollback already happened; fail closed with the typed
+                // failure instead of entering the restart arms.
+                throw $poisoned;
             } catch (DatabaseException $collision) {
                 $db->transRollback();
 

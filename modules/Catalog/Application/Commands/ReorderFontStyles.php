@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
+use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Catalog\Domain\Contracts\FontStyleRepositoryInterface;
@@ -80,10 +81,12 @@ final class ReorderFontStyles
             throw FontStyleNotFound::notInFamily(0, $product->fontFamilyId);
         }
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $final = AtomicTransaction::run(
+            'font_styles#' . $productId,
+            function () use ($orderedStyleIds, $product, $productId, $actor) {
             foreach (array_values($orderedStyleIds) as $position => $styleId) {
                 $this->styles->updateSortOrder((int) $styleId, $position + 1);
             }
@@ -107,16 +110,16 @@ final class ReorderFontStyles
                 ],
             );
 
-            $db->transCommit();
+
+            return $final;
+            },
+        );
 
             // Phase-6 cache-aside: bump the namespace version(s) (PRD §15.2)
             // AFTER commit — a rollback must never drop a live entry.
             CacheAside::invalidate(CacheNamespaces::CATALOG_PRODUCTS);
 
-            return $final;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+
+        return $final;
     }
 }

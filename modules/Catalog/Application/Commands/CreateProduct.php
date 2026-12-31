@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\AtomicTransaction;
 use Modules\Catalog\Domain\Contracts\FontFamilyRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\FontFamily;
@@ -94,10 +95,12 @@ final class CreateProduct
             usageNotes: $this->nullable($input['usageNotes'] ?? null),
         );
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $productId = AtomicTransaction::run(
+            'products#' . $product->slugValue(),
+            function () use ($family, $product, $userId, $actor) {
             $familyId = $this->families->insert($family);
 
             $bound = Product::fromRow([
@@ -136,13 +139,13 @@ final class CreateProduct
                 ],
             );
 
-            $db->transCommit();
 
             return $productId;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+            },
+        );
+
+
+        return $productId;
     }
 
     private function nullable(mixed $value): ?string

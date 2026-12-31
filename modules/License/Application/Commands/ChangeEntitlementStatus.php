@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Modules\License\Application\Commands;
 
 use Common\Contracts\AuditWriterInterface;
+use Common\Tx\TransactionFailure;
 use Common\Contracts\OutboxInterface;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
@@ -148,6 +149,17 @@ final class ChangeEntitlementStatus
                     'actor_user_id' => $actorUserId,
                 ],
             );
+
+            // PM-RIDER-02 (PM3-CAT-08): the fail-closed floor — this
+            // command keeps its deliberate raced-arm structure (the early
+            // rollback + committed-state re-derivation), so the bare
+            // primitive gains the guard the class was missing: a silently
+            // failed statement can never commit through transCommit.
+            if ($db->transStatus() === false) {
+                throw TransactionFailure::silentFailure(
+                    'license.entitlement_status#' . $entitlementId,
+                );
+            }
 
             $db->transCommit();
         } catch (Throwable $failure) {

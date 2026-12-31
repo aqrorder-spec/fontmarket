@@ -9,6 +9,7 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
+use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
@@ -50,10 +51,12 @@ final class CreateTaxonomyValue
 
         $value = Category::draft(name: $name, slug: $slug, isActive: $isActive);
 
-        $db = db_connect();
-        $db->transBegin();
-
-        try {
+        // PM-RIDER-02 (PM3-CAT-08): the effects run inside the
+        // AtomicTransaction kernel — a silently failed statement can never
+        // commit through the bare primitive.
+        $id = AtomicTransaction::run(
+            'taxonomy#' . $slug,
+            function () use ($type, $value, $name, $slug, $isActive, $actor) {
             $id = $this->taxonomy->insert($type, $value);
 
             $this->audit->record(
@@ -68,16 +71,16 @@ final class CreateTaxonomyValue
                 ],
             );
 
-            $db->transCommit();
+
+            return $id;
+            },
+        );
 
             // Phase-6 cache-aside: bump the namespaces version(s) (PRD §15.2)
             // AFTER commit — a rollback must never drop a live entry.
             CacheAside::invalidate(CacheNamespaces::CATALOG_TAXONOMY, CacheNamespaces::CATALOG_PRODUCTS);
 
-            return $id;
-        } catch (\Throwable $exception) {
-            $db->transRollback();
-            throw $exception;
-        }
+
+        return $id;
     }
 }
