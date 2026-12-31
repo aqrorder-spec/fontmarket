@@ -20,11 +20,21 @@ sys.path.insert(0, SRC)
 import flow_matrix as fm  # noqa: E402
 
 MATRIX = os.path.join(REPO, "docs", "audit", "MODULE-FLOW-ACCEPTANCE.csv")
-CURRENT_SHA = "da47b6e56d99ecd5cc7b53c9336d6e3878d2878e"
-CI_RUN = 52839620894
+# The committed matrix's own citations, derived from the file so the
+# synthetic scenarios stay valid across the batch-refresh pattern (code
+# head -> docs evidence commit): the CI rows' current SHA and run.
 CI_JOB = "PHP 8.4 / CI4 4.7"
 BROWSER_RUN = 52839621043
 BROWSER_JOB = "PHP 8.4 / agent-browser — five journeys on the isolated app"
+
+
+def committed_ci():
+    """The (code_sha, ci_run) the committed matrix's CI rows cite."""
+    _, rows = read_rows()
+    for r in rows:
+        if r["evidence_tier"] == "CI_PASS" and r["job_name"] == CI_JOB:
+            return r["code_sha"], int(r["ci_run"])
+    raise AssertionError("no CI row in the committed matrix")
 
 
 def read_rows():
@@ -51,11 +61,13 @@ def synthetic_index(*runs):
     return path
 
 
-CI_INDEX_RUN = {"run_id": CI_RUN, "conclusion": "success", "head_sha": CURRENT_SHA,
+CI_INDEX_RUN = {"run_id": committed_ci()[1], "conclusion": "success",
+                "head_sha": committed_ci()[0],
                 "jobs": [{"name": CI_JOB, "conclusion": "success"}]}
 BROWSER_INDEX_RUN = {"run_id": BROWSER_RUN, "conclusion": "success",
-                     "head_sha": CURRENT_SHA,
+                     "head_sha": "da47b6e56d99ecd5cc7b53c9336d6e3878d2878e",
                      "jobs": [{"name": BROWSER_JOB, "conclusion": "success"}]}
+CURRENT_SHA = committed_ci()[0]
 
 
 class CommittedMatrix(unittest.TestCase):
@@ -156,7 +168,7 @@ class RulesEnforced(unittest.TestCase):
             row = next(r for r in rows if r["evidence_tier"] == "CI_PASS"
                        and r["job_name"] == CI_JOB)
             row["code_sha"] = "1111111"
-            row["artifact_or_log"] = "actions/runs/%d" % CI_RUN
+            row["artifact_or_log"] = "actions/runs/%d" % committed_ci()[1]
             return rows
         errors = self.mutated_validate(bad, code_evidence_sha=CURRENT_SHA)
         self.assertTrue(any("stale evidence" in e for e in errors))
