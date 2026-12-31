@@ -60,8 +60,13 @@ final class CheckoutCouponFlowTest extends TestCase
 
         // The buyer owns one initiated session with the two-line snapshot
         // (2500 + 2000 = 4500 subtotal; template ids 301/302 on the lines).
+        // The window must be OPEN at run time — a hard-coded expiry is a time
+        // bomb (this lane detonated on 2026-12-31 12:00 UTC when the seeded
+        // window slipped into the past and can_confirm flipped to false, so
+        // the coupon section — and its 'Remove coupon' control — stopped
+        // rendering). Computed relative to the test's own clock.
         CheckoutTestDatabase::session($this->buyerId, self::SESSION_REF, [
-            'expires_at'     => '2026-12-31 12:00:00',
+            'expires_at'     => date('Y-m-d H:i:s', time() + 3600),
             'subtotal_minor' => 4500,
             'total_minor'    => 4500,
             'cart_snapshot'  => (string) json_encode([

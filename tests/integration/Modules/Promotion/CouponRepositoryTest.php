@@ -66,6 +66,13 @@ final class CouponRepositoryTest extends TestCase
 
     public function testInsertRoundTripsEveryRuleField(): void
     {
+        // The activation window must straddle the test's own clock — a
+        // hard-coded window is a time bomb (isActive below detonates the
+        // moment the seeded ends_at slips into the past; the same class
+        // detonated CheckoutCouponFlowTest on 2026-12-31 12:00 UTC).
+        $startsAt = date('Y-m-d H:i:s', time() - 86400);
+        $endsAt   = date('Y-m-d H:i:s', time() + 30 * 86400);
+
         $stored = $this->insertCoupon([
             'code'          => 'ROUNDTRIP',
             'discount_type' => 'fixed',
@@ -75,8 +82,8 @@ final class CouponRepositoryTest extends TestCase
             'usage_limit_per_user'  => 2,
             'min_cart_amount_minor' => 5000,
             'eligible_template_ids' => [301, 302],
-            'starts_at'             => '2026-12-01 00:00:00',
-            'ends_at'               => '2026-12-31 23:59:59',
+            'starts_at'             => $startsAt,
+            'ends_at'               => $endsAt,
         ]);
 
         self::assertGreaterThan(0, (int) $stored->id);
@@ -87,8 +94,8 @@ final class CouponRepositoryTest extends TestCase
         self::assertSame(2, $stored->usageLimitPerUser);
         self::assertSame(5000, $stored->minCartAmountMinor);
         self::assertSame([301, 302], $stored->eligibleTemplateIds);
-        self::assertSame('2026-12-01 00:00:00', $stored->startsAt);
-        self::assertSame('2026-12-31 23:59:59', $stored->endsAt);
+        self::assertSame($startsAt, $stored->startsAt);
+        self::assertSame($endsAt, $stored->endsAt);
         self::assertTrue($stored->isActive);
     }
 

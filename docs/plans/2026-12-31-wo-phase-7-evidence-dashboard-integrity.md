@@ -16,9 +16,14 @@
 3. **§10.3 — five reports:** `28-DOMAIN-STATUS-REPORT.md`, `COMMERCE-E2E-EVIDENCE-REPORT.md`, `BROWSER-STAGING-SMOKE-REPORT.md` (staging smoke = `NOT_RUN`), `DEMO-LIVE-SITE-READINESS-REPORT.md`, `OWNER-PENDING-VERIFICATION-REGISTER.csv`.
 4. **§16 — the concise decision report** to the owner at batch close (delivered in the session's final message; its facts mirrored into the master inventory §16 block).
 
-### Non-goals / boundaries (unchanged)
+### In-flight deviation (recorded, 2026-12-31)
 
-- No application-code change of any kind; no migration (zero schema paths — PK/FK posture audit N/A by diff, recorded in the ledger row); no credentials requested/echoed/committed; no owner gate closed; no decision invented; no staging/production touch. Visual/VLM skills are **not** triggered by this batch: it produces no new UI and no new screenshots — the browser/VLM evidence of Phase 5 is cited from its recorded results (the inventory §15 and the check runs), never re-claimed.
+The first push (`97cf7de`, CI run `52975406311`) failed `Run tests` with exactly two failures, both root-caused first-hand from the downloaded job log and both fixed in the follow-up commit: the Engagement docs-consistency gate had pinned the flow CSV's pre-WO schema and was migrated to the §10.1 contract (guard intent preserved); and a time-bomb fixture (`CheckoutCouponFlowTest`'s hard-coded `expires_at = 2026-12-31 12:00:00` detonated at noon UTC the day of this batch) plus the same-class `CouponRepositoryTest` window (~10 h from detonating) were defused to computed windows. **The batch therefore touches three TEST paths in addition to docs/tooling — zero application/production paths, zero migrations; PK/FK posture unchanged.** The remaining hard-coded-date family is recorded in MEMORY Lesson 47 for the next code-carrying batch.
+
+### Non-goals / boundaries (amended)
+
+- No APPLICATION-code change of any kind (three TEST paths adjusted in the in-flight deviation above, recorded);
+ no migration (zero schema paths — PK/FK posture audit N/A by diff, recorded in the ledger row); no credentials requested/echoed/committed; no owner gate closed; no decision invented; no staging/production touch. Visual/VLM skills are **not** triggered by this batch: it produces no new UI and no new screenshots — the browser/VLM evidence of Phase 5 is cited from its recorded results (the inventory §15 and the check runs), never re-claimed.
 
 ## 1. PLAN — execution steps
 

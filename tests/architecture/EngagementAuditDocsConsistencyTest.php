@@ -68,14 +68,19 @@ final class EngagementAuditDocsConsistencyTest extends TestCase
 
     public function testModuleFlowAcceptanceCsvMatchesActivatedEngagementReality(): void
     {
+        // WO Phase 7 (2026-12-31, §10.1): the flow matrix migrated to the work
+        // order's nineteen-column contract — the module column is now
+        // `module/domain` and the tier vocabulary is the WO §1.3 set (CI_PASS
+        // = test path + green CI run cited at an exact SHA). Same guard, the
+        // work order's vocabulary.
         $engagement = array_values(
-            array_filter($this->csvRows(self::MODULE_FLOW_CSV), static fn (array $r): bool => ($r['module'] ?? '') === 'Engagement'),
+            array_filter($this->csvRows(self::MODULE_FLOW_CSV), static fn (array $r): bool => ($r['module/domain'] ?? '') === 'Engagement'),
         );
 
         $this->assertGreaterThanOrEqual(7, count($engagement), 'The activated Engagement module must carry live flow rows, not a single placeholder row');
 
-        $verified = array_filter($engagement, static fn (array $r): bool => ($r['evidence_tier'] ?? '') === 'VERIFIED-CI');
-        $this->assertGreaterThanOrEqual(7, count($verified), 'Every live Engagement flow row must be VERIFIED-CI (test path + green CI run cited)');
+        $verified = array_filter($engagement, static fn (array $r): bool => ($r['evidence_tier'] ?? '') === 'CI_PASS');
+        $this->assertGreaterThanOrEqual(7, count($verified), 'Every live Engagement flow row must be CI_PASS (test path + green CI run cited at an exact SHA — WO §1.3 vocabulary)');
 
         foreach ($engagement as $row) {
             $blob = strtolower(implode(' | ', $row));
