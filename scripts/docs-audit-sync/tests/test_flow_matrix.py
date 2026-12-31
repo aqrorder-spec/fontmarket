@@ -24,7 +24,6 @@ MATRIX = os.path.join(REPO, "docs", "audit", "MODULE-FLOW-ACCEPTANCE.csv")
 # synthetic scenarios stay valid across the batch-refresh pattern (code
 # head -> docs evidence commit): the CI rows' current SHA and run.
 CI_JOB = "PHP 8.4 / CI4 4.7"
-BROWSER_RUN = 52839621043
 BROWSER_JOB = "PHP 8.4 / agent-browser — five journeys on the isolated app"
 
 
@@ -35,6 +34,15 @@ def committed_ci():
         if r["evidence_tier"] == "CI_PASS" and r["job_name"] == CI_JOB:
             return r["code_sha"], int(r["ci_run"])
     raise AssertionError("no CI row in the committed matrix")
+
+
+def committed_browser():
+    """The (code_sha, run) the committed matrix's browser rows cite."""
+    _, rows = read_rows()
+    for r in rows:
+        if r["evidence_tier"] == "CI_PASS" and r["test_type"] == "browser":
+            return r["code_sha"], int(r["ci_run"])
+    raise AssertionError("no browser row in the committed matrix")
 
 
 def read_rows():
@@ -64,8 +72,9 @@ def synthetic_index(*runs):
 CI_INDEX_RUN = {"run_id": committed_ci()[1], "conclusion": "success",
                 "head_sha": committed_ci()[0],
                 "jobs": [{"name": CI_JOB, "conclusion": "success"}]}
+BROWSER_RUN = committed_browser()[1]
 BROWSER_INDEX_RUN = {"run_id": BROWSER_RUN, "conclusion": "success",
-                     "head_sha": "da47b6e56d99ecd5cc7b53c9336d6e3878d2878e",
+                     "head_sha": committed_browser()[0],
                      "jobs": [{"name": BROWSER_JOB, "conclusion": "success"}]}
 CURRENT_SHA = committed_ci()[0]
 
