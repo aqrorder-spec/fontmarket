@@ -44,7 +44,20 @@ controls() { ab snapshot -i 2>/dev/null; }
 # 52836115092: two absent-steps in the creator journey). Both margins
 # stay bounded and explicit — no sleeps.
 check_text() {
+    # The same document-readiness barrier check_control uses, BEFORE the
+    # text await: attempt 3 of run 53052018857 failed 'text absent: Edit
+    # product' on the editor page while the very NEXT control check on the
+    # SAME page passed — the text await alone does not guarantee the
+    # document is the settled one the read then sees.
+    ab wait --fn "document.readyState === 'complete'" --timeout 15000 >/dev/null 2>&1
     ab wait --text "$2" --timeout 30000 >/dev/null 2>&1
+    if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
+        return
+    fi
+    # A stale read is re-read once after an explicit readiness re-await —
+    # a genuinely absent text stays absent through both reads; a raced one
+    # does not (bounded, explicit, no sleeps).
+    ab wait --load domcontentloaded >/dev/null 2>&1
     if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
     else log_step "$1" FAIL "text absent: $2"; fi
 }
