@@ -1,4 +1,19 @@
 # Module Release Gates (session 14; sessions 15–17 updates)
+> **WO Phase 7 update (2026-12-31, WO §10.1 — evidence re-base, history
+> preserved):** G1's current code-carrying evidence is CI run `52839620894` @
+> `da47b6e56d99…` — job `PHP 8.4 / CI4 4.7` with EVERY step success, read
+> step-by-step through the Actions jobs API this session (syntax gate, the
+> migration gate chain on MySQL 8.4, Run tests, Security harness suite, MySQL
+> 8.4 concurrency suite, the CommerceE2E suite, the evidence uploads, composer
+> audit record-only, frontend build); the browser smoke's own workflow run
+> `52839621043` at the same SHA published check run `163570549239` (64/0/8/2).
+> The earlier runs cited below stay listed as history — never counted as new
+> application-test evidence. The gate SET is unchanged: G2–G10 remain
+> MANUAL-REQUIRED owner halves; the §10.3 reports
+> (`COMMERCE-E2E-EVIDENCE-REPORT.md`, `BROWSER-STAGING-SMOKE-REPORT.md`,
+> `DEMO-LIVE-SITE-READINESS-REPORT.md`, `OWNER-PENDING-VERIFICATION-REGISTER.csv`)
+> are the current evidence pointers.
+
 
 > **Wave A update (2026-12-28, Audit Wave A — evidence re-base, history
 > preserved):** the current code-carrying CI evidence for every gate reference

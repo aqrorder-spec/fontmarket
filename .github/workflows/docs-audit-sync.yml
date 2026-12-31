@@ -106,6 +106,16 @@ jobs:
             --download-artifacts \
             --report-only
 
+      - name: "Validate the module flow-acceptance matrix (WO Phase 7 §10.2 gate: the 19-column §10.1 contract, every referenced test path exists in the tree, every CI run bound to the exact code-evidence SHA/job/workflow; historical evidence must be labeled — a skipped job is never a pass)"
+        env:
+          CODE_EVIDENCE_SHA: ${{ steps.target.outputs.code_evidence_sha }}
+          SYNC_OUTPUT: ${{ runner.temp }}/docs-audit-sync
+        run: |
+          set -Eeuo pipefail
+          python3 -I scripts/docs-audit-sync/flow_matrix.py docs/audit/MODULE-FLOW-ACCEPTANCE.csv . \
+            --code-evidence-sha "$CODE_EVIDENCE_SHA" \
+            --evidence-index "$SYNC_OUTPUT/reports/ACTIONS-EVIDENCE-INDEX.json"
+
       - name: Upload sanitized reports only
         if: always()
         uses: actions/upload-artifact@v4

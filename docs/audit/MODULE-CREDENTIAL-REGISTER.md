@@ -1,4 +1,15 @@
 # Module Credential Register (session 14; session-15 update; session-16 re-verification; session-17 note)
+> **WO Phase 7 re-verification (2026-12-31, WO §10.1):** the batch is
+> documentation + validator tooling only — no adapter, provider or transport
+> path changed, so no credential NAME changed either. The zero-secrets posture
+> re-verified at the Phase 7 heads: no `.env` in the tree; CI writes its
+> throwaway per run; the browser smoke's `seed.json` (which carries a seeded
+> test password) stays outside every uploaded artifact. Evidence run basis
+> `52839620894` @ `da47b6e56d99…` (CI) and `52839621043` (Browser Agent
+> Smoke) — both completed/success, verified first-hand through the Actions
+> jobs API this session. The Finance payout-provider row stays
+> BLOCKED — OWNER-GATED (DEC-011) exactly as below.
+
 
 > Part of the module completion audit (owner order "MODULE COMPLETION
 > AUDIT — FONTMARKET", 2026-12-22) + session-15 update (owner order

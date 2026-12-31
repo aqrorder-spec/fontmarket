@@ -1,4 +1,15 @@
 # Owner Verification Checklist (session 15; session-16 reconciliation; session-17 update)
+> **WO Phase 7 update (2026-12-31, WO §10.1 — §A evidence rebased; §B–§D
+> unchanged and owner-only):** §A's current code-carrying evidence is CI run
+> `52839620894` @ `da47b6e56d99…` — every job step read step-by-step through
+> the Actions jobs API this session (syntax gate, migration chain, Run tests,
+> Security harness, MySQL 8.4 concurrency, CommerceE2E, composer audit
+> record-only, frontend build), plus the Browser Agent Smoke run `52839621043`
+> (check run `163570549239`: 64/0/8/2). The five §10.3 reports carry the
+> current disposition; `OWNER-PENDING-VERIFICATION-REGISTER.csv` consolidates
+> every §B–§D drill and decision in one machine-readable register (96 OPEN
+> items). No owner-side box is checked by this batch.
+
 
 > **Wave A update (2026-12-28, Audit Wave A — evidence re-base, history
 > preserved):** §A's current code-carrying evidence is run `52283553054` @

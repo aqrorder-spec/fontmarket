@@ -1,4 +1,19 @@
 # Module Completion Audit Matrix (session 14; sessions 15–18 updates)
+> **WO Phase 7 evidence re-base (2026-12-31, WO §10.1 — history preserved):**
+> the current code-carrying evidence for every gate reference below is CI run
+> `52839620894` @ `da47b6e56d99…` (job `PHP 8.4 / CI4 4.7`: syntax gate,
+> migration gate chain, Run tests, Security harness, MySQL 8.4 concurrency
+> suite, **CommerceE2E suite**, composer audit record, frontend build — every
+> step read step-by-step through the Actions jobs API this session) plus the
+> Browser Agent Smoke run `52839621043` at the same SHA (check run
+> `163570549239`: 64 passed / 0 failed / 8 known-fail / 2 workaround). The
+> Phase 4–5 findings F-1..F-23 are carried by the master inventory §14–§15
+> and the five §10.3 reports; the flow matrix now carries the full §10.1
+> nineteen-column contract (114 rows) with the §10.2 validator
+> (`scripts/docs-audit-sync/flow_matrix.py`) wired into Docs Audit Sync. The
+> agent-side/owner-side distinction is unchanged: G1's chain stays agent CI
+> evidence and §2's W1–W6 owner halves stay the owner's alone.
+
 
 > **Wave A 28-module extension (2026-12-28, Audit Wave A):** this matrix
 > remains the **18-root in-MVP completion matrix** (its module ladder: 18 roots

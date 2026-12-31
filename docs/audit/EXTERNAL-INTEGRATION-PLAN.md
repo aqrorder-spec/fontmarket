@@ -1,4 +1,15 @@
 # External Integration Plan (session 15; sessions 16–17 updates)
+> **WO Phase 7 update (2026-12-31, WO §10.1 — evidence rebased; the plan's
+> procedures unchanged):** the current code-carrying evidence basis is CI run
+> `52839620894` @ `da47b6e56d99…` (the full step chain read first-hand
+> through the Actions jobs API, including the CommerceE2E suite step) and the
+> Browser Agent Smoke run `52839621043` at the same SHA. The drills below
+> remain owner-side; the MOCK-CONTRACT tier vocabulary they rely on is now
+> carried per-row in `MODULE-FLOW-ACCEPTANCE.csv` as
+> `adapter_mode=mock_protocol` (never a provider-integration claim).
+> `COMMERCE-E2E-EVIDENCE-REPORT.md` and `OWNER-PENDING-VERIFICATION-REGISTER.csv`
+> are the current pointers.
+
 
 > Owner order: "Fontmarket — Owner Decisions, Production Integration &
 > Release Readiness" (2026-12-22). Confirmed decisions implemented
