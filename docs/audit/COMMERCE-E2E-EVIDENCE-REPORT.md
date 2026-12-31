@@ -8,7 +8,7 @@
 | Item | Value (verified first-hand through the Actions jobs API this session) |
 |---|---|
 | Phase 4 code-carrying SHA | `30299aa7e276da458b3e4b45c80085b89aa6e158` — CI run `52813000795` completed/success (event push, attempt 1); job `PHP 8.4 / CI4 4.7` with the new `CommerceE2E suite` step success (43 s) + `commerce-e2e-evidence` artifact (junit + log, always-on) |
-| Current re-execution | CI run `52839620894` @ `da47b6e56d99…` completed/success — the `CommerceE2E suite` step success inside the same job (read step by step this session) |
+| Current re-execution | CI run `52839620894` @ `da47b6e56d99…` completed/success — the `CommerceE2E suite` step success inside the same job (read step by step this session); re-confirmed at every Phase 7 batch head (`52977593158` @ `f92a5ce`, `52980511562` @ `0308ced` — the suite step success in each, read step by step) |
 | Local first-hand GREEN (Phase 4, observed before any push, SOLO) | **22 tests · 570 assertions · 2 skipped (owner-decision blocks) · 61 s** |
 | Broad suites on the same tree | Tests 2,407 / 10,504 with 88 visible env-skips · Security 278/881 · MysqlConcurrency 66/2,803 · architecture 43/330 |
 | CI-side printed counts | **Not quoted — the job-log endpoint is admin-gated (403); CI confirms the step conclusion, duration and the JUnit artifact; the first-hand counts are the local ones above** |
