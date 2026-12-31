@@ -34,13 +34,26 @@ controls() { ab snapshot -i 2>/dev/null; }
 
 # The text is awaited explicitly (no sleep): a page still loading when the
 # milestone fired must not be read as "absent".
+# The readiness margins are load-bearing, not comfort: on a cold runner the
+# FIRST data render (Chrome launch + PHP autoloader + cold InnoDB on the
+# just-migrated container) can exceed 10s — observed as two distinct
+# absent-flakes at run 53049854884 (attempt 1: the a11y snapshot read
+# before the tree settled; attempt 2: the 10s text await beaten by the
+# cold listing render — the follow-up screenshot of the SAME page showed
+# the product present). The same class predates the MOM batch (run
+# 52836115092: two absent-steps in the creator journey). Both margins
+# stay bounded and explicit — no sleeps.
 check_text() {
-    ab wait --text "$2" --timeout 10000 >/dev/null 2>&1
+    ab wait --text "$2" --timeout 30000 >/dev/null 2>&1
     if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
     else log_step "$1" FAIL "text absent: $2"; fi
 }
 
 check_control() {
+    # Await the browser's load event (readyState complete) before the
+    # accessibility snapshot: the a11y tree keeps settling after
+    # domcontentloaded, and controls() must never race it.
+    ab wait --fn "document.readyState === 'complete'" --timeout 15000 >/dev/null 2>&1
     if controls | grep -qE -- "$2"; then log_step "$1" PASS "control present: $2"
     else log_step "$1" FAIL "control absent: $2"; fi
 }
