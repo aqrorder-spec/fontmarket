@@ -68,7 +68,7 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
 
         $applications   = new CreatorApplicationRepository(new FixedClock());
         $this->submit   = new SubmitApplication($applications, $this->outbox, $this->audit, new FixedClock());
-        $this->decide   = new DecideApplication($applications, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter());
+        $this->decide   = new DecideApplication($applications, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter(), service('capabilityGuard'));
     }
 
     public function testOnlyDecidersMayDecide(): void
@@ -232,7 +232,7 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
         $holding->answerUpdateWithFalse = true;
         $holding->applicationId = (int) $application->id;
 
-        $decide = new DecideApplication($holding, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter());
+        $decide = new DecideApplication($holding, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter(), service('capabilityGuard'));
 
         try {
             $decide->handle($this->moderator(), (int) $application->id, ApplicationStatus::UNDER_REVIEW);

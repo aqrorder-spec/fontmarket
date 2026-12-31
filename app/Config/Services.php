@@ -126,6 +126,68 @@ class Services extends BaseService
     }
 
     /**
+     * Marketplace capability resolver (MOM-03; SSOT §7.1 kernel-contract
+     * pattern — cross-module contracts live in the kernel, the Settings
+     * module owns the implementation). Consumers resolve structured
+     * capability decisions WITHOUT importing Settings module internals.
+     * Fallback: FailClosedMarketplace when the Settings tree is absent —
+     * the operating-mode plane never silently passes in a pruned
+     * deployment.
+     */
+    public static function capabilityResolver($getShared = true): \Common\Contracts\CapabilityResolverInterface
+    {
+        if ($getShared) {
+            return static::getSharedInstance('capabilityResolver');
+        }
+
+        if (class_exists(\Modules\Settings\Config\Services::class)
+            && method_exists(\Modules\Settings\Config\Services::class, 'capabilityResolver')) {
+            return \Modules\Settings\Config\Services::capabilityResolver();
+        }
+
+        return new \Common\Marketplace\FailClosedMarketplace();
+    }
+
+    /**
+     * Marketplace capability guard (MOM-03; SSOT §7.5 enforcement seam —
+     * use cases assert BEFORE state mutation). Fallback: the same
+     * FailClosedMarketplace instance type (configMissing refusal — a
+     * pruned deployment never lets a capability-gated flow run).
+     */
+    public static function capabilityGuard($getShared = true): \Common\Contracts\CapabilityGuardInterface
+    {
+        if ($getShared) {
+            return static::getSharedInstance('capabilityGuard');
+        }
+
+        if (class_exists(\Modules\Settings\Config\Services::class)
+            && method_exists(\Modules\Settings\Config\Services::class, 'capabilityGuard')) {
+            return \Modules\Settings\Config\Services::capabilityGuard();
+        }
+
+        return new \Common\Marketplace\FailClosedMarketplace();
+    }
+
+    /**
+     * Operating-mode provider (MOM-03; SSOT §7.1): the current mode +
+     * active config version for navigation/projection consumers
+     * (MOM-04+). Fallback: FailClosedMarketplace (configMissing).
+     */
+    public static function operatingModeProvider($getShared = true): \Common\Contracts\OperatingModeProviderInterface
+    {
+        if ($getShared) {
+            return static::getSharedInstance('operatingModeProvider');
+        }
+
+        if (class_exists(\Modules\Settings\Config\Services::class)
+            && method_exists(\Modules\Settings\Config\Services::class, 'operatingModeProvider')) {
+            return \Modules\Settings\Config\Services::operatingModeProvider();
+        }
+
+        return new \Common\Marketplace\FailClosedMarketplace();
+    }
+
+    /**
      * Audit writer (ADR-0012). The Admin module landed (wave 6) and owns
      * the real audit_logs implementation; resolve it through the module
      * registrar with a graceful fallback to NullAuditWriter if the module

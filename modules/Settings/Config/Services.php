@@ -4,11 +4,20 @@ declare(strict_types=1);
 
 namespace Modules\Settings\Config;
 
+use Common\Contracts\CapabilityGuardInterface;
+use Common\Contracts\CapabilityResolverInterface;
+use Common\Contracts\OperatingModeProviderInterface;
 use Modules\Settings\Application\Contracts\SettingStoreInterface;
 use Modules\Settings\Application\Contracts\SettingsAdminQueryInterface;
 use Modules\Settings\Application\Contracts\SettingsServiceInterface;
+use Modules\Settings\Application\OperatingMode\GuardCapability;
+use Modules\Settings\Application\OperatingMode\ProvideOperatingMode;
+use Modules\Settings\Application\OperatingMode\PublishMarketplaceConfiguration;
+use Modules\Settings\Application\OperatingMode\ResolveCapabilities;
 use Modules\Settings\Application\Queries\SettingsAdminQuery;
 use Modules\Settings\Application\SettingsService;
+use Modules\Settings\Domain\Contracts\MarketplaceConfigurationRepositoryInterface;
+use Modules\Settings\Infrastructure\Marketplace\DatabaseMarketplaceConfigurationRepository;
 use Modules\Settings\Infrastructure\Stores\ArraySettingStore;
 use Modules\Settings\Infrastructure\Stores\VendorSettingStore;
 
@@ -64,6 +73,47 @@ final class Services
             static fn (): SettingsAdminQueryInterface
                 => new SettingsAdminQuery(self::settingsService()),
         );
+
+        // MOM-01..03 (the marketplace operating-mode control plane): the
+        // repository, the resolver/guard/provider kernel implementations
+        // and the publisher use case. Cross-module consumers reach these
+        // through the KERNEL bindings (Config\Services::capabilityResolver/
+        // capabilityGuard/operatingModeProvider) — never through this file
+        // (ADR-0011/0012 contract placement).
+        self::factory(
+            'marketplaceConfigurationRepository',
+            static fn (): MarketplaceConfigurationRepositoryInterface
+                => new DatabaseMarketplaceConfigurationRepository(),
+        );
+
+        self::factory(
+            'capabilityResolver',
+            static fn (): CapabilityResolverInterface
+                => new ResolveCapabilities(self::marketplaceConfigurationRepository()),
+        );
+
+        self::factory(
+            'capabilityGuard',
+            static fn (): CapabilityGuardInterface
+                => new GuardCapability(service('capabilityResolver')),
+        );
+
+        self::factory(
+            'operatingModeProvider',
+            static fn (): OperatingModeProviderInterface
+                => new ProvideOperatingMode(self::marketplaceConfigurationRepository()),
+        );
+
+        self::factory(
+            'publishMarketplaceConfiguration',
+            static fn (): PublishMarketplaceConfiguration
+                => new PublishMarketplaceConfiguration(
+                    self::marketplaceConfigurationRepository(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+        );
     }
 
     // ----------------------------------------------------------------
@@ -94,6 +144,45 @@ final class Services
         self::ensureRegistered();
 
         return self::resolve('settingsAdminQuery', SettingsAdminQueryInterface::class, $fresh);
+    }
+
+    public static function marketplaceConfigurationRepository(bool $fresh = false): MarketplaceConfigurationRepositoryInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('marketplaceConfigurationRepository', MarketplaceConfigurationRepositoryInterface::class, $fresh);
+    }
+
+    public static function capabilityResolver(bool $fresh = false): CapabilityResolverInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('capabilityResolver', CapabilityResolverInterface::class, $fresh);
+    }
+
+    public static function capabilityGuard(bool $fresh = false): CapabilityGuardInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('capabilityGuard', CapabilityGuardInterface::class, $fresh);
+    }
+
+    public static function operatingModeProvider(bool $fresh = false): OperatingModeProviderInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('operatingModeProvider', OperatingModeProviderInterface::class, $fresh);
+    }
+
+    /**
+     * Publish the next marketplace configuration version (caller gates
+     * ADMIN_SETTINGS_MANAGE inside the use case).
+     */
+    public static function publishMarketplaceConfiguration(bool $fresh = false): PublishMarketplaceConfiguration
+    {
+        self::ensureRegistered();
+
+        return self::resolve('publishMarketplaceConfiguration', PublishMarketplaceConfiguration::class, $fresh);
     }
 
     // ----------------------------------------------------------------

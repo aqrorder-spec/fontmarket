@@ -9,9 +9,11 @@ use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Cache\CacheAside;
+use Common\Contracts\CapabilityGuardInterface;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
+use Common\Marketplace\MarketplaceKeys;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
@@ -49,12 +51,23 @@ use Modules\Creator\Domain\State\ApplicationTransitions;
  */
 final class DecideApplication
 {
+    /**
+     * The MOM enforcement exemplar (SSOT §7.3's own example): seller
+     * onboarding is a capability — 'seller_onboarding' — and the decision
+     * flow refuses BEFORE any state mutation when the marketplace
+     * operating mode disables it (capability gate before the RBAC check:
+     * a platform-level OFF is authoritative for every actor, admin
+     * included).
+     */
+    private const CAPABILITY_SELLER_ONBOARDING = 'seller_onboarding';
+
     public function __construct(
         private readonly CreatorApplicationRepositoryInterface $applications,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
         private readonly CreatorGroupGranterInterface $groupGranter,
+        private readonly CapabilityGuardInterface $capabilityGuard,
     ) {
     }
 
@@ -67,6 +80,14 @@ final class DecideApplication
      */
     public function handle(ActorContext $actor, int $applicationId, ApplicationStatus $to, string $note = ''): CreatorApplication
     {
+        // MOM-03 exemplar (SSOT §7.3): the capability gate first — the
+        // marketplace operating mode decides whether seller onboarding
+        // exists at all; the refusal is the typed CapabilityException.
+        $this->capabilityGuard->assertEnabled(
+            MarketplaceKeys::FONTMARKET,
+            self::CAPABILITY_SELLER_ONBOARDING,
+        );
+
         // Authoritative permission check at the use-case boundary (RBAC-REQ-03).
         Authorizer::forActor($actor)->requirePermission(Permissions::CREATOR_APPLICATIONS_DECIDE);
 

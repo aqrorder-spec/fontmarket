@@ -169,6 +169,7 @@ final class Services
                 service('auditWriter'),
                 service('clock'),
                 new IdentityCreatorGroupGranter(),
+                service('capabilityGuard'), // MOM-03 exemplar (SSOT §7.3)
             );
         });
     }

@@ -1,8 +1,11 @@
 {
-  "contract_version": 5,
-  "migration_source": "all 43 files under modules/*/Database/Migrations (64 module-owned tables; 628 columns)",
+  "contract_version": 6,
+  "migration_source": "all 44 files under modules/*/Database/Migrations (68 module-owned tables; 674 columns)",
   "expected_tables": [
     "analytics_events",
+    "asset_cleanup_jobs",
+    "asset_object_intents",
+    "asset_preview_derivatives",
     "asset_scan_results",
     "asset_upload_sessions",
     "asset_versions",
@@ -42,6 +45,10 @@
     "ledger_transactions",
     "license_snapshots",
     "license_templates",
+    "marketplace_capability_overrides",
+    "marketplace_mode_transitions",
+    "marketplace_setting_versions",
+    "marketplace_settings",
     "migrations",
     "notification_attempts",
     "notification_templates",
@@ -57,7 +64,6 @@
     "payout_requests",
     "payout_transactions",
     "product_assets",
-    "asset_preview_derivatives",
     "product_category_map",
     "product_license_options",
     "product_tag_map",
@@ -74,9 +80,7 @@
     "user_profiles",
     "users",
     "wishlist_items",
-    "wishlists",
-    "asset_cleanup_jobs",
-    "asset_object_intents"
+    "wishlists"
   ],
   "required_columns": {
     "audit_logs": [
@@ -834,6 +838,60 @@
       "next_attempt_at",
       "created_at",
       "updated_at"
+    ],
+    "marketplace_settings": [
+      "id",
+      "marketplace_key",
+      "scope_type",
+      "scope_key",
+      "operating_mode",
+      "active_config_version",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "marketplace_setting_versions": [
+      "id",
+      "marketplace_setting_id",
+      "version_number",
+      "operating_mode",
+      "config_payload",
+      "registry_version",
+      "status",
+      "change_reason",
+      "created_by",
+      "approved_by",
+      "published_at",
+      "created_at"
+    ],
+    "marketplace_capability_overrides": [
+      "id",
+      "marketplace_setting_id",
+      "capability_key",
+      "enabled",
+      "reason",
+      "config_version",
+      "updated_by",
+      "updated_at"
+    ],
+    "marketplace_mode_transitions": [
+      "id",
+      "marketplace_setting_id",
+      "from_mode",
+      "to_mode",
+      "status",
+      "preflight_result",
+      "impact_summary",
+      "requested_by",
+      "approved_by",
+      "executed_by",
+      "idempotency_key",
+      "failure_code",
+      "failure_detail",
+      "requested_at",
+      "approved_at",
+      "started_at",
+      "completed_at"
     ]
   },
   "required_unique_indexes": [
@@ -1240,6 +1298,34 @@
       "table": "creator_applications",
       "columns": [
         "open_user_id"
+      ]
+    },
+    {
+      "table": "marketplace_settings",
+      "columns": [
+        "marketplace_key",
+        "scope_type",
+        "scope_key"
+      ]
+    },
+    {
+      "table": "marketplace_setting_versions",
+      "columns": [
+        "marketplace_setting_id",
+        "version_number"
+      ]
+    },
+    {
+      "table": "marketplace_capability_overrides",
+      "columns": [
+        "marketplace_setting_id",
+        "capability_key"
+      ]
+    },
+    {
+      "table": "marketplace_mode_transitions",
+      "columns": [
+        "idempotency_key"
       ]
     }
   ],
@@ -1831,6 +1917,24 @@
       "column": "asset_version_id",
       "referenced_table": "asset_versions",
       "referenced_column": "id"
+    },
+    {
+      "table": "marketplace_setting_versions",
+      "column": "marketplace_setting_id",
+      "referenced_table": "marketplace_settings",
+      "referenced_column": "id"
+    },
+    {
+      "table": "marketplace_capability_overrides",
+      "column": "marketplace_setting_id",
+      "referenced_table": "marketplace_settings",
+      "referenced_column": "id"
+    },
+    {
+      "table": "marketplace_mode_transitions",
+      "column": "marketplace_setting_id",
+      "referenced_table": "marketplace_settings",
+      "referenced_column": "id"
     }
   ],
   "required_indexes": [
@@ -2173,6 +2277,36 @@
       "table": "asset_object_intents",
       "columns": [
         "next_attempt_at"
+      ]
+    },
+    {
+      "table": "marketplace_settings",
+      "columns": [
+        "operating_mode",
+        "status"
+      ]
+    },
+    {
+      "table": "marketplace_setting_versions",
+      "columns": [
+        "marketplace_setting_id",
+        "status",
+        "version_number"
+      ]
+    },
+    {
+      "table": "marketplace_capability_overrides",
+      "columns": [
+        "capability_key",
+        "enabled"
+      ]
+    },
+    {
+      "table": "marketplace_mode_transitions",
+      "columns": [
+        "marketplace_setting_id",
+        "status",
+        "requested_at"
       ]
     }
   ],
@@ -2562,6 +2696,30 @@
       "columns": [
         "id"
       ]
+    },
+    {
+      "table": "marketplace_settings",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "marketplace_setting_versions",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "marketplace_capability_overrides",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "marketplace_mode_transitions",
+      "columns": [
+        "id"
+      ]
     }
   ],
   "required_column_rules": {
@@ -2708,9 +2866,9 @@
   "exact_module_columns": true,
   "known_gaps": [],
   "source_commit": "0a0435c81f8d8f4258369a826a90f93e85b2b828",
-  "module_migration_file_count": 43,
-  "module_owned_table_count": 64,
-  "module_column_count": 628,
+  "module_migration_file_count": 44,
+  "module_owned_table_count": 68,
+  "module_column_count": 674,
   "migration_files": [
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
     "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2754,7 +2912,8 @@
     "modules/Payment/Database/Migrations/2026-12-23-131000_RefundProviderNamespacing.php",
     "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php",
     "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php",
-    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php"
+    "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php",
+    "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php"
   ],
   "migration_blob_sha1": {
     "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
@@ -2799,6 +2958,7 @@
     "modules/Asset/Database/Migrations/2026-12-27-143000_CreateAssetPreviewDerivatives.php": "adeb3a1af285917d01904ce9f113fd228578f077",
     "modules/Asset/Database/Migrations/2026-12-27-173000_CreateAssetCleanupJobs.php": "10c75e00269329301b716ec27eb0bebe30143eb2",
     "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80",
-    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a"
+    "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a",
+    "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php": "a1543bfc750546f8e2ab4da06dab822ea3713c54"
   }
 }

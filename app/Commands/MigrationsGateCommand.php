@@ -110,9 +110,13 @@ final class MigrationsGateCommand extends BaseCommand
         'reviews', 'wishlists', 'wishlist_items', 'review_reports',
         // Analytics / Admin
         'analytics_events', 'audit_logs',
+        // Settings — the marketplace operating-mode spine (MOM-02: 4
+        // additive tables; 3 RESTRICT FKs to marketplace_settings.id)
+        'marketplace_settings', 'marketplace_setting_versions',
+        'marketplace_capability_overrides', 'marketplace_mode_transitions',
     ];
 
-    private const MIN_FOREIGN_KEYS = 72;
+    private const MIN_FOREIGN_KEYS = 75;
     private const MIN_UNIQUE_INDEXES = 40;
 
     /**

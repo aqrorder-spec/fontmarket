@@ -42,9 +42,10 @@ final class MigrationInventoryTest extends TestCase
         }
 
         // The production discovery set: 7 vendor migrations (Shield 1 +
-        // Settings 3 + Queue 3) and 38 module migrations across 16 module
-        // namespaces (Search and Settings own no tables and ship no
-        // migrations; Promotion joined with the MKT coupon batch; the
+        // Settings 3 + Queue 3) and 39 module migrations across 17 module
+        // namespaces (Search owns no tables and ships no migrations;
+        // Settings joined with the MOM-02 marketplace operating-mode
+        // tables; Promotion joined with the MKT coupon batch; the
         // session-18 provider_reference column addition joined under
         // Modules\Payment, as did the session-19 settlement invariants
         // migration; Engagement joined with the ADR-0026 batch —
@@ -69,7 +70,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(43, $moduleFiles, 'The 43 module migrations must all be discovered (42 + the PM5-REM-02 creator open-application anchor).');
+        self::assertSame(44, $moduleFiles, 'The 44 module migrations must all be discovered (43 + the MOM-02 marketplace operating-mode tables).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
@@ -100,6 +101,7 @@ final class MigrationInventoryTest extends TestCase
             'Modules\Asset', 'Modules\Cart', 'Modules\Checkout', 'Modules\Order',
             'Modules\Payment', 'Modules\Delivery', 'Modules\Finance', 'Modules\Notification',
             'Modules\Analytics', 'Modules\Promotion', 'Modules\Engagement', 'Modules\Admin',
+            'Modules\Settings',  // MOM-02: the marketplace operating-mode tables (4 tables, 1 file)
         ];
     }
 }
