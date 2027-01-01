@@ -55,3 +55,8 @@ Provenance is recorded INSIDE each verdict cell (there is no signature column): 
 - [x] D13 recorded in three places (DEC-020's verdict, SDD row, inventory §26); the PRD's DEC-020 (multi-tenant) explicitly recorded as untouched.
 - [x] CI + Docs Audit Sync green at the pushed head, read step-by-step — CI green at both heads (53181324194 @ c2da68a, 53181664836 @ 428e543, every step read); the Sync went green at the evidence commit after the two recorded riders (the packet self-test's snapshot lanes resynced; the matrix re-cited after scripts/** made the rider head code-carrying).
 - [x] No code/schema/workflow paths; PK/FK posture untouched (contract stays v7, 45 migrations); no credentials; no scope row closed; no legal rate inferred.
+
+
+## Amendment addendum (2027-01-02, same day — DEC-RAT-01a)
+
+The owner's follow-up directive (verbatim: "tarif pajak kamu karang saja, karena kan belum live produksi") amended DEC-026: the no-inference rule is relaxed for the pre-production horizon — agent-drafted PLACEHOLDER rates authorized for development/staging (labeled non-legal test values), with the replacement gate unchanged (qualified-tax/legal-reviewed owner-supplied rates before any production activation; zero-tax stays the production posture). The amendment touches rates only; the scope rows are untouched. Recorded: the packet CSV (verdict cell + log), the register's D17 note, SDD (DEC-RAT-01a row), inventory §26 amendment, PROGRESS, MEMORY Lesson 74, this addendum.
