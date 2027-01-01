@@ -41,34 +41,63 @@ controls() { ab snapshot -i 2>/dev/null; }
 # before the tree settled; attempt 2: the 10s text await beaten by the
 # cold listing render — the follow-up screenshot of the SAME page showed
 # the product present). The same class predates the MOM batch (run
-# 52836115092: two absent-steps in the creator journey). Both margins
-# stay bounded and explicit — no sleeps.
+# 52836115092: two absent-steps in the creator journey).
+#
+# The third iteration (run 53059616285 at 0e67673) proved the single
+# barrier insufficient under runner contention: THREE steps flaked in one
+# run (the server-rendered 'Try it' region absent from the a11y snapshot
+# while the SAME run's screenshot shows it rendered; the buyer's account
+# email text absent; the new creator-area link absent) while the app
+# itself was PROVEN healthy — a local dev-environment reproduction renders
+# the account page with all five seller links. The positive checks
+# therefore retry BOUNDED (settle -> wait -> read, up to three rounds);
+# a genuinely absent control still FAILS (just ~30s later — honest
+# regression diagnosis), a raced read recovers. KNOWN-FAIL lanes keep
+# their own single-read semantics (retrying an absent-by-design finding
+# would only burn the job's timeout budget).
+
+# Await a fully settled document (readyState complete).
+page_settled() {
+    ab wait --fn "document.readyState === 'complete'" --timeout 20000 >/dev/null 2>&1
+}
+
 check_text() {
-    # The same document-readiness barrier check_control uses, BEFORE the
-    # text await: attempt 3 of run 53052018857 failed 'text absent: Edit
-    # product' on the editor page while the very NEXT control check on the
-    # SAME page passed — the text await alone does not guarantee the
-    # document is the settled one the read then sees.
-    ab wait --fn "document.readyState === 'complete'" --timeout 15000 >/dev/null 2>&1
+    page_settled
     ab wait --text "$2" --timeout 30000 >/dev/null 2>&1
     if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
         return
     fi
-    # A stale read is re-read once after an explicit readiness re-await —
-    # a genuinely absent text stays absent through both reads; a raced one
-    # does not (bounded, explicit, no sleeps).
-    ab wait --load domcontentloaded >/dev/null 2>&1
-    if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
-    else log_step "$1" FAIL "text absent: $2"; fi
+
+    # Bounded retries: re-settle, re-await, re-read.
+    local attempt
+    for attempt in 1 2; do
+        page_settled
+        ab wait --text "$2" --timeout 15000 >/dev/null 2>&1
+        if body_text | grep -qF -- "$2"; then log_step "$1" PASS "text present: $2"
+            return
+        fi
+    done
+
+    log_step "$1" FAIL "text absent: $2"
 }
 
 check_control() {
-    # Await the browser's load event (readyState complete) before the
-    # accessibility snapshot: the a11y tree keeps settling after
-    # domcontentloaded, and controls() must never race it.
-    ab wait --fn "document.readyState === 'complete'" --timeout 15000 >/dev/null 2>&1
+    page_settled
     if controls | grep -qE -- "$2"; then log_step "$1" PASS "control present: $2"
-    else log_step "$1" FAIL "control absent: $2"; fi
+        return
+    fi
+
+    # Bounded retries: the a11y tree can lag well past readyState —
+    # re-settle and re-snapshot before believing an absence.
+    local attempt
+    for attempt in 1 2; do
+        page_settled
+        if controls | grep -qE -- "$2"; then log_step "$1" PASS "control present: $2"
+            return
+        fi
+    done
+
+    log_step "$1" FAIL "control absent: $2"
 }
 
 # A click that navigates: wait for the URL, then for the document, before
