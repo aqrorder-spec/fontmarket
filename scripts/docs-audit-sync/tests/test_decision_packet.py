@@ -37,7 +37,7 @@ def write_rows(rows, fields=None):
 
 
 class CommittedPacket(unittest.TestCase):
-    def test_valid_complete_and_entirely_open(self):
+    def test_valid_complete_and_ratification_state_current(self):
         errors = dp.validate(PACKET, REPO)
         self.assertEqual(errors, [])
         fields, rows = read_rows()
@@ -45,10 +45,23 @@ class CommittedPacket(unittest.TestCase):
         self.assertEqual(len(rows), 36)
         self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 10)
         self.assertEqual(sum(1 for r in rows if r["decision_type"] == "policy_decision"), 26)
+        # DEC-RAT-01 (2027-01-02): five policy rows RATIFIED-BY-DELEGATION
+        # (the owner's directive recorded in each verdict cell); the other 31
+        # stay OPEN with blank verdicts. The lane pins BOTH halves so a future
+        # silent change in either direction fails here.
+        ratified = [r for r in rows if r["status"] == "RATIFIED"]
+        self.assertEqual(
+            sorted(r["item_id"] for r in ratified),
+            ["DEC-020", "DEC-022", "DEC-023", "DEC-026", "DEC-027"],
+        )
+        for r in ratified:
+            self.assertEqual(r["decision_type"], "policy_decision")
+            self.assertIn("DELEGATED (owner directive 2027-01-02", r["owner_verdict"])
+            self.assertEqual(r["verdict_date"], "2027-01-02")
         for r in rows:
-            self.assertEqual(r["status"], "OPEN")
-            self.assertEqual(r["owner_verdict"], "")
-            self.assertEqual(r["verdict_date"], "")
+            if r["status"] == "OPEN":
+                self.assertEqual(r["owner_verdict"], "")
+                self.assertEqual(r["verdict_date"], "")
 
     def test_the_26_ids_are_the_first_hand_count(self):
         _, rows = read_rows()
@@ -96,9 +109,14 @@ class RulesEnforced(unittest.TestCase):
 
     def test_ratified_without_date_rejected(self):
         def bad(rows):
-            row = next(r for r in rows if r["decision_type"] == "policy_decision")
+            # mutate a row that is still OPEN (the committed packet carries
+            # five RATIFIED rows since DEC-RAT-01 — a ratified row keeps its
+            # verdict_date, so the mutation must start from an OPEN row and
+            # blank the date explicitly to trip the rule deterministically)
+            row = next(r for r in rows if r["status"] == "OPEN")
             row["status"] = "RATIFIED"
             row["owner_verdict"] = "the owner's own answer"
+            row["verdict_date"] = ""
             return rows
         errors = self.mutated_validate(bad)
         self.assertTrue(any("RATIFIED requires both" in e for e in errors))
