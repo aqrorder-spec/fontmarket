@@ -52,6 +52,8 @@ final class Permissions
     // ---- Admin --------------------------------------------------------------
     public const ADMIN_USERS_MANAGE = 'admin.users.manage';
     public const ADMIN_SETTINGS_MANAGE = 'admin.settings.manage';
+    public const MARKETPLACE_MODE_REQUEST = 'marketplace.mode.request';
+    public const MARKETPLACE_MODE_APPROVE = 'marketplace.mode.approve';
     public const ADMIN_AUDIT_READ = 'admin.audit.read';
     public const ANALYTICS_READ = 'analytics.read';
 
@@ -81,6 +83,8 @@ final class Permissions
         self::FINANCE_REFUNDS_PROCESS,
         self::ADMIN_USERS_MANAGE,
         self::ADMIN_SETTINGS_MANAGE,
+        self::MARKETPLACE_MODE_REQUEST,
+        self::MARKETPLACE_MODE_APPROVE,
         self::ADMIN_AUDIT_READ,
         self::ANALYTICS_READ,
         self::ASSETS_UPLOAD,

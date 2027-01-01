@@ -11,15 +11,23 @@ use Common\Contracts\OperatingModeProviderInterface;
 use Modules\Settings\Application\Contracts\SettingStoreInterface;
 use Modules\Settings\Application\Contracts\SettingsAdminQueryInterface;
 use Modules\Settings\Application\Contracts\SettingsServiceInterface;
+use Modules\Settings\Application\OperatingMode\ApproveModeTransition;
+use Modules\Settings\Application\OperatingMode\CancelModeTransition;
+use Modules\Settings\Application\OperatingMode\ExecuteModeTransition;
 use Modules\Settings\Application\OperatingMode\GuardCapability;
 use Modules\Settings\Application\OperatingMode\ProjectSellerNavigation;
 use Modules\Settings\Application\OperatingMode\ProvideOperatingMode;
 use Modules\Settings\Application\OperatingMode\PublishMarketplaceConfiguration;
+use Modules\Settings\Application\OperatingMode\RequestModeTransition;
 use Modules\Settings\Application\OperatingMode\ResolveCapabilities;
 use Modules\Settings\Application\Queries\SettingsAdminQuery;
 use Modules\Settings\Application\SettingsService;
 use Modules\Settings\Domain\Contracts\MarketplaceConfigurationRepositoryInterface;
+use Modules\Settings\Domain\Contracts\ModeTransitionPreflightInterface;
+use Modules\Settings\Domain\Contracts\ModeTransitionRepositoryInterface;
 use Modules\Settings\Infrastructure\Marketplace\DatabaseMarketplaceConfigurationRepository;
+use Modules\Settings\Infrastructure\Marketplace\DatabaseModeTransitionPreflight;
+use Modules\Settings\Infrastructure\Marketplace\DatabaseModeTransitionRepository;
 use Modules\Settings\Infrastructure\Stores\ArraySettingStore;
 use Modules\Settings\Infrastructure\Stores\VendorSettingStore;
 
@@ -115,6 +123,69 @@ final class Services
                 => new ProjectSellerNavigation(service('capabilityResolver')),
         );
 
+        // MOM-05/06: the mode-transition state machine — the repository,
+        // the preflight, and the four use cases (request / approve /
+        // cancel / execute). Consumed through this module's registry;
+        // cross-module consumers would resolve a kernel seam (MOM-07+).
+        self::factory(
+            'modeTransitionRepository',
+            static fn (): ModeTransitionRepositoryInterface
+                => new DatabaseModeTransitionRepository(),
+        );
+
+        self::factory(
+            'modeTransitionPreflight',
+            static fn (): ModeTransitionPreflightInterface
+                => new DatabaseModeTransitionPreflight(),
+        );
+
+        self::factory(
+            'requestModeTransition',
+            static fn (): RequestModeTransition
+                => new RequestModeTransition(
+                    self::marketplaceConfigurationRepository(),
+                    self::modeTransitionRepository(),
+                    self::modeTransitionPreflight(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+        );
+
+        self::factory(
+            'approveModeTransition',
+            static fn (): ApproveModeTransition
+                => new ApproveModeTransition(
+                    self::modeTransitionRepository(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+        );
+
+        self::factory(
+            'cancelModeTransition',
+            static fn (): CancelModeTransition
+                => new CancelModeTransition(
+                    self::modeTransitionRepository(),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+        );
+
+        self::factory(
+            'executeModeTransition',
+            static fn (): ExecuteModeTransition
+                => new ExecuteModeTransition(
+                    self::marketplaceConfigurationRepository(),
+                    self::modeTransitionRepository(),
+                    self::modeTransitionPreflight(),
+                    service('outbox'),
+                    service('auditWriter'),
+                    service('clock'),
+                ),
+        );
+
         self::factory(
             'publishMarketplaceConfiguration',
             static fn (): PublishMarketplaceConfiguration
@@ -190,6 +261,48 @@ final class Services
         self::ensureRegistered();
 
         return self::resolve('marketplaceNavigation', MarketplaceNavigationInterface::class, $fresh);
+    }
+
+    public static function modeTransitionRepository(bool $fresh = false): ModeTransitionRepositoryInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('modeTransitionRepository', ModeTransitionRepositoryInterface::class, $fresh);
+    }
+
+    public static function modeTransitionPreflight(bool $fresh = false): ModeTransitionPreflightInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('modeTransitionPreflight', ModeTransitionPreflightInterface::class, $fresh);
+    }
+
+    public static function requestModeTransition(bool $fresh = false): RequestModeTransition
+    {
+        self::ensureRegistered();
+
+        return self::resolve('requestModeTransition', RequestModeTransition::class, $fresh);
+    }
+
+    public static function approveModeTransition(bool $fresh = false): ApproveModeTransition
+    {
+        self::ensureRegistered();
+
+        return self::resolve('approveModeTransition', ApproveModeTransition::class, $fresh);
+    }
+
+    public static function cancelModeTransition(bool $fresh = false): CancelModeTransition
+    {
+        self::ensureRegistered();
+
+        return self::resolve('cancelModeTransition', CancelModeTransition::class, $fresh);
+    }
+
+    public static function executeModeTransition(bool $fresh = false): ExecuteModeTransition
+    {
+        self::ensureRegistered();
+
+        return self::resolve('executeModeTransition', ExecuteModeTransition::class, $fresh);
     }
 
     /**
