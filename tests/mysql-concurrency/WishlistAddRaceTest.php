@@ -33,6 +33,7 @@ final class WishlistAddRaceTest extends MysqlConcurrencyTestCase
     {
         [$ownerId, $wishlistId] = $this->stageWishlist();
         $productId = 81001;
+        $this->stageFkProduct($productId);
 
         $markerA = $this->marker('wishlist-add-a');
         $markerB = $this->marker('wishlist-add-b');
@@ -57,6 +58,36 @@ final class WishlistAddRaceTest extends MysqlConcurrencyTestCase
 
         $this->assertSame(1, $this->countRows('wishlist_items', ['wishlist_id' => $wishlistId, 'product_id' => $productId]), 'The UNIQUE anchor holds: one item row.');
         $this->assertSame(1, db()->table('audit_logs')->where('action', 'engagement.wishlist_item_added')->countAllResults(), 'One audit row for the one landed add.');
+    }
+
+    /**
+     * The item row's FK parent: wishlist_items.product_id is FK-bound to
+     * products — the anchor lane stages the real row (the command's
+     * published-product floor still rides the child's fake; the FK is a
+     * database constraint the fake cannot satisfy).
+     */
+    private function stageFkProduct(int $productId): void
+    {
+        $now = date('Y-m-d H:i:s');
+
+        db()->table('font_families')->insert([
+            'family_name' => 'Wishlist Race Family',
+            'created_at'  => $now,
+            'updated_at' => $now,
+        ]);
+        $familyId = (int) db()->insertID();
+
+        db()->table('products')->insert([
+            'id'               => $productId,
+            'creator_id'       => $this->insertUser('wlpc'),
+            'font_family_id'   => $familyId,
+            'slug'             => 'wishlist-race-product',
+            'display_name'     => 'Wishlist Race Product',
+            'status'           => 'published',
+            'published_at'     => $now,
+            'created_at'       => $now,
+            'updated_at'       => $now,
+        ]);
     }
 
     /**

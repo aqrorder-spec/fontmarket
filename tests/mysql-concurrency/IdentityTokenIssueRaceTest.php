@@ -48,6 +48,11 @@ final class IdentityTokenIssueRaceTest extends MysqlConcurrencyTestCase
         $first  = $this->spawnChild('identity-request-reset', ['email' => $email, 'startGate' => $gate]);
         $second = $this->spawnChild('identity-request-reset', ['email' => $email, 'startGate' => $gate]);
 
+        // The start gate: both children hold at the barrier until the
+        // parent releases them together (the creator-submit lane's
+        // coordinator).
+        touch($gate);
+
         $outFirst  = $this->awaitChild($first, 'first');
         $outSecond = $this->awaitChild($second, 'second');
 

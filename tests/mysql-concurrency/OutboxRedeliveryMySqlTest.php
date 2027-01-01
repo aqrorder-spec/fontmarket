@@ -151,7 +151,10 @@ final class OutboxRedeliveryMySqlTest extends MysqlConcurrencyTestCase
 
         $row = db()->table('outbox_events')->select('status, attempts, next_attempt_at')->where('id', $outboxId)->get()->getRowArray();
         self::assertSame('processing', $row['status'], 'the stale reschedule cannot resurrect the row to pending.');
-        self::assertSame('0', (string) $row['attempts']);
+        // PM-RIDER-03 (PM5-NOT-04): attempts now advances IN THE CLAIM —
+        // both drains' claims consumed budget; the stale reschedule still
+        // moved nothing (status + lease asserted around this).
+        self::assertSame('2', (string) $row['attempts']);
         self::assertSame($l2->format('Y-m-d H:i:s'), (string) $row['next_attempt_at']);
     }
 

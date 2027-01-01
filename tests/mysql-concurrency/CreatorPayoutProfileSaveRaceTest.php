@@ -43,6 +43,11 @@ final class CreatorPayoutProfileSaveRaceTest extends MysqlConcurrencyTestCase
         $first  = $this->spawnChild('creator-save-payout', ['userId' => $userId, 'startGate' => $gate]);
         $second = $this->spawnChild('creator-save-payout', ['userId' => $userId, 'startGate' => $gate]);
 
+        // The start gate: both children hold at the barrier until the
+        // parent releases them together (the creator-submit lane's
+        // coordinator).
+        touch($gate);
+
         $outFirst  = $this->awaitChild($first, 'first');
         $outSecond = $this->awaitChild($second, 'second');
 
