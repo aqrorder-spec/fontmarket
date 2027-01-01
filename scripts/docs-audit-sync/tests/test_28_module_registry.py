@@ -39,7 +39,9 @@ class Structure(unittest.TestCase):
 
 
 class RootlessDomains(unittest.TestCase):
-    ROOTLESS = {"05", "06", "09", "12", "17", "20", "21", "22", "24", "26"}
+    # D06-BUILD-01 (2027-01-02): Localization gained its module root —
+    # the rootless set is now NINE (resynced in the same push, Lesson 72).
+    ROOTLESS = {"05", "09", "12", "17", "20", "21", "22", "24", "26"}
 
     def test_ten_rootless_domains_have_empty_roots_and_honest_status(self):
         rootless = {m["id"] for m in MODULES if not m["roots"]}

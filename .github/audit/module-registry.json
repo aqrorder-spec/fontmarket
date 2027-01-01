@@ -1,806 +1,808 @@
 {
-  "schema_version": 1,
-  "repository": "aqrorder-spec/fontmarket",
-  "default_branch": "main",
-  "snapshot_basis": "Wave A snapshot (docs/audit/MODULE-28-MASTER-INVENTORY.md, audited at 6b08565, 2026-12-28). Root/status data is the snapshot, not permanent truth: the synchronizer refreshes roots from the current Git tree at audit_head_sha and flags drift.",
-  "modules": [
-    {
-      "id": "01",
-      "name": "Identity",
-      "roots": [
-        "modules/Identity"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Token concurrency, session invalidation, MFA end-to-end gap, rate limits, SMTP/staging.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
+    "schema_version": 1,
+    "repository": "aqrorder-spec/fontmarket",
+    "default_branch": "main",
+    "snapshot_basis": "Wave A snapshot (docs/audit/MODULE-28-MASTER-INVENTORY.md, audited at 6b08565, 2026-12-28). Root/status data is the snapshot, not permanent truth: the synchronizer refreshes roots from the current Git tree at audit_head_sha and flags drift.",
+    "modules": [
+        {
+            "id": "01",
+            "name": "Identity",
+            "roots": [
+                "modules/Identity"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Token concurrency, session invalidation, MFA end-to-end gap, rate limits, SMTP/staging.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "02",
+            "name": "Catalog",
+            "roots": [
+                "modules/Catalog"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Public/creator/admin reads and writes, cache invalidation, pagination, filters, sort, EXPLAIN.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "03",
+            "name": "Search",
+            "roots": [
+                "modules/Search"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "MySQL FULLTEXT, price/currency filtering, stable ordering, indexes, relevance and staging performance.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "04",
+            "name": "Engagement",
+            "roots": [
+                "modules/Engagement"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Reviews, moderation, reports, wishlists, IDOR, permission grant, live moderation.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "05",
+            "name": "Content / Blog",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Articles/pages/showcase, slug, sanitizer, scheduling, SEO, editorial policy.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "06",
+            "name": "Localization / Multi-Currency",
+            "roots": [
+                "modules/Localization"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Locale resolution, translation/fallback, FX snapshots, rate locking, rounding, IDR route.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "07",
+            "name": "Creator",
+            "roots": [
+                "modules/Creator"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Application transitions, ownership, payout-profile encryption, KYC decision.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "08",
+            "name": "Asset",
+            "roots": [
+                "modules/Asset"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "M11\u2013M15 agent-side work; S3, ClamAV, CDN, browser, HARN-09 exact-image proof.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "09",
+            "name": "Services Marketplace",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Gigs, briefs, proposals, contracts, milestones, escrow, deliverables, IP, disputes.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "10",
+            "name": "Cart",
+            "roots": [
+                "modules/Cart"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Atomic quantity update, repricing, TTL races, coupon interactions, concurrency.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "11",
+            "name": "Promotion",
+            "roots": [
+                "modules/Promotion"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE (COUPON CORE)",
+            "checklist_focus": "Coupon reservation/rollback, redemption uniqueness, snapshots; do not infer affiliate campaigns.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "12",
+            "name": "Marketing",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "UTM, attribution, referral/affiliate, campaign, consent, commission reversal.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "13",
+            "name": "Checkout",
+            "roots": [
+                "modules/Checkout"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "State machine, idempotency, coupon reservation, currency/tax snapshots, guest checkout decision.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "14",
+            "name": "Order",
+            "roots": [
+                "modules/Order"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "State transitions, expiry/cancel races, snapshots, refunds, revocation, outbox.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "15",
+            "name": "Payment",
+            "roots": [
+                "modules/Payment"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "Provider preflight, capture, webhook, idempotency, refunds, PayPal sandbox and IDR route.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "16",
+            "name": "Finance",
+            "roots": [
+                "modules/Finance"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "Double-entry, settlement/refund allocation, payout claim/retry, owner financial policies.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "17",
+            "name": "Tax / Compliance",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Jurisdiction, rule ports, tax snapshots, invoices, liability ledger, legal policy.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "18",
+            "name": "License",
+            "roots": [
+                "modules/License"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "Template versioning, immutable order snapshot, entitlement, IP certificate, revocation policy.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "19",
+            "name": "Delivery",
+            "roots": [
+                "modules/Delivery"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "One-time grant, redeem concurrency, expiry, entitlement re-check, bounded stream, S3 staging.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "20",
+            "name": "Support / Dispute",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Tickets, evidence, SLA, dispute state, escrow freeze, chargeback and refund authority.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "21",
+            "name": "Integration Hub",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Connectors, vault references, HMAC, replay, signing, SSRF, retries, provider governance.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "22",
+            "name": "Developer / Public API",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Versioned routes, API keys/scopes, quotas, idempotency, partner policy and SLA.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "23",
+            "name": "Notification",
+            "roots": [
+                "modules/Notification"
+            ],
+            "repository_status": "PRESENT \u2014 BLOCKED",
+            "checklist_focus": "Templates, outbox/retry/DLQ, SMTP, SPF/DKIM/DMARC, bounce handling.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "24",
+            "name": "Automation",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND",
+            "checklist_focus": "Declarative JSON AST only, allowlists, idempotency, cooldown, approval and consent.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "25",
+            "name": "Analytics",
+            "roots": [
+                "modules/Analytics"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Event coverage, PII, consent, deduplication, retention, aggregate consistency.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "26",
+            "name": "Operations",
+            "roots": [],
+            "repository_status": "NO MODULE ROOT FOUND (PARTIAL PRIMITIVES)",
+            "checklist_focus": "Readiness, scheduler, DLQ, maintenance/drain, metrics, alerts, runbooks, on-call.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "27",
+            "name": "Admin & Audit",
+            "roots": [
+                "modules/Admin"
+            ],
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
+            "checklist_focus": "Privileged mutations, permission checks, audit events, redaction, maker-checker.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        },
+        {
+            "id": "28",
+            "name": "Settings",
+            "roots": [
+                "modules/Settings"
+            ],
+            "repository_status": "PRESENT \u2014 PARTIAL",
+            "checklist_focus": "Operating-mode capability control plane, versioned config, resolver/guards, transitions.",
+            "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
+            "evidence_rules": [
+                "module_source",
+                "routes",
+                "controllers",
+                "application",
+                "domain",
+                "migrations",
+                "tests",
+                "ci_run"
+            ],
+            "document_targets": [
+                "docs/audit/implementation/MODULE-EVIDENCE.csv",
+                "docs/audit/MODULE-COMPLETION-MATRIX.md",
+                "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
+                "docs/audit/MODULE-RELEASE-GATES.md",
+                "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only"
+        }
+    ],
+    "cross_cutting": {
+        "operating_mode": {
+            "id": "MOM",
+            "name": "Marketplace Operating Mode (cross-cutting architecture audit, not a 29th module)",
+            "checkpoints": [
+                "MOM-00",
+                "MOM-01",
+                "MOM-02",
+                "MOM-03",
+                "MOM-04",
+                "MOM-05",
+                "MOM-06",
+                "MOM-07",
+                "MOM-08"
+            ],
+            "checkpoint_meanings": {
+                "MOM-00": "read-only discovery",
+                "MOM-01": "mode/capability registry",
+                "MOM-02": "persistence/versioning",
+                "MOM-03": "resolver/enforcement across HTTP, application, workers, CLI and scheduler",
+                "MOM-04": "dynamic navigation plus direct-endpoint authorization",
+                "MOM-05": "safe Single \u2192 Multi transition",
+                "MOM-06": "safe Multi \u2192 Single transition",
+                "MOM-07": "cache/events/operations consistency",
+                "MOM-08": "full regression across modes and databases"
+            },
+            "document_targets": [
+                "docs/audit/MODULE-28-MASTER-INVENTORY.md"
+            ],
+            "owner_gate_policy": "never_close_from_ci_only",
+            "owner_gate_note": "no CI signal may close owner decisions for initial mode, capability defaults, seller ownership/commission/settlement, maker-checker roles or transition disposition policy"
+        }
     },
-    {
-      "id": "02",
-      "name": "Catalog",
-      "roots": [
-        "modules/Catalog"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Public/creator/admin reads and writes, cache invalidation, pagination, filters, sort, EXPLAIN.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "03",
-      "name": "Search",
-      "roots": [
-        "modules/Search"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "MySQL FULLTEXT, price/currency filtering, stable ordering, indexes, relevance and staging performance.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "04",
-      "name": "Engagement",
-      "roots": [
-        "modules/Engagement"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Reviews, moderation, reports, wishlists, IDOR, permission grant, live moderation.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "05",
-      "name": "Content / Blog",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Articles/pages/showcase, slug, sanitizer, scheduling, SEO, editorial policy.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "06",
-      "name": "Localization / Multi-Currency",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND (PARTIAL PRIMITIVES)",
-      "checklist_focus": "Locale resolution, translation/fallback, FX snapshots, rate locking, rounding, IDR route.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "07",
-      "name": "Creator",
-      "roots": [
-        "modules/Creator"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Application transitions, ownership, payout-profile encryption, KYC decision.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "08",
-      "name": "Asset",
-      "roots": [
-        "modules/Asset"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "M11–M15 agent-side work; S3, ClamAV, CDN, browser, HARN-09 exact-image proof.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "09",
-      "name": "Services Marketplace",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Gigs, briefs, proposals, contracts, milestones, escrow, deliverables, IP, disputes.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "10",
-      "name": "Cart",
-      "roots": [
-        "modules/Cart"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Atomic quantity update, repricing, TTL races, coupon interactions, concurrency.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "11",
-      "name": "Promotion",
-      "roots": [
-        "modules/Promotion"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE (COUPON CORE)",
-      "checklist_focus": "Coupon reservation/rollback, redemption uniqueness, snapshots; do not infer affiliate campaigns.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "12",
-      "name": "Marketing",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "UTM, attribution, referral/affiliate, campaign, consent, commission reversal.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "13",
-      "name": "Checkout",
-      "roots": [
-        "modules/Checkout"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "State machine, idempotency, coupon reservation, currency/tax snapshots, guest checkout decision.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "14",
-      "name": "Order",
-      "roots": [
-        "modules/Order"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "State transitions, expiry/cancel races, snapshots, refunds, revocation, outbox.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "15",
-      "name": "Payment",
-      "roots": [
-        "modules/Payment"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "Provider preflight, capture, webhook, idempotency, refunds, PayPal sandbox and IDR route.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "16",
-      "name": "Finance",
-      "roots": [
-        "modules/Finance"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "Double-entry, settlement/refund allocation, payout claim/retry, owner financial policies.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "17",
-      "name": "Tax / Compliance",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Jurisdiction, rule ports, tax snapshots, invoices, liability ledger, legal policy.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "18",
-      "name": "License",
-      "roots": [
-        "modules/License"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "Template versioning, immutable order snapshot, entitlement, IP certificate, revocation policy.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "19",
-      "name": "Delivery",
-      "roots": [
-        "modules/Delivery"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "One-time grant, redeem concurrency, expiry, entitlement re-check, bounded stream, S3 staging.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "20",
-      "name": "Support / Dispute",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Tickets, evidence, SLA, dispute state, escrow freeze, chargeback and refund authority.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "21",
-      "name": "Integration Hub",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Connectors, vault references, HMAC, replay, signing, SSRF, retries, provider governance.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "22",
-      "name": "Developer / Public API",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Versioned routes, API keys/scopes, quotas, idempotency, partner policy and SLA.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "23",
-      "name": "Notification",
-      "roots": [
-        "modules/Notification"
-      ],
-      "repository_status": "PRESENT — BLOCKED",
-      "checklist_focus": "Templates, outbox/retry/DLQ, SMTP, SPF/DKIM/DMARC, bounce handling.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "24",
-      "name": "Automation",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND",
-      "checklist_focus": "Declarative JSON AST only, allowlists, idempotency, cooldown, approval and consent.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "25",
-      "name": "Analytics",
-      "roots": [
-        "modules/Analytics"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Event coverage, PII, consent, deduplication, retention, aggregate consistency.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "26",
-      "name": "Operations",
-      "roots": [],
-      "repository_status": "NO MODULE ROOT FOUND (PARTIAL PRIMITIVES)",
-      "checklist_focus": "Readiness, scheduler, DLQ, maintenance/drain, metrics, alerts, runbooks, on-call.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "27",
-      "name": "Admin & Audit",
-      "roots": [
-        "modules/Admin"
-      ],
-      "repository_status": "PRESENT — CI EVIDENCE",
-      "checklist_focus": "Privileged mutations, permission checks, audit events, redaction, maker-checker.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    },
-    {
-      "id": "28",
-      "name": "Settings",
-      "roots": [
-        "modules/Settings"
-      ],
-      "repository_status": "PRESENT — PARTIAL",
-      "checklist_focus": "Operating-mode capability control plane, versioned config, resolver/guards, transitions.",
-      "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
-      "evidence_rules": [
-        "module_source",
-        "routes",
-        "controllers",
-        "application",
-        "domain",
-        "migrations",
-        "tests",
-        "ci_run"
-      ],
-      "document_targets": [
-        "docs/audit/implementation/MODULE-EVIDENCE.csv",
-        "docs/audit/MODULE-COMPLETION-MATRIX.md",
-        "docs/audit/MODULE-FLOW-ACCEPTANCE.csv",
-        "docs/audit/MODULE-RELEASE-GATES.md",
-        "docs/audit/OWNER-VERIFICATION-CHECKLIST.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only"
-    }
-  ],
-  "cross_cutting": {
-    "operating_mode": {
-      "id": "MOM",
-      "name": "Marketplace Operating Mode (cross-cutting architecture audit, not a 29th module)",
-      "checkpoints": [
-        "MOM-00",
-        "MOM-01",
-        "MOM-02",
-        "MOM-03",
-        "MOM-04",
-        "MOM-05",
-        "MOM-06",
-        "MOM-07",
-        "MOM-08"
-      ],
-      "checkpoint_meanings": {
-        "MOM-00": "read-only discovery",
-        "MOM-01": "mode/capability registry",
-        "MOM-02": "persistence/versioning",
-        "MOM-03": "resolver/enforcement across HTTP, application, workers, CLI and scheduler",
-        "MOM-04": "dynamic navigation plus direct-endpoint authorization",
-        "MOM-05": "safe Single → Multi transition",
-        "MOM-06": "safe Multi → Single transition",
-        "MOM-07": "cache/events/operations consistency",
-        "MOM-08": "full regression across modes and databases"
-      },
-      "document_targets": [
-        "docs/audit/MODULE-28-MASTER-INVENTORY.md"
-      ],
-      "owner_gate_policy": "never_close_from_ci_only",
-      "owner_gate_note": "no CI signal may close owner decisions for initial mode, capability defaults, seller ownership/commission/settlement, maker-checker roles or transition disposition policy"
-    }
-  },
-  "owner_gate_policy": "never_close_from_ci_only"
+    "owner_gate_policy": "never_close_from_ci_only"
 }

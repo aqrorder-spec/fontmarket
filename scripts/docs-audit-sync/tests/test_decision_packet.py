@@ -42,30 +42,27 @@ class CommittedPacket(unittest.TestCase):
         self.assertEqual(errors, [])
         fields, rows = read_rows()
         self.assertEqual(fields, dp.COLUMNS)
-        self.assertEqual(len(rows), 36)
-        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 10)
+        self.assertEqual(len(rows), 35)
+        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 9)
         self.assertEqual(sum(1 for r in rows if r["decision_type"] == "policy_decision"), 26)
         # DEC-RAT-01 (2027-01-02): five policy rows RATIFIED-BY-DELEGATION
-        # (the owner's directive recorded in each verdict cell); SCOPE-D06
-        # RATIFIED-BY-DIALOG the same day (D06-BUILD-01's trigger); the other
-        # 30 stay OPEN with blank verdicts. The lane pins BOTH halves so a
-        # future silent change in either direction fails here. NOTE: when the
-        # D06 domain gains its module root, its register row leaves the
-        # no-root set and SCOPE-D06 must exit this packet (the validator's
-        # own coverage contract) — resync this lane in that same push, with
-        # the ratification log preserving the record.
+        # (the owner's directive recorded in each verdict cell). SCOPE-D06 was
+        # RATIFIED-BY-DIALOG the same day and EXITED the packet when the D06
+        # domain gained its module root (D06-BUILD-01's closure — the
+        # validator's coverage contract: scope rows cover exactly the
+        # register's still-no-root domains; the ratification log preserves
+        # the MVP_REQUIRED record). The packet is 35 rows: the five DECs +
+        # 30 blanks. The lane pins BOTH halves so a future silent change in
+        # either direction fails here.
+        self.assertEqual(len(rows), 35)
         ratified = [r for r in rows if r["status"] == "RATIFIED"]
         self.assertEqual(
             sorted(r["item_id"] for r in ratified),
-            ["DEC-020", "DEC-022", "DEC-023", "DEC-026", "DEC-027", "SCOPE-D06"],
+            ["DEC-020", "DEC-022", "DEC-023", "DEC-026", "DEC-027"],
         )
         for r in ratified:
-            if r["item_id"] == "SCOPE-D06":
-                self.assertEqual(r["decision_type"], "scope_decision")
-                self.assertTrue(r["owner_verdict"].startswith("MVP_REQUIRED (OWNER SCOPE VERDICT, dialog 2027-01-02"))
-            else:
-                self.assertEqual(r["decision_type"], "policy_decision")
-                self.assertIn("DELEGATED (owner directive 2027-01-02", r["owner_verdict"])
+            self.assertEqual(r["decision_type"], "policy_decision")
+            self.assertIn("DELEGATED (owner directive 2027-01-02", r["owner_verdict"])
             self.assertEqual(r["verdict_date"], "2027-01-02")
         for r in rows:
             if r["status"] == "OPEN":

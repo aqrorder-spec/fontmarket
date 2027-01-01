@@ -42,9 +42,9 @@
 
 ## 4. Acceptance criteria
 
-- [ ] RED observed for every behavioral lane family (window refusals, UNIQUE classification, gate fail-closed) before GREEN.
-- [ ] Full local suite: only the recorded instrument deltas; Security suite green with the new gate lane.
-- [ ] Contract v8 verified by regen-script + CI Matrix on both engines + parity; `MigrationInventoryTest` green at 46; no PK touched, no FK removed; one table + one FK + one unique added (80/102/69).
-- [ ] The rate path is append-only (no UPDATE anywhere); the three typed refusals never fall back silently.
-- [ ] No credential, no external rate API, no invented TTL/legal rate, no owner gate closed (SCOPE-D17 stays OPEN; the 21 OPEN policy rows untouched).
-- [ ] CI + Docs Audit Sync green at the evidence commit, read step-by-step; the register D06 row carries module_root + IMPLEMENTED + CI_PASS evidence.
+- [x] RED observed for every behavioral lane family (window refusals, UNIQUE classification, gate fail-closed) before GREEN.
+- [x] Full local suite: only the recorded instrument deltas; Security suite green with the new gate lane.
+- [x] Contract v8 verified by regen-script + CI Matrix on both engines + parity; `MigrationInventoryTest` green at 46; no PK touched, no FK removed; one table + one FK + one unique added (80/102/69).
+- [x] The rate path is append-only (no UPDATE anywhere); the three typed refusals never fall back silently.
+- [x] No credential, no external rate API, no invented TTL/legal rate, no owner gate closed (SCOPE-D17 stays OPEN; the 21 OPEN policy rows untouched).
+- [x] CI + Docs Audit Sync green at the evidence commit, read step-by-step; the register D06 row carries module_root + IMPLEMENTED + CI_PASS evidence.
