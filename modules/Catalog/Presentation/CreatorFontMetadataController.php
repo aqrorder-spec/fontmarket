@@ -24,6 +24,12 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  */
 final class CreatorFontMetadataController extends Controller
 {
+    /** PM-RIDER-03 (PM3-CAT-04): one metadata list's item ceiling (chars). */
+    private const MAX_ITEM_LENGTH = 100;
+
+    /** PM-RIDER-03 (PM3-CAT-04): one metadata list's item-count ceiling. */
+    private const MAX_ITEMS = 64;
+
     public function save(int $productId): ResponseInterface
     {
         $classification = (string) $this->request->getPost('classification');
@@ -68,6 +74,11 @@ final class CreatorFontMetadataController extends Controller
     /**
      * Comma/space-separated input => string list; null when empty.
      *
+     * PM-RIDER-03 (PM3-CAT-04): the list is CAPPED — item ≤ 100 chars,
+     * list ≤ 64 items (self::MAX_ITEM_LENGTH / self::MAX_ITEMS) — an
+     * unbounded list was stored verbatim into the JSON columns with no
+     * validation floor at this boundary.
+     *
      * @return list<string>|null
      */
     private function splitList(string $field): ?array
@@ -81,7 +92,29 @@ final class CreatorFontMetadataController extends Controller
         $items = preg_split('/[\s,]+/u', trim($value)) ?: [];
         $items = array_values(array_filter($items, static fn (string $item): bool => $item !== ''));
 
-        return $items === [] ? null : $items;
+        if ($items === []) {
+            return null;
+        }
+
+        if (count($items) > self::MAX_ITEMS) {
+            throw new \InvalidArgumentException(sprintf(
+                'The %s list accepts at most %d items.',
+                str_replace('_', ' ', $field),
+                self::MAX_ITEMS,
+            ));
+        }
+
+        foreach ($items as $item) {
+            if (mb_strlen($item) > self::MAX_ITEM_LENGTH) {
+                throw new \InvalidArgumentException(sprintf(
+                    'Each %s entry accepts at most %d characters.',
+                    str_replace('_', ' ', $field),
+                    self::MAX_ITEM_LENGTH,
+                ));
+            }
+        }
+
+        return $items;
     }
 
     /** Fallback guest context when the session filter failed to resolve one. */

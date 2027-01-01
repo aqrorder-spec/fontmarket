@@ -399,12 +399,12 @@ final class ModerationWorkflowTest extends TestCase
 
     private function suspend(): SuspendProduct
     {
-        return CatalogCommandsFactory::suspendProduct($this->audit);
+        return CatalogCommandsFactory::suspendProduct($this->outbox, $this->audit);
     }
 
     private function resolve(): ResolveSuspension
     {
-        return CatalogCommandsFactory::resolveSuspension($this->audit);
+        return CatalogCommandsFactory::resolveSuspension($this->outbox, $this->audit);
     }
 
     private function walkToPublished(): void

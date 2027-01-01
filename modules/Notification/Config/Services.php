@@ -78,6 +78,12 @@ final class Services
         );
 
         self::factory(
+            'replayOutboxEvent',
+            static fn (): \Modules\Notification\Application\ReplayOutboxEvent
+                => DatabaseProvider::replayOutboxEvent(),
+        );
+
+        self::factory(
             'dispatchEmailNotification',
             static fn (): \Modules\Notification\Application\Commands\DispatchEmailNotification
                 => DatabaseProvider::dispatchEmailNotification(),
@@ -177,6 +183,16 @@ final class Services
         return self::resolve(
             'outboxProcessor',
             \Modules\Notification\Application\OutboxProcessor::class,
+            $fresh,
+        );
+    }
+
+    /** PM-RIDER-03 (PM5-NOT-04): the operator replay use case behind `spark outbox:replay`. */
+    public static function replayOutboxEvent(bool $fresh = false): \Modules\Notification\Application\ReplayOutboxEvent
+    {
+        return self::resolve(
+            'replayOutboxEvent',
+            \Modules\Notification\Application\ReplayOutboxEvent::class,
             $fresh,
         );
     }

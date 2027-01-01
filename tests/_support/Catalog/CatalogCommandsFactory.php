@@ -108,29 +108,32 @@ final class CatalogCommandsFactory
         );
     }
 
-    public static function suspendProduct(SpyAuditWriter $audit): SuspendProduct
+    public static function suspendProduct(SpyOutbox $outbox, SpyAuditWriter $audit): SuspendProduct
     {
         return new SuspendProduct(
             DatabaseProvider::productRepository(),
             self::recordVersion(),
+            $outbox,
             $audit,
         );
     }
 
-    public static function resolveSuspension(SpyAuditWriter $audit): ResolveSuspension
+    public static function resolveSuspension(SpyOutbox $outbox, SpyAuditWriter $audit): ResolveSuspension
     {
         return new ResolveSuspension(
             DatabaseProvider::productRepository(),
             self::recordVersion(),
+            $outbox,
             $audit,
         );
     }
 
-    public static function archiveProduct(SpyAuditWriter $audit): ArchiveProduct
+    public static function archiveProduct(SpyOutbox $outbox, SpyAuditWriter $audit): ArchiveProduct
     {
         return new ArchiveProduct(
             DatabaseProvider::productRepository(),
             self::recordVersion(),
+            $outbox,
             $audit,
             new FixedClock(),
         );

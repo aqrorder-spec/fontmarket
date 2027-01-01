@@ -30,6 +30,9 @@ final class TaxonomyRepository implements TaxonomyRepositoryInterface
 {
     private const PROJECTION = 'id, slug, name, is_active, created_at, updated_at';
 
+    /** PM-RIDER-03 (PM3-CAT-06): the taxonomy list's read ceiling. */
+    private const LIST_LIMIT = 500;
+
     public function __construct(
         private readonly CategoriesModel $categories,
         private readonly TagsModel $tags,
@@ -118,9 +121,13 @@ final class TaxonomyRepository implements TaxonomyRepositoryInterface
             $builder->where('is_active', 1);
         }
 
+        // PM-RIDER-03 (PM3-CAT-06): the read is BOUNDED — LIMIT 500
+        // (self::LIST_LIMIT). The unbounded taxonomy list fed every
+        // taxonomy selector; a real taxonomy never approaches the ceiling.
         $rows = $builder
             ->orderBy('name', 'ASC')
             ->orderBy('id', 'ASC')
+            ->limit(self::LIST_LIMIT)
             ->get()
             ->getResultArray();
 

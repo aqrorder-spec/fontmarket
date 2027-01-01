@@ -434,6 +434,7 @@ final class Services
             return new SuspendProduct(
                 self::productRepository(),
                 self::recordProductVersion(),
+                service('outbox'),
                 service('auditWriter'),
             );
         });
@@ -445,6 +446,7 @@ final class Services
             return new ResolveSuspension(
                 self::productRepository(),
                 self::recordProductVersion(),
+                service('outbox'),
                 service('auditWriter'),
             );
         });
@@ -456,6 +458,7 @@ final class Services
             return new ArchiveProduct(
                 self::productRepository(),
                 self::recordProductVersion(),
+                service('outbox'),
                 service('auditWriter'),
                 service('clock'),
             );

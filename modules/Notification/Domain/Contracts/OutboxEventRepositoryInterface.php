@@ -22,6 +22,12 @@ interface OutboxEventRepositoryInterface
     public function findById(int $id): ?OutboxEvent;
 
     /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): lookup by the row's public
+     * event_id ('OE-…' string) — the operator replay path's identifier.
+     */
+    public function findByEventId(string $eventId): ?OutboxEvent;
+
+    /**
      * Rows ready for one drain pass, ordered by id ASC:
      *   - 'pending' rows with no retry deadline or a deadline that elapsed;
      *   - 'processing' rows whose lease elapsed (crash recovery).
@@ -42,6 +48,18 @@ interface OutboxEventRepositoryInterface
      * @return bool true when this drain claimed the row
      */
     public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool;
+
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): the operator replay claim —
+     * unconditional by status EXCEPT an ACTIVE foreign lease (a row in
+     * 'processing' with an un-elapsed lease belongs to a live drain and
+     * stays untouchable); pending-in-backoff, processed, and failed (the
+     * dead letter) rows are claimable, consuming one attempts budget like
+     * any claim.
+     *
+     * @return bool true when the operator replay claimed the row
+     */
+    public function claimForReplay(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool;
 
     /**
      * Publish succeeded — terminal. FENCED (PM5-REM-02, PM-AUD-05

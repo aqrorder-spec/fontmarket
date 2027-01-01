@@ -308,9 +308,13 @@ final class CreatorProductsController extends Controller
             'family_name'     => ['label' => 'Family name', 'rules' => 'required|max_length[191]'],
             'foundry'         => ['label' => 'Foundry', 'rules' => 'permit_empty|max_length[191]'],
             'short_description' => ['label' => 'Short description', 'rules' => 'permit_empty|max_length[255]'],
-            'full_description'  => ['label' => 'Full description', 'rules' => 'permit_empty'],
-            'design_story'    => ['label' => 'Design story', 'rules' => 'permit_empty'],
-            'usage_notes'     => ['label' => 'Usage notes', 'rules' => 'permit_empty'],
+            // PM-RIDER-03 (PM3-CAT-04): the TEXT storage floor — 65535
+            // bytes ÷ utf8mb4's worst-case 4 bytes per char = 16383 chars,
+            // byte-safe by construction (a body over the TEXT budget was a
+            // raw 'Data too long' at the engine, under strict mode).
+            'full_description'  => ['label' => 'Full description', 'rules' => 'permit_empty|max_length[16383]'],
+            'design_story'    => ['label' => 'Design story', 'rules' => 'permit_empty|max_length[16383]'],
+            'usage_notes'     => ['label' => 'Usage notes', 'rules' => 'permit_empty|max_length[16383]'],
         ];
     }
 

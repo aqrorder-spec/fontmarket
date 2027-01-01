@@ -10,6 +10,7 @@ use Common\Time\Clock;
 use Modules\Identity\Domain\Contracts\IdentityTokenRepositoryInterface;
 use Modules\Identity\Domain\Contracts\UserProfileRepositoryInterface;
 use Modules\Identity\Domain\Entities\IdentityToken;
+use Modules\Identity\Domain\Exceptions\IdentityTokenAlreadyPending;
 use Modules\Identity\Domain\IdentityTokenPolicy;
 use Modules\Identity\Infrastructure\ShieldUserRepository;
 use Throwable;
@@ -81,7 +82,19 @@ final class RequestEmailVerification
             ->format('Y-m-d H:i:s');
         $token->consumedAt  = null;
 
-        $this->tokens->add($token);
+        try {
+            // PM-RIDER-03 (PM5 §2.4, S1): the pending anchor's collision —
+            // a concurrent re-issue landed its pending row first; the loser
+            // answers the typed refusal and the surface keeps its own
+            // outcome (the winner's email went out; never a 500).
+            $this->tokens->add($token);
+        } catch (IdentityTokenAlreadyPending $concurrent) {
+            log_message('warning', '[identity] concurrent verification issue for user #{id}: the winner\'s link is live', [
+                'id' => $userId,
+            ]);
+
+            return true;
+        }
 
         $sent = false;
 

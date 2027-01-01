@@ -43,10 +43,15 @@ final class ProductVersionRepository implements ProductVersionRepositoryInterfac
             ->where('product_id', $productId)
             ->countAllResults();
 
+        // PM-RIDER-03 (PM3-CAT-06): the versions page's allowlisted key
+        // ('id') is HONORED — id DESC; the default (version DESC, id DESC)
+        // is unchanged for callers that never pass a sort.
+        $sortColumn = $page->sort === 'id' ? 'id' : 'version';
+
         $rows = $this->model->builder()
             ->select(self::PROJECTION)
             ->where('product_id', $productId)
-            ->orderBy('version', 'DESC')
+            ->orderBy($sortColumn, 'DESC')
             ->orderBy('id', 'DESC')
             ->limit($page->perPage, $page->offset())
             ->get()

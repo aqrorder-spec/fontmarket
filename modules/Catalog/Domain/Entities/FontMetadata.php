@@ -143,6 +143,12 @@ final class FontMetadata
             return null;
         }
 
-        return json_decode($json, true);
+        // PM-RIDER-03 (PM3-CAT-07): the decode gate — the five JSON
+        // columns are list-shaped by encode-on-write; a scalar decode
+        // (a hand-edited row, a truncated prefix) answers null rather
+        // than leaking the scalar through the ViewModel contract.
+        $decoded = json_decode($json, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 }

@@ -80,7 +80,9 @@ final class AdminReviewModerationController extends Controller
         } catch (Throwable $failure) {
             log_message('error', '[engagement] moderation queue failed: {msg}', ['msg' => $failure->getMessage()]);
 
-            return view('admin/engagement/reviews', $this->viewModel(['rows' => null, 'reports' => null], 'Loading the moderation queue failed. Please try again.'));
+            // PM-RIDER-03 (PM4-ENG-04 / PM3-SRC-02): the admin queue's
+            // outage is a 503, never a 200 "Loading …" mask.
+            return service('response')->setStatusCode(503)->setBody(view('admin/engagement/reviews', $this->viewModel(['rows' => null, 'reports' => null], 'Loading the moderation queue failed. Please try again.')));
         }
 
         return view('admin/engagement/reviews', $this->viewModel([

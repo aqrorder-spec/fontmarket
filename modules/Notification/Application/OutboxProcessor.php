@@ -114,6 +114,60 @@ final class OutboxProcessor
         return $processed;
     }
 
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): force ONE row through the
+     * SAME drain machinery — the operator replay path (spark
+     * outbox:replay), for a dead letter whose subscriber bug was fixed, a
+     * pending row sitting in its backoff window, or an audit re-notify.
+     *
+     * The claim is claimForReplay (every status except an ACTIVE foreign
+     * lease — a live drain's row stays untouchable, the PM5-REM-02 fence),
+     * and consumes one attempts budget like any claim. The dispatch and
+     * the fenced terminal writes are EXACTLY process()'s — the replay
+     * never invents its own semantics; the subscribers' dedupe gates make
+     * the redelivery safe (PM5-REM-02's standing posture).
+     *
+     * @return bool false when the row is unknown or held by an active lease
+     */
+    public function replayOne(int $id): bool
+    {
+        $event = $this->events->findById($id);
+
+        if ($event === null) {
+            return false;
+        }
+
+        $now        = $this->clock->now();
+        $leaseUntil = $now->modify(
+            sprintf('+%d seconds', NotificationRules::PROCESSING_LEASE_SECONDS),
+        );
+
+        if (! $this->events->claimForReplay($id, $now, $leaseUntil)) {
+            return false;
+        }
+
+        try {
+            $replayed = ReplayedDomainEvent::fromOutboxEvent($event);
+            $this->dispatcher->dispatch($replayed);
+        } catch (Throwable $failure) {
+            $this->handleFailure($id, $event->attempts + 1, $failure, $leaseUntil);
+
+            return true;
+        }
+
+        if (! $this->events->markProcessed($id, $leaseUntil)) {
+            log_message(
+                'warning',
+                '[outbox] row {id} fenced out at its terminal write: a newer claim owns it',
+                ['id' => $id],
+            );
+
+            return true;
+        }
+
+        return true;
+    }
+
     private function handleFailure(int $id, int $attempts, Throwable $failure, DateTimeImmutable $lease): void
     {
         // VARCHAR(500) column budget; mb-safe truncation.

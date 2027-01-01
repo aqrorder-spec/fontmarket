@@ -254,6 +254,49 @@ final class SearchResultsPageTest extends TestCase
         $this->assertArrayHasKey('errors', $decoded['error']);
     }
 
+    /**
+     * PM-RIDER-03 (PM3-SRC-02 closure completion, 2027-01-01): the JSON arm
+     * of the failure-mask family. The index surface's 503 recipe had been
+     * remediated at PM3-SRC-02 while `suggest` still caught
+     * InvalidSearchTerm only — a DB failure in suggest was a framework
+     * 500 with no module-controlled envelope. The failure is injected at
+     * the same query seam as the index lane above (a throwing suggest
+     * double in the service registry, restored in finally).
+     */
+    public function testASuggestInfrastructureFailureAnswers503WithoutLeakingSql(): void
+    {
+        $this->stageProduct(1, 'Grotesk Sans');
+
+        $shared   = new \ReflectionProperty(\Modules\Search\Config\Services::class, 'shared');
+        $original = $shared->getValue();
+
+        $shared->setValue(null, ['searchQuery' => new class implements \Modules\Search\Application\Contracts\SearchQueryInterface {
+            public function search(\Modules\Search\Domain\ValueObjects\SearchCriteria $criteria): \Common\Pagination\PageResult
+            {
+                return new \Common\Pagination\PageResult([], 1, 20, 0);
+            }
+
+            public function suggest(string $rawTerm, int $limit = 5): array
+            {
+                throw new \RuntimeException("SQLSTATE[42S22]: Unknown column 'font_families.family_name' in 'where clause'");
+            }
+        }]);
+
+        try {
+            $result = $this->get('search/suggest?q=Grotesk');
+        } finally {
+            $shared->setValue(null, $original);
+        }
+
+        $result->assertStatus(503);
+
+        $decoded = json_decode((string) $result->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame('SEARCH_UNAVAILABLE', $decoded['error']['code']);
+        $this->assertStringNotContainsString('SQLSTATE', (string) $result->getJSON());
+        $this->assertStringNotContainsString('family_name', (string) $result->getJSON());
+    }
+
     // ----------------------------------------------------------------
     // Helpers
     // ----------------------------------------------------------------

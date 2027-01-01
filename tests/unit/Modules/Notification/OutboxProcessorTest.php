@@ -283,7 +283,10 @@ final class OutboxProcessorTest extends TestCase
 
         $this->assertNotNull($row);
         $this->assertSame(OutboxStatus::Processing, $row->status);
-        $this->assertSame(0, $row->attempts, 'the stale reschedule moved nothing — no attempts change under a fenced-out lease.');
+        // PM-RIDER-03 (PM5-NOT-04): attempts now advances IN THE CLAIM —
+        // each drain's try counts (the fenced-out stale write still moved
+        // nothing: status + lease intact below).
+        $this->assertSame(2, $row->attempts, 'both drains\' claims consumed budget; the stale reschedule still moved nothing.');
     }
 
     public function testAMarkProcessedFailureAbortsTheDrainLoudly(): void
@@ -319,7 +322,11 @@ final class OutboxProcessorTest extends TestCase
         $row = $events->findById($id);
 
         self::assertNotNull($row);
-        self::assertSame(0, $row->attempts, 'handleFailure never ran — a terminal-write failure is NOT a delivery failure; the row recovers by its lease.');
+        // PM-RIDER-03 (PM5-NOT-04): the claim consumed one budget;
+        // handleFailure never ran — the status and last error prove it
+        // (a terminal-write failure is NOT a delivery failure; the row
+        // recovers by its lease).
+        self::assertSame(1, $row->attempts);
         self::assertNotSame(OutboxStatus::Failed, $row->status);
     }
 }
@@ -357,6 +364,16 @@ final class MarkProcessedThrowingRepository implements \Modules\Notification\Dom
     public function findDue(int $limit, DateTimeImmutable $now): array
     {
         return $this->inner->findDue($limit, $now);
+    }
+
+    public function findByEventId(string $eventId): ?OutboxEvent
+    {
+        return $this->inner->findByEventId($eventId);
+    }
+
+    public function claimForReplay(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
+    {
+        return $this->inner->claimForReplay($id, $now, $leaseUntil);
     }
 
     public function claim(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool

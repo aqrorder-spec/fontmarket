@@ -64,13 +64,17 @@ final class ReviewController extends Controller
         } catch (Throwable $failure) {
             log_message('error', '[engagement] review list failed: {msg}', ['msg' => $failure->getMessage()]);
 
-            return view('storefront/catalog/reviews', $this->viewModel([
+            // PM-RIDER-03 (PM4-ENG-04 / PM3-SRC-02): an infrastructure
+            // failure is a 503, never a 200 "Loading … failed" mask — a
+            // real outage must be visible to clients, caches and
+            // status-code monitoring.
+            return service('response')->setStatusCode(503)->setBody(view('storefront/catalog/reviews', $this->viewModel([
                 'product'  => $product,
                 'reviews'  => null,
                 'summary'  => null,
                 'own'      => null,
                 'flags'    => $this->capabilityFlags($product),
-            ], 'Loading reviews failed. Please try again.'));
+            ], 'Loading reviews failed. Please try again.')));
         }
 
         return view('storefront/catalog/reviews', $this->viewModel([

@@ -59,7 +59,11 @@ final class EmailVerificationAtomicityTest extends TestCase
         // the WHOLE unit must roll back over the persisted state.
         $user     = $this->registerUser('f15-t01@example.test', 'f15-t01-user');
         $rawToken = $this->tokenFromEmail(0);
-        $sibling  = $this->stagePendingToken($user['id']);
+        // PM-RIDER-03 (S1): the pending anchor holds ONE pending row per
+        // (user, purpose) — the surviving sibling is the cross-purpose one
+        // (the second email_verify sibling the lane used to stage was the
+        // anchor's own defect class, a second pending link for one user).
+        $sibling  = $this->stagePendingToken($user['id'], '+1 day', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
 
         $command = $this->buildCommand($this->failingProfileRepository());
 
@@ -103,7 +107,11 @@ final class EmailVerificationAtomicityTest extends TestCase
         // never silently consume the token and answer success.
         $user     = $this->registerUser('f15-t02@example.test', 'f15-t02-user');
         $rawToken = $this->tokenFromEmail(0);
-        $sibling  = $this->stagePendingToken($user['id']);
+        // PM-RIDER-03 (S1): the pending anchor holds ONE pending row per
+        // (user, purpose) — the surviving sibling is the cross-purpose one
+        // (the second email_verify sibling the lane used to stage was the
+        // anchor's own defect class, a second pending link for one user).
+        $sibling  = $this->stagePendingToken($user['id'], '+1 day', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
 
         db()->table('user_profiles')->where('user_id', $user['id'])->delete();
 
@@ -131,7 +139,11 @@ final class EmailVerificationAtomicityTest extends TestCase
         // F15-T03: the happy path commits every mutation as one unit.
         $user     = $this->registerUser('f15-t03@example.test', 'f15-t03-user');
         $rawToken = $this->tokenFromEmail(0);
-        $sibling  = $this->stagePendingToken($user['id']);
+        // PM-RIDER-03 (S1): the pending anchor holds ONE pending row per
+        // (user, purpose) — the surviving sibling is the cross-purpose one
+        // (the second email_verify sibling the lane used to stage was the
+        // anchor's own defect class, a second pending link for one user).
+        $sibling  = $this->stagePendingToken($user['id'], '+1 day', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
 
         $confirm = $this->withHeaders($this->csrfHeader())->post('auth/verify', [
             'token' => $rawToken,
@@ -146,10 +158,13 @@ final class EmailVerificationAtomicityTest extends TestCase
         $this->assertNotNull($row);
         $this->assertNotNull($row['consumed_at'], 'the one-time token is consumed');
 
-        // The winner's sweep: the sibling pending row is gone.
-        $this->assertSame(0, db()->table('identity_tokens')
-            ->where('token_hash', IdentityTokenPolicy::hashOf($sibling))
-            ->countAllResults());
+        // PM-RIDER-03 (S1): the surviving sibling is the cross-purpose one
+        // — the claim sweeps same-purpose pendings only, and the anchor
+        // already forbids a second pending email_verify row.
+        $this->seeInDatabase('identity_tokens', [
+            'token_hash'  => IdentityTokenPolicy::hashOf($sibling),
+            'consumed_at' => null,
+        ]);
 
         $this->assertNotNull($this->profileVerifiedAt($user['id']));
 
@@ -203,19 +218,36 @@ final class EmailVerificationAtomicityTest extends TestCase
         $user = $this->registerUser('f15-t05@example.test', 'f15-t05-user');
 
         $garbage      = IdentityTokenPolicy::generateRawToken();
-        $expired      = $this->stagePendingToken($user['id'], '-1 second');
-        $wrongPurpose = $this->stagePendingToken($user['id'], '+1 day', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
-        $superseded   = $this->stagePendingToken($user['id']);
-        $consumed     = $this->stagePendingToken($user['id']);
 
-        // The issue-path sweep deletes the superseded row; the consumed
-        // candidate is staged stamped.
+        // PM-RIDER-03 (S1): the pending anchor holds ONE pending
+        // email_verify row per user — the registration's own pending row
+        // is swept first (the issue path's own deletePending discipline,
+        // anchored in the schema now), then each same-purpose candidate
+        // shape is staged, swept, then the next. The wrong-purpose row
+        // coexists (different anchor key); the consumed row's anchor is
+        // NULL.
         db()->table('identity_tokens')
-            ->where('token_hash', IdentityTokenPolicy::hashOf($superseded))
+            ->where('user_id', $user['id'])
+            ->where('purpose', IdentityTokenPolicy::PURPOSE_EMAIL_VERIFY)
+            ->where('consumed_at', null)
             ->delete();
+        $wrongPurpose = $this->stagePendingToken($user['id'], '+1 day', IdentityTokenPolicy::PURPOSE_PASSWORD_RESET);
+
+        $consumed = $this->stagePendingToken($user['id']);
         db()->table('identity_tokens')
             ->where('token_hash', IdentityTokenPolicy::hashOf($consumed))
             ->update(['consumed_at' => date('Y-m-d H:i:s')]);
+
+        $expired = $this->stagePendingToken($user['id'], '-1 second');
+        db()->table('identity_tokens')
+            ->where('token_hash', IdentityTokenPolicy::hashOf($expired))
+            ->delete();
+
+        // The superseded candidate: staged, then swept by the issue path.
+        $superseded = $this->stagePendingToken($user['id']);
+        db()->table('identity_tokens')
+            ->where('token_hash', IdentityTokenPolicy::hashOf($superseded))
+            ->delete();
 
         $targets = [];
 

@@ -113,7 +113,12 @@ final class AdminTaxonomyController extends Controller
 
     private function update(TaxonomyType $type, int $id): ResponseInterface
     {
-        if (! $this->validate($this->rules())) {
+        // PM-RIDER-03 (PM3-CAT-04): the update path validates the NAME only —
+        // slug is immutable on update (the update command's own signature
+        // takes name + is_active; the old shared rule set validated a slug
+        // that was never passed, a dead rule promising a rename the flow
+        // never performed).
+        if (! $this->validate($this->updateRules())) {
             return redirect()->to('admin/catalog/taxonomy')
                 ->with('errors', $this->validator->getErrors());
         }
@@ -147,6 +152,20 @@ final class AdminTaxonomyController extends Controller
         return [
             'name' => ['label' => 'Name', 'rules' => 'required|max_length[191]'],
             'slug' => ['label' => 'Slug', 'rules' => 'required|max_length[191]|alpha_dash'],
+        ];
+    }
+
+    /**
+     * PM-RIDER-03 (PM3-CAT-04): the update path's rule set — name only
+     * (slug is immutable: the command never takes it; the create flow's
+     * rules() above is unchanged).
+     *
+     * @return array<string, array{label: string, rules: string}>
+     */
+    private function updateRules(): array
+    {
+        return [
+            'name' => ['label' => 'Name', 'rules' => 'required|max_length[191]'],
         ];
     }
 

@@ -120,7 +120,7 @@ final class AssetTablesMigrationTest extends TestCase
         // asset_versions.asset_id -> assets.id
         try {
             db()->table('asset_versions')->insert([
-                'asset_id'     => 999,
+                'asset_id'     => 4294967295, // PM-RIDER-03: the INT UNSIGNED max as the no-such-asset probe (same latent-hazard fix as the user probe below)
                 'version_no'   => 1,
                 'object_key'   => 'public/AAAAAAAAAAAAAAAAAAAA3.otf',
                 'status'       => 'uploaded',
@@ -134,10 +134,15 @@ final class AssetTablesMigrationTest extends TestCase
         }
         self::assertTrue($violated, 'FK asset_versions.asset_id -> assets.id must be enforced.');
 
+                // PM-RIDER-03 (2027-01-02): the "no such user" probe id is
+                // the INT UNSIGNED maximum — the shared schema's users
+                // autoincrement reached 999 under this batch's new lanes
+                // (the latent ordering hazard of the shared-db design
+                // detonated; 999 stopped being "no such user").
         // asset_upload_sessions.user_id -> users.id
         try {
             db()->table('asset_upload_sessions')->insert([
-                'user_id'      => 999,
+                'user_id'      => 4294967295,
                 'asset_class'  => 'public',
                 'kind'         => 'cover',
                 'staging_key'  => 'quarantine-staging/AAAAAAAAAAAAAAAAAAAA4.otf',

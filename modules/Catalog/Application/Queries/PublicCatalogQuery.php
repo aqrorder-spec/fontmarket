@@ -15,6 +15,7 @@ use Modules\Catalog\Domain\Contracts\FontMetadataRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\FontStyleRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductLicenseOptionRepositoryInterface;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
+use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Contracts\RelatedProductReadInterface;
 use Modules\Catalog\Domain\Contracts\TaxonomyRepositoryInterface;
 use Modules\Catalog\Domain\Entities\FontStyle;
@@ -190,7 +191,16 @@ final class PublicCatalogQuery implements PublishedProductQueryInterface
         );
 
         return new ProductDetail(
-            product: $row,
+            // PM-RIDER-03 (PM3-CAT-07): the public row is normalized through
+            // the entity's own typed shape (Product::fromRow()->toArray())
+            // — the creator surface's shape exactly, is_int holds on both
+            // (the raw driver row carried string ids under SQLite). The
+            // joined extras the detail view reads (family_name/foundry)
+            // ride alongside, unchanged.
+            product: Product::fromRow($row)->toArray() + [
+                'family_name' => (string) ($row['family_name'] ?? ''),
+                'foundry'     => isset($row['foundry']) && $row['foundry'] !== null ? (string) $row['foundry'] : null,
+            ],
             familyName: (string) ($row['family_name'] ?? ''),
             foundry: isset($row['foundry']) && $row['foundry'] !== null ? (string) $row['foundry'] : null,
             styles: $styles,

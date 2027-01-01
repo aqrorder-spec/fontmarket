@@ -62,7 +62,21 @@ final class RequestPasswordReset
             ->format('Y-m-d H:i:s');
         $token->consumedAt  = null;
 
-        $this->tokens->add($token);
+        try {
+            // PM-RIDER-03 (PM5 §2.4, S1): the pending anchor's collision —
+            // a concurrent request landed its pending row first; the loser
+            // answers the typed refusal (both CI4 shapes, verified by the
+            // repository's own re-read). The user-visible outcome stays
+            // the surface's own generic one — the winner's email went out;
+            // no enumeration change, never a 500.
+            $this->tokens->add($token);
+        } catch (IdentityTokenAlreadyPending $concurrent) {
+            log_message('warning', '[identity] concurrent reset issue for user #{id}: the winner\'s link is live', [
+                'id' => $userId,
+            ]);
+
+            return;
+        }
 
         $sent = false;
 

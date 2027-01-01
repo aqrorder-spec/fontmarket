@@ -39,6 +39,17 @@ final class InMemoryOutboxEventRepository implements OutboxEventRepositoryInterf
         return isset($this->rows[$id]) ? OutboxEvent::fromRow($this->rows[$id]) : null;
     }
 
+    public function findByEventId(string $eventId): ?OutboxEvent
+    {
+        foreach ($this->rows as $row) {
+            if ((string) ($row['event_id'] ?? '') === $eventId) {
+                return OutboxEvent::fromRow($row);
+            }
+        }
+
+        return null;
+    }
+
     public function findDue(int $limit, DateTimeImmutable $now): array
     {
         $nowString = $now->format('Y-m-d H:i:s');
@@ -85,9 +96,38 @@ final class InMemoryOutboxEventRepository implements OutboxEventRepositoryInterf
             return false;
         }
 
+        // PM-RIDER-03 (PM5-NOT-04): attempts-in-claim (mirrors the SQL).
         $this->rows[$id]['status']          = OutboxStatus::Processing->value;
         $this->rows[$id]['next_attempt_at'] = $leaseUntil->format('Y-m-d H:i:s');
         $this->rows[$id]['updated_at']      = $nowString;
+        $this->rows[$id]['attempts']        = (int) ($this->rows[$id]['attempts'] ?? 0) + 1;
+
+        return true;
+    }
+
+    public function claimForReplay(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
+    {
+        if (! isset($this->rows[$id])) {
+            return false;
+        }
+
+        $row       = $this->rows[$id];
+        $nowString = $now->format('Y-m-d H:i:s');
+
+        // Mirrors the SQL: everything is claimable EXCEPT an active
+        // foreign lease (processing with an un-elapsed lease).
+        $unclaimable = $row['status'] === OutboxStatus::Processing->value
+            && ($row['next_attempt_at'] ?? null) !== null
+            && (string) $row['next_attempt_at'] > $nowString;
+
+        if ($unclaimable) {
+            return false;
+        }
+
+        $this->rows[$id]['status']          = OutboxStatus::Processing->value;
+        $this->rows[$id]['next_attempt_at'] = $leaseUntil->format('Y-m-d H:i:s');
+        $this->rows[$id]['updated_at']      = $nowString;
+        $this->rows[$id]['attempts']        = (int) ($this->rows[$id]['attempts'] ?? 0) + 1;
 
         return true;
     }

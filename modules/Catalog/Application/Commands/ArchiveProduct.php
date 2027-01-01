@@ -12,12 +12,14 @@ use Common\Cache\CacheAside;
 use Common\Cache\CacheNamespaces;
 use Common\Tx\AtomicTransaction;
 use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\OutboxInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Common\Time\Clock;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Events\ProductArchived;
 use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
 
@@ -31,7 +33,11 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  * ratification (a moderation-side archive is the alternative).
  *
  * Sets archived_at (governance stamp), records the version snapshot,
- * audits the action. No outbox event (PRD §8.4 lists none for archival).
+ * audits the action. PM-RIDER-03 (PM3-CAT-03): the terminal transition
+ * now emits ProductArchived through the transactional outbox inside the
+ * SAME transaction (the PublishProduct recipe) — a future indexed engine
+ * (DEC-018, owner-side) has its terminal un-publish trigger; the note
+ * text stays in the history row + audit, never in the payload.
  *
  * @covers CAT-007 CAT-008
  */
@@ -40,6 +46,7 @@ final class ArchiveProduct
     public function __construct(
         private readonly ProductRepositoryInterface $products,
         private readonly RecordProductVersion $versions,
+        private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
     ) {
@@ -91,6 +98,15 @@ final class ArchiveProduct
                     $note !== '' ? $note : null,
                     $actor->userId,
                 );
+
+                // PM-RIDER-03 (PM3-CAT-03): the terminal un-publish event
+                // shares the archival transaction (invariant 15).
+                $this->outbox->append(new ProductArchived(
+                    (int) ($final->id ?? 0),
+                    $final->creatorId,
+                    $final->version,
+                    $final->archivedAt,
+                ));
 
                 $this->audit->record(
                     'catalog.product_archived',

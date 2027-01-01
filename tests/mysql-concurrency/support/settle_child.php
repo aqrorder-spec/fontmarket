@@ -1766,6 +1766,222 @@ try {
 
             emit(['ok' => true, 'mode' => 'creator-hold', 'held' => $seconds], 0);
         })(),
+        'creator-save-payout' => (static function () use ($args): void {
+            // PM-RIDER-03 (PM-AUD-05 PM5-CRE-04a): the REAL
+            // CreatorPayoutProfileRepository::save on THIS process's own
+            // MySQL connection — the select-then-upsert race lane's driver.
+            // Two children with NO existing profile row, released by the
+            // startGate together: both pre-reads answer null, both inserts
+            // race on UNIQUE(user_id) — the anchor leaves exactly one row
+            // and the loser answers the typed DuplicatePayoutProfile (the
+            // CRE-01 classification arms, never a raw 1062 nor a 500).
+            //
+            // The encrypter is the lane's own passthrough double: the race
+            // under test is the UNIQUE anchor, not the crypto seam (which
+            // has its own lanes). The profile fields are lane constants.
+            $userId = (int) ($args['userId'] ?? 0);
+
+            $startGate = (string) ($args['startGate'] ?? '');
+            if ($startGate !== '') {
+                $deadline = time() + 30;
+
+                while (! is_file($startGate)) {
+                    if (time() >= $deadline) {
+                        emit(['ok' => false, 'mode' => 'creator-save-payout', 'error' => 'start gate timeout'], 4);
+                    }
+                    clearstatcache();
+                    usleep(2_000);
+                }
+
+                usleep(100_000);
+            }
+
+            $repository = new \Modules\Creator\Infrastructure\Repositories\CreatorPayoutProfileRepository(
+                new class () implements \CodeIgniter\Encryption\EncrypterInterface {
+                    public function encrypt(#[\SensitiveParameter] $data, #[\SensitiveParameter] $params = null)
+                    {
+                        return $data;
+                    }
+
+                    public function decrypt(#[\SensitiveParameter] $data, #[\SensitiveParameter] $params = null)
+                    {
+                        return $data;
+                    }
+                },
+            );
+
+            $profile = new \Modules\Creator\Domain\Entities\CreatorPayoutProfile(
+                null,
+                $userId,
+                'bank',
+                'Race Holder',
+                '000123456789',
+                null,
+                null,
+                null,
+            );
+
+            try {
+                $stored = $repository->save($profile);
+
+                emit(['ok' => true, 'mode' => 'creator-save-payout', 'stored' => true, 'userId' => (int) $stored->userId], 0);
+            } catch (\Modules\Creator\Domain\Exceptions\DuplicatePayoutProfile $raced) {
+                emit([
+                    'ok'      => true,
+                    'mode'    => 'creator-save-payout',
+                    'stored'  => false,
+                    'raced'   => true,
+                    'class'   => $raced::class,
+                    'reason'  => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'engagement-add-wishlist' => (static function () use ($args): void {
+            // PM-RIDER-03 (PM4-COV-01 f): two AddWishlistItem for ONE
+            // (wishlist, product) — the SILENT arm of wishlist_items
+            // UNIQUE(wishlist_id, product_id) on the real engine. The hold
+            // sits on the advisory pre-check (findItem), so both children
+            // pass it while it answers FREE. The product floor rides the
+            // lane's fake: the race under test is the UNIQUE anchor, not
+            // the published-product seam.
+            $wishlistId = (int) ($args['wishlistId'] ?? 0);
+            $productId  = (int) ($args['productId'] ?? 0);
+            $userId     = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'engagement-add-wishlist', 'error' => 'unknown owner id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $wishlists = \Modules\Engagement\Config\Services::wishlistRepository();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $wishlists = new \Tests\Support\Mysql\HoldingWishlistRepository(
+                    $wishlists,
+                    (string) $args['ownMarker'],
+                    (string) $args['peerMarker'],
+                );
+            }
+
+            $add = new \Modules\Engagement\Application\Commands\AddWishlistItem(
+                $wishlists,
+                new \Tests\Support\Engagement\FakePublishedProductQuery([$productId]),
+                service('auditWriter'),
+            );
+
+            try {
+                $add->handle($actor, $wishlistId, $productId);
+
+                emit(['ok' => true, 'mode' => 'engagement-add-wishlist', 'added' => true], 0);
+            } catch (\Modules\Engagement\Domain\Exceptions\DuplicateWishlistItem $raced) {
+                emit([
+                    'ok'    => true,
+                    'mode'  => 'engagement-add-wishlist',
+                    'added' => false,
+                    'raced' => true,
+                    'class' => $raced::class,
+                    'reason' => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'engagement-report-review' => (static function () use ($args): void {
+            // PM-RIDER-03 (PM4-COV-01 f): two ReportReview for ONE
+            // (review, reporter) — the SILENT arm of review_reports
+            // UNIQUE(review_id, reporter_id) on the real engine. The hold
+            // sits on the advisory pre-check (findByReviewReporter), so
+            // both children pass it while it answers FREE.
+            $reviewId = (int) ($args['reviewId'] ?? 0);
+            $userId   = (int) ($args['userId'] ?? 0);
+
+            $actor = \Common\Authorization\ActorContextFactory::forUserId($userId);
+
+            if ($actor === null) {
+                emit(['ok' => false, 'mode' => 'engagement-report-review', 'error' => 'unknown reporter id'], 1);
+            }
+
+            \Config\Services::injectMock('actorContext', $actor);
+
+            $reports = \Modules\Engagement\Config\Services::reviewReportRepository();
+
+            if (isset($args['ownMarker'], $args['peerMarker'])) {
+                $reports = new \Tests\Support\Mysql\HoldingReviewReportRepository(
+                    $reports,
+                    (string) $args['ownMarker'],
+                    (string) $args['peerMarker'],
+                );
+            }
+
+            $report = new \Modules\Engagement\Application\Commands\ReportReview(
+                \Modules\Engagement\Config\Services::reviewRepository(),
+                $reports,
+                service('auditWriter'),
+            );
+
+            try {
+                $reportId = $report->handle($actor, $reviewId, 'spam', 'Racing report by child.');
+
+                emit(['ok' => true, 'mode' => 'engagement-report-review', 'reported' => true, 'reportId' => $reportId], 0);
+            } catch (\Modules\Engagement\Domain\Exceptions\DuplicateReviewReport $raced) {
+                emit([
+                    'ok'       => true,
+                    'mode'     => 'engagement-report-review',
+                    'reported' => false,
+                    'raced'    => true,
+                    'class'    => $raced::class,
+                    'reason'   => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
+        'identity-request-reset' => (static function () use ($args): void {
+            // PM-RIDER-03 (PM5 §2.4, S1): the REAL RequestPasswordReset on
+            // THIS process's own MySQL connection — the pending-anchor race
+            // lane's driver. Two children released together by the
+            // startGate for one user with NO pending row: both
+            // deletePending sweeps answer free, both inserts race on the
+            // pending_token_key anchor — exactly one pending row lands and
+            // the loser answers the typed IdentityTokenAlreadyPending,
+            // caught by the command (log + the generic silent outcome —
+            // never a 500; the winner's email went out).
+            //
+            // The email sender is the lane's no-op double: the race under
+            // test is the anchor, not the transport seam.
+            $email = (string) ($args['email'] ?? '');
+            $startGate = (string) ($args['startGate'] ?? '');
+
+            if ($startGate !== '') {
+                $deadline = time() + 30;
+
+                while (! is_file($startGate)) {
+                    if (time() >= $deadline) {
+                        emit(['ok' => false, 'mode' => 'identity-request-reset', 'error' => 'start gate timeout'], 4);
+                    }
+                    clearstatcache();
+                    usleep(2_000);
+                }
+
+                usleep(100_000);
+            }
+
+            $command = new \Modules\Identity\Application\Commands\RequestPasswordReset(
+                new \Modules\Identity\Infrastructure\ShieldUserRepository(),
+                \Modules\Identity\Config\Services::identityTokenRepository(),
+                new class () implements \Common\Contracts\EmailSenderInterface {
+                    public function send(string $to, string $subject, string $body): bool
+                    {
+                        return true;
+                    }
+                },
+                service('auditWriter'),
+                service('clock'),
+            );
+
+            $command->handle($email);
+
+            emit(['ok' => true, 'mode' => 'identity-request-reset', 'completed' => true], 0);
+        })(),
         default => emit(['ok' => false, 'error' => sprintf('unknown mode "%s"', $mode)], 2),
     };
 } catch (Throwable $failure) {

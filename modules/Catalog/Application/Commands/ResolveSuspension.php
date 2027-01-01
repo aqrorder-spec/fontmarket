@@ -12,11 +12,13 @@ use Common\Cache\CacheAside;
 use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\OutboxInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Events\ProductSuspensionResolved;
 use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
 
@@ -32,6 +34,12 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  * A reason is REQUIRED (the resolution is a moderation decision); it is
  * stored on the product_versions history row and audited.
  *
+ * PM-RIDER-03 (PM3-CAT-03): the public-visibility transition now emits
+ * ProductSuspensionResolved through the transactional outbox inside the
+ * SAME transaction (the PublishProduct recipe) — the 'to' field
+ * discriminates the under_review from the published target for a future
+ * indexed engine (DEC-018, owner-side).
+ *
  * @covers CAT-007 CAT-008
  */
 final class ResolveSuspension
@@ -39,6 +47,7 @@ final class ResolveSuspension
     public function __construct(
         private readonly ProductRepositoryInterface $products,
         private readonly RecordProductVersion $versions,
+        private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
     ) {
     }
@@ -93,6 +102,15 @@ final class ResolveSuspension
                 $reason,
                 $actor->userId,
             );
+
+            // PM-RIDER-03 (PM3-CAT-03): the resolution event shares the
+            // transition transaction (invariant 15).
+            $this->outbox->append(new ProductSuspensionResolved(
+                (int) ($final->id ?? 0),
+                $final->creatorId,
+                $final->version,
+                $to->value,
+            ));
 
             $this->audit->record(
                 'catalog.product_suspension_resolved',

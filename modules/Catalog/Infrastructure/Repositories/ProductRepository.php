@@ -239,8 +239,13 @@ final class ProductRepository implements ProductRepositoryInterface
             $builder->whereIn('products.status', $statuses);
         }
 
+        // PM-RIDER-03 (PM3-CAT-06): the allowlisted sort key is HONORED —
+        // 'updated' (the default) stays updated_at DESC, id DESC; 'id'
+        // orders by id DESC (the previously accepted-but-ignored key).
+        $sortColumn = self::SORT_COLUMNS[$page->sort] ?? self::SORT_COLUMNS['updated'];
+
         $rows = $builder
-            ->orderBy('products.updated_at', 'DESC')
+            ->orderBy($sortColumn, 'DESC')
             ->orderBy('products.id', 'DESC')
             ->limit($page->perPage, $page->offset())
             ->get()
@@ -255,11 +260,18 @@ final class ProductRepository implements ProductRepositoryInterface
             ->whereIn('products.status', $statuses)
             ->countAllResults();
 
+        // PM-RIDER-03 (PM3-CAT-06): the queue's allowlisted sort key is
+        // HONORED — 'updated' (the default) keeps the documented
+        // oldest-first queue order (updated_at ASC, the owner note);
+        // 'id' orders by id ASC. Previously both keys were accepted and
+        // ignored.
+        $sortColumn = self::SORT_COLUMNS[$page->sort] ?? self::SORT_COLUMNS['updated'];
+
         $rows = $this->builder()
             ->select(self::PROJECTION)
             ->join('font_families', 'font_families.id = products.font_family_id', 'left')
             ->whereIn('products.status', $statuses)
-            ->orderBy('products.updated_at', 'ASC')
+            ->orderBy($sortColumn, 'ASC')
             ->orderBy('products.id', 'ASC')
             ->limit($page->perPage, $page->offset())
             ->get()

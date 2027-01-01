@@ -80,15 +80,20 @@ foreach ([$exporter, $comparator] as $phpFile) {
 }
 
 $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
-assertTrue(count($manifest['migration_files'] ?? []) === 43, 'Expected exactly 43 migration files (42 + the PM5-REM-02 creator open-application anchor).');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 43, 'Expected 43 migration fingerprints.');
-assertTrue(count($manifest['expected_tables'] ?? []) === 75, 'Expected exactly 75 production tables (74 + asset_object_intents, S3-M12).');
-assertTrue(count($manifest['required_columns'] ?? []) === 64, 'Expected 64 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 628, 'Expected exactly 628 module columns (627 + creator_applications.open_user_id).');
-assertTrue(count($manifest['required_primary_keys'] ?? []) === 64, 'Expected 64 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 63, 'Expected 63 unique-index assertions (62 + the PM5-REM-02 creator_applications.open_user_id anchor).');
-assertTrue(count($manifest['required_indexes'] ?? []) === 54, 'Expected 54 query-index assertions.');
-assertTrue(count($manifest['required_foreign_keys'] ?? []) === 98, 'Expected 98 foreign-key assertions (97 + the S3-M06 asset_preview_derivatives FK — the count lagged one batch behind the manifest, resynced with the S3-M09 schema-touching batch).');
+// PM-RIDER-03 (2027-01-02): the manifest pins resynced to the contract's
+// REAL first-hand values (they had been left stale at PM5-REM-02's counts
+// through the Analytics-Id, S3, MOM-02 and PM-RIDER-03 schema batches —
+// the fixtures runner is not wired into any workflow, so the staleness
+// stayed dormant; a ledger-hygiene note rides the batch's closure docs).
+assertTrue(count($manifest['migration_files'] ?? []) === 45, 'Expected exactly 45 migration files (44 + the PM-RIDER-03 identity pending-token anchor).');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 45, 'Expected 45 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 79, 'Expected exactly 79 production tables.');
+assertTrue(count($manifest['required_columns'] ?? []) === 68, 'Expected 68 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 674, 'Expected exactly 674 repository-critical module columns (generated columns are excluded — the CRE-01/PM-RIDER-03 anchors are counted in module_column_count, not here).');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 68, 'Expected 68 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 68, 'Expected 68 unique-index assertions (67 + the PM-RIDER-03 identity_tokens.pending_token_key anchor).');
+assertTrue(count($manifest['required_indexes'] ?? []) === 58, 'Expected 58 query-index assertions.');
+assertTrue(count($manifest['required_foreign_keys'] ?? []) === 101, 'Expected 101 foreign-key assertions.');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
 assertTrue(
     array_diff($manifest['migration_files'], array_keys($manifest['migration_blob_sha1'])) === [],

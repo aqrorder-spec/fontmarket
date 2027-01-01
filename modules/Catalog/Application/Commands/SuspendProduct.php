@@ -12,11 +12,13 @@ use Common\Cache\CacheAside;
 use Common\Tx\AtomicTransaction;
 use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\OutboxInterface;
 use Common\State\InvalidTransitionException;
 use Common\State\TransitionGuard;
 use Modules\Catalog\Domain\Contracts\ProductRepositoryInterface;
 use Modules\Catalog\Domain\Entities\Product;
 use Modules\Catalog\Domain\Enums\ProductStatus;
+use Modules\Catalog\Domain\Events\ProductSuspended;
 use Modules\Catalog\Domain\Exceptions\InvalidProductState;
 use Modules\Catalog\Domain\Exceptions\ProductNotFound;
 
@@ -33,9 +35,11 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
  * permission matrix; creators cannot suspend their own published product
  * through this path).
  *
- * No outbox event: PRD §8.4 lists no ProductSuspended domain event; the
- * state change is carried by the audit + version history (NEEDS_REVIEW
- * noted in the module report if consumers need an event later).
+ * PM-RIDER-03 (PM3-CAT-03): the public-visibility transition now emits
+ * ProductSuspended through the transactional outbox inside the SAME
+ * transaction (the PublishProduct recipe) — a future indexed engine
+ * (DEC-018, owner-side) has its un-publish trigger; the reason text
+ * stays in the history row + audit, never in the payload.
  *
  * @covers CAT-007 CAT-008
  */
@@ -44,6 +48,7 @@ final class SuspendProduct
     public function __construct(
         private readonly ProductRepositoryInterface $products,
         private readonly RecordProductVersion $versions,
+        private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
     ) {
     }
@@ -92,6 +97,14 @@ final class SuspendProduct
                 $reason,
                 $actor->userId,
             );
+
+            // PM-RIDER-03 (PM3-CAT-03): the un-publish event shares the
+            // suspension transaction (invariant 15).
+            $this->outbox->append(new ProductSuspended(
+                (int) ($final->id ?? 0),
+                $final->creatorId,
+                $final->version,
+            ));
 
             $this->audit->record(
                 'catalog.product_suspended',

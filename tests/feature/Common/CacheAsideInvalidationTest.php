@@ -19,6 +19,7 @@ use Modules\Settings\Config\Services as SettingsServices;
 use Tests\Support\Catalog\CatalogCommandsFactory;
 use Tests\Support\Catalog\CatalogTestDatabase;
 use Tests\Support\Catalog\SpyAuditWriter;
+use Tests\Support\Catalog\SpyOutbox;
 use Tests\Support\Creator\CreatorTestDatabase;
 use Tests\Support\TestCase;
 
@@ -184,7 +185,7 @@ final class CacheAsideInvalidationTest extends TestCase
 
         // The write use case: archive (published → archived — the product
         // must leave the public projection).
-        CatalogCommandsFactory::archiveProduct(new SpyAuditWriter())
+        CatalogCommandsFactory::archiveProduct(new SpyOutbox(), new SpyAuditWriter())
             ->handle(
                 $this->actorContext(self::OWNER, ['creator'], [Permissions::CATALOG_PRODUCTS_MANAGE]),
                 $productId,
@@ -222,7 +223,7 @@ final class CacheAsideInvalidationTest extends TestCase
 
         // The write use case: suspend (published → suspended by
         // moderation — the product must leave the public projection).
-        CatalogCommandsFactory::suspendProduct(new SpyAuditWriter())
+        CatalogCommandsFactory::suspendProduct(new SpyOutbox(), new SpyAuditWriter())
             ->handle(
                 $this->actorContext(self::OWNER, ['moderator'], [Permissions::MODERATION_PRODUCTS_SUSPEND]),
                 $productId,

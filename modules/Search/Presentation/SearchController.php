@@ -143,6 +143,19 @@ final class SearchController extends Controller
                 'The search term is invalid.',
                 422,
             );
+        } catch (Throwable $failure) {
+            // PM-RIDER-03 (PM3-SRC-02 closure completion): the JSON arm of
+            // the failure-mask family — a DB failure was a framework 500
+            // here while the index surface had already been remediated.
+            // Log internally, answer a generic 503, never leak SQL.
+            log_message('error', '[search] suggest failed: {msg}', ['msg' => $failure->getMessage()]);
+
+            return ErrorResponse::json(
+                $this->response,
+                'SEARCH_UNAVAILABLE',
+                'Search suggestions are temporarily unavailable. Please try again shortly.',
+                503,
+            );
         }
 
         return $this->response->setJSON([

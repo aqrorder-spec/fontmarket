@@ -15,4 +15,13 @@ final class OutboxRowNotFound extends \RuntimeException
     {
         return new self(sprintf('Outbox event row #%d was not found.', $id));
     }
+
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): the operator replay path's
+     * identifier — the public event_id ('OE-…' string).
+     */
+    public static function forEventId(string $eventId): self
+    {
+        return new self(sprintf('No outbox event row carries event_id "%s".', $eventId));
+    }
 }

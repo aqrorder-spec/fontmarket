@@ -133,7 +133,11 @@ final class CreatorTablesMigrationTest extends TestCase
     {
         try {
             db()->table('creator_applications')->insert([
-                'user_id'      => 999, // no such user
+                // PM-RIDER-03 (2027-01-02): the INT UNSIGNED maximum as the
+                // "no such user" probe — the shared schema's users
+                // autoincrement reached 999 under this batch's new lanes
+                // (the latent ordering hazard of the shared-db design).
+                'user_id'      => 4294967295,
                 'display_name' => 'Ghost Foundry',
                 'status'       => 'submitted',
                 'submitted_at' => '2026-12-18 01:00:00',

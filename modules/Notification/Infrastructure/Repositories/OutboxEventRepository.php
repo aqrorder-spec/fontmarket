@@ -48,6 +48,22 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
         return $row === null ? null : OutboxEvent::fromRow($row);
     }
 
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): the operator replay path's
+     * lookup — by the row's public event_id ('OE-…' string), the
+     * identifier a runbook, a log line, or an email audit carries.
+     */
+    public function findByEventId(string $eventId): ?OutboxEvent
+    {
+        $row = $this->db->table('outbox_events')
+            ->where('event_id', $eventId)
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        return $row === null ? null : OutboxEvent::fromRow($row);
+    }
+
     public function findDue(int $limit, DateTimeImmutable $now): array
     {
         $nowString = $now->format('Y-m-d H:i:s');
@@ -85,6 +101,13 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
         // arms now.
         $nowString = $now->format('Y-m-d H:i:s');
 
+        // PM-RIDER-03 (PM5-NOT-04): attempts-in-claim — a claim CONSUMES the
+        // row's attempts budget, so a drain that dies mid-flight leaves its
+        // try counted the moment the row is re-claimable (previously the
+        // budget moved only on RECORDED failures: a crashed drain's try
+        // never counted, and a row repeatedly crashed stayed forever at
+        // attempts=0). The failure writes below stay idempotent with this
+        // value (both write pre-claim n + 1).
         $this->db->table('outbox_events')
             ->where('id', $id)
             ->groupStart()
@@ -103,11 +126,45 @@ final class OutboxEventRepository implements OutboxEventRepositoryInterface
                     ->groupEnd()
                 ->groupEnd()
             ->groupEnd()
-            ->update([
-                'status'          => OutboxStatus::Processing->value,
-                'next_attempt_at' => $leaseUntil->format('Y-m-d H:i:s'),
-                'updated_at'      => $this->clock->now()->format('Y-m-d H:i:s'),
-            ]);
+            ->set('status', OutboxStatus::Processing->value)
+            ->set('next_attempt_at', $leaseUntil->format('Y-m-d H:i:s'))
+            ->set('updated_at', $this->clock->now()->format('Y-m-d H:i:s'))
+            ->set('attempts', 'attempts + 1', false)
+            ->update();
+
+        return $this->db->affectedRows() > 0;
+    }
+
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): the operator replay claim —
+     * unconditional by status EXCEPT an ACTIVE foreign lease: a row in
+     * 'processing' with an un-elapsed lease belongs to a live drain and
+     * stays untouchable (the PM5-REM-02 fence, kept); every other row —
+     * pending in backoff, processed, failed (the dead letter the replay
+     * exists for) — is claimable by the operator, and consumes one
+     * attempts budget like any claim.
+     */
+    public function claimForReplay(int $id, DateTimeImmutable $now, DateTimeImmutable $leaseUntil): bool
+    {
+        $nowString = $now->format('Y-m-d H:i:s');
+
+        $this->db->table('outbox_events')
+            ->where('id', $id)
+            ->groupStart()
+                ->where('status !=', OutboxStatus::Processing->value)
+                ->orGroupStart()
+                    ->where('status', OutboxStatus::Processing->value)
+                    ->groupStart()
+                        ->where('next_attempt_at', null)
+                        ->orWhere('next_attempt_at <=', $nowString)
+                    ->groupEnd()
+                ->groupEnd()
+            ->groupEnd()
+            ->set('status', OutboxStatus::Processing->value)
+            ->set('next_attempt_at', $leaseUntil->format('Y-m-d H:i:s'))
+            ->set('updated_at', $this->clock->now()->format('Y-m-d H:i:s'))
+            ->set('attempts', 'attempts + 1', false)
+            ->update();
 
         return $this->db->affectedRows() > 0;
     }

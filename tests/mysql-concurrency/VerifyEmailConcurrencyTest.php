@@ -68,6 +68,16 @@ final class VerifyEmailConcurrencyTest extends MysqlConcurrencyTestCase
 
         $rawToken = IdentityTokenPolicy::generateRawToken();
 
+        // PM-RIDER-03 (S1): the registration issued the user's pending
+        // email_verify row; the anchor holds ONE per (user, purpose) —
+        // sweep it before staging the lane's row (the issue path's own
+        // deletePending discipline, anchored in the schema now).
+        db()->table('identity_tokens')
+            ->where('user_id', $userId)
+            ->where('purpose', IdentityTokenPolicy::PURPOSE_EMAIL_VERIFY)
+            ->where('consumed_at', null)
+            ->delete();
+
         db()->table('identity_tokens')->insert([
             'user_id'    => $userId,
             'purpose'    => IdentityTokenPolicy::PURPOSE_EMAIL_VERIFY,

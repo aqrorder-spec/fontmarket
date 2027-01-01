@@ -12,6 +12,7 @@ use Modules\Catalog\Domain\Exceptions\ProductNotFound;
 use Tests\Support\Catalog\CatalogCommandsFactory;
 use Tests\Support\Catalog\CatalogTestDatabase;
 use Tests\Support\Catalog\SpyAuditWriter;
+use Tests\Support\Catalog\SpyOutbox;
 use Tests\Support\Catalog\StubLicenseOptionQuery;
 use Tests\Support\TestCase;
 
@@ -38,6 +39,7 @@ final class CreatorProductIdorTest extends TestCase
     private int $productId;
 
     private SpyAuditWriter $audit;
+    private SpyOutbox $outbox;
 
     protected function setUp(): void
     {
@@ -50,6 +52,7 @@ final class CreatorProductIdorTest extends TestCase
         $this->productId = CatalogTestDatabase::product(self::OWNER, $familyId, 'idor-owned', 'draft');
 
         $this->audit = new SpyAuditWriter();
+        $this->outbox = new SpyOutbox();
     }
 
     public function testIntruderCannotUpdateOwnerProduct(): void
@@ -118,7 +121,7 @@ final class CreatorProductIdorTest extends TestCase
     {
         $this->expectException(AuthorizationDeniedException::class);
 
-        CatalogCommandsFactory::archiveProduct($this->audit)->handle(
+        CatalogCommandsFactory::archiveProduct($this->outbox, $this->audit)->handle(
             $this->intruder(),
             $this->productId,
         );

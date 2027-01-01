@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Modules\Creator\Infrastructure\Repositories;
 
 use CodeIgniter\Encryption\EncrypterInterface;
+use Common\Persistence\UniqueKeyViolation;
 use Modules\Creator\Domain\Contracts\CreatorPayoutProfileRepositoryInterface;
 use Modules\Creator\Domain\Entities\CreatorPayoutProfile;
+use Modules\Creator\Domain\Exceptions\DuplicatePayoutProfile;
 use Modules\Creator\Infrastructure\Models\CreatorPayoutProfilesModel;
 use RuntimeException;
 
@@ -64,7 +66,28 @@ final class CreatorPayoutProfileRepository implements CreatorPayoutProfileReposi
         ];
 
         if ($existing === null) {
-            $this->model->insert($encryptedRow);
+            // PM-RIDER-03 (PM5-CRE-04a, the CRE-01 recipe): the concurrent
+            // first-save race is classified — two connections that both
+            // read "no existing row" and both insert leave exactly one row
+            // (UNIQUE(user_id) is the floor); the loser answers the typed
+            // refusal on BOTH CI4 shapes, verified by this repository's own
+            // re-read (a unique hit is the signal a row exists — never
+            // proof this save landed). Anything else propagates.
+            try {
+                $inserted = $this->model->insert($encryptedRow);
+            } catch (\Throwable $failure) {
+                if (UniqueKeyViolation::onTable($failure, 'creator_payout_profiles')
+                    && $this->findByUserId($profile->userId) !== null) {
+                    throw DuplicatePayoutProfile::forUser($profile->userId);
+                }
+
+                throw $failure;
+            }
+
+            if ($inserted === false
+                && $this->findByUserId($profile->userId) !== null) {
+                throw DuplicatePayoutProfile::forUser($profile->userId);
+            }
         } else {
             $this->model->update((int) $existing['id'], $encryptedRow);
         }

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Modules\Identity\Infrastructure\Repositories;
 
+use Common\Persistence\UniqueKeyViolation;
 use Modules\Identity\Domain\Contracts\IdentityTokenRepositoryInterface;
 use Modules\Identity\Domain\Entities\IdentityToken;
+use Modules\Identity\Domain\Exceptions\IdentityTokenAlreadyPending;
 use Modules\Identity\Infrastructure\Models\IdentityTokenModel;
 
 /**
@@ -25,9 +27,30 @@ final class DatabaseIdentityTokenRepository implements IdentityTokenRepositoryIn
 
     public function add(IdentityToken $token): IdentityToken
     {
-        $id = $this->model->insert($token->toRow(), true);
+        try {
+            $id = $this->model->insert($token->toRow(), true);
+        } catch (\Throwable $failure) {
+            // PM-RIDER-03 (PM5 §2.4, S1 — the CRE-01 recipe): the pending
+            // anchor's collision on the THROWN shape — verified by this
+            // repository's own re-read before the typed refusal (a unique
+            // hit is the signal a row exists, never proof this issue
+            // landed). Anything else propagates.
+            if (UniqueKeyViolation::onTable($failure, 'identity_tokens')
+                && $this->pendingExistsFor($token->userId, $token->purpose)) {
+                throw IdentityTokenAlreadyPending::forUser($token->userId, $token->purpose);
+            }
+
+            throw $failure;
+        }
 
         if ($id === false) {
+            // PM-RIDER-03 (S1): the SILENT shape — the same classification,
+            // verified by the re-read; anything else stays the insert
+            // failure it always was.
+            if ($this->pendingExistsFor($token->userId, $token->purpose)) {
+                throw IdentityTokenAlreadyPending::forUser($token->userId, $token->purpose);
+            }
+
             throw new \RuntimeException('identity_tokens insert failed.');
         }
 
@@ -63,6 +86,20 @@ final class DatabaseIdentityTokenRepository implements IdentityTokenRepositoryIn
             ->update(['consumed_at' => $consumedAt]);
 
         return $this->model->db()->affectedRows() > 0;
+    }
+
+    /**
+     * PM-RIDER-03 (S1): does a PENDING row exist for (user, purpose)?
+     * The anchor-collision re-read — a unique hit is only the SIGNAL
+     * that a row exists; this verifies it is the pending shape.
+     */
+    private function pendingExistsFor(int $userId, string $purpose): bool
+    {
+        return $this->model
+            ->where('user_id', $userId)
+            ->where('purpose', $purpose)
+            ->where('consumed_at', null)
+            ->countAllResults() > 0;
     }
 
     public function deletePending(int $userId, string $purpose): void

@@ -30,6 +30,9 @@ final class CollectionRepository implements CollectionRepositoryInterface
 {
     private const PROJECTION = 'id, slug, title, description, is_visible, created_at, updated_at';
 
+    /** PM-RIDER-03 (PM3-CAT-06): the collection detail's card-list ceiling. */
+    private const CARDS_LIMIT = 500;
+
     public function __construct(
         private readonly CollectionsModel $model,
         private readonly CollectionProductsModel $mapModel = new CollectionProductsModel(),
@@ -159,6 +162,10 @@ final class CollectionRepository implements CollectionRepositoryInterface
     {
         // ONE ordered statement; attached unpublished products are
         // filtered out here (CAT-009 acceptance — never exposed).
+        //
+        // PM-RIDER-03 (PM3-CAT-06): the read is BOUNDED — LIMIT 500
+        // (self::CARDS_LIMIT). An unbounded read over a public surface
+        // had no ceiling; a real collection never approaches it.
         return db()->table('collection_products')
             ->select('products.id, products.slug, products.display_name, products.price_amount_minor, products.currency, products.published_at, products.creator_id, font_families.family_name, font_families.foundry')
             ->join('products', 'products.id = collection_products.product_id', 'inner')
@@ -167,6 +174,7 @@ final class CollectionRepository implements CollectionRepositoryInterface
             ->where('products.status', 'published')
             ->orderBy('collection_products.sort_order', 'ASC')
             ->orderBy('products.id', 'ASC')
+            ->limit(self::CARDS_LIMIT)
             ->get()
             ->getResultArray();
     }

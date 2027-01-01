@@ -10,6 +10,7 @@ use Modules\Notification\Application\Commands\DispatchEmailNotification;
 use Modules\Notification\Application\Commands\TemplateCrud;
 use Modules\Notification\Application\Contracts\TemplateAdminQueryInterface;
 use Modules\Notification\Application\OutboxProcessor;
+use Modules\Notification\Application\ReplayOutboxEvent;
 use Modules\Notification\Application\Queries\TemplateAdminQuery;
 use Modules\Notification\Domain\Contracts\NotificationAttemptRepositoryInterface;
 use Modules\Notification\Domain\Contracts\NotificationTemplateRepositoryInterface;
@@ -54,6 +55,23 @@ final class DatabaseProvider
             self::outboxEventRepository(),
             service('eventDispatcher'),
             service('clock'),
+        );
+    }
+
+    /**
+     * PM-RIDER-03 (PM5-NOT-04 tooling half): the operator replay use case
+     * (spark outbox:replay) — the gated + audited wrapper over the
+     * processor's single-row path.
+     */
+    public static function replayOutboxEvent(): ReplayOutboxEvent
+    {
+        /** @var \Common\Contracts\AuditWriterInterface $auditWriter */
+        $auditWriter = service('auditWriter');
+
+        return new ReplayOutboxEvent(
+            self::outboxEventRepository(),
+            self::outboxProcessor(),
+            $auditWriter,
         );
     }
 

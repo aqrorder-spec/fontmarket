@@ -148,6 +148,15 @@ final class EmailVerificationFlowTest extends TestCase
         $this->assertNull($this->profileVerifiedAt($user['id']));
 
         // Expired token: row staged directly with a past expiry bound.
+        // PM-RIDER-03 (S1): the registration's own pending email_verify
+        // row is swept first — the pending anchor holds ONE pending row
+        // per (user, purpose) (the issue path's own deletePending
+        // discipline, now anchored in the schema).
+        db()->table('identity_tokens')
+            ->where('user_id', $user['id'])
+            ->where('purpose', IdentityTokenPolicy::PURPOSE_EMAIL_VERIFY)
+            ->where('consumed_at', null)
+            ->delete();
         $raw = IdentityTokenPolicy::generateRawToken();
         db()->table('identity_tokens')->insert([
             'user_id'    => $user['id'],

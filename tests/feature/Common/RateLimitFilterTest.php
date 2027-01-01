@@ -41,6 +41,11 @@ final class RateLimitFilterTest extends TestCase
     private const LOGIN_PATH  = 'auth/login';
     private const BEACON_PATH = 'catalog/specimens/interaction';
 
+    /** PM-RIDER-03 (PM5 §2.4): the auth POST surfaces that had no lane. */
+    private const REGISTER_PATH = 'auth/register';
+    private const FORGOT_PATH   = 'auth/forgot';
+    private const RESET_PATH    = 'auth/reset';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -138,6 +143,39 @@ final class RateLimitFilterTest extends TestCase
     /**
      * @return array<string, string>
      */
+    /**
+     * PM-RIDER-03 (PM-AUD-05 §2.4, 2027-01-01): the register/forgot/reset
+     * POST surfaces carried the ratelimit:10,60 filter since the module
+     * landed, but only LOGIN had a lane — capacity blocked at the 11th
+     * attempt, BEFORE the controller.
+     */
+    public function testTheAuthPostSurfacesBlockAtCapacityToo(): void
+    {
+        foreach ([
+            [self::REGISTER_PATH, ['email' => 'nobody@example.test', 'username' => 'nobody', 'password' => 'Secret1234!']],
+            [self::FORGOT_PATH, ['email' => 'nobody@example.test']],
+            [self::RESET_PATH, ['token' => 'deadbeef', 'email' => 'nobody@example.test', 'password' => 'Secret1234!']],
+        ] as [$path, $params]) {
+            $statuses = [];
+
+            for ($attempt = 1; $attempt <= 11; $attempt++) {
+                $response = $this->withHeaders($this->csrfHeader())->post($path, $params);
+
+                $statuses[] = $response->response()->getStatusCode();
+            }
+
+            for ($attempt = 0; $attempt < 10; $attempt++) {
+                $this->assertNotSame(
+                    429,
+                    $statuses[$attempt],
+                    $path . ' attempt ' . ($attempt + 1) . ' must reach the controller, got ' . $statuses[$attempt],
+                );
+            }
+
+            $this->assertSame(429, $statuses[10], $path . ' 11th attempt must be throttled BEFORE the controller');
+        }
+    }
+
     private function csrfHeader(): array
     {
         return ['X-CSRF-TOKEN' => csrf_hash()];
@@ -166,7 +204,7 @@ final class RateLimitFilterTest extends TestCase
         // TestCase uses for authorizer/actorContext).
         \Config\Services::resetSingle('throttler');
 
-        foreach ([self::LOGIN_PATH, self::BEACON_PATH] as $path) {
+        foreach ([self::LOGIN_PATH, self::BEACON_PATH, self::REGISTER_PATH, self::FORGOT_PATH, self::RESET_PATH] as $path) {
             foreach (['0.0.0.0', '127.0.0.1'] as $ip) {
                 foreach ([$path, '/' . $path, 'index.php/' . $path, '/index.php/' . $path] as $pathShape) {
                     cache()->delete(

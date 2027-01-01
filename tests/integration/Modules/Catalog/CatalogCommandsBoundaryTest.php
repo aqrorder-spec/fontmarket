@@ -61,6 +61,7 @@ final class CatalogCommandsBoundaryTest extends TestCase
         $command = new ArchiveProduct(
             DatabaseProvider::productRepository(),
             CatalogCommandsFactory::recordVersion(),
+            new \Tests\Support\Catalog\SpyOutbox(),
             new class () implements AuditWriterInterface {
                 public function record(
                     string $action,

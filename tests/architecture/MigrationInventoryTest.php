@@ -70,7 +70,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(44, $moduleFiles, 'The 44 module migrations must all be discovered (43 + the MOM-02 marketplace operating-mode tables).');
+        self::assertSame(45, $moduleFiles, 'The 45 module migrations must all be discovered (44 + the PM-RIDER-03 identity pending-token anchor).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void

@@ -59,7 +59,9 @@ final class WishlistController extends Controller
         } catch (Throwable $failure) {
             log_message('error', '[engagement] wishlist list failed: {msg}', ['msg' => $failure->getMessage()]);
 
-            return view('account/wishlists', $this->viewModel(['wishlists' => null], 'Loading wishlists failed. Please try again.'));
+            // PM-RIDER-03 (PM4-ENG-04 / PM3-SRC-02): the failure-mask
+            // family's fourth member — a 503, never a 200 mask.
+            return service('response')->setStatusCode(503)->setBody(view('account/wishlists', $this->viewModel(['wishlists' => null], 'Loading wishlists failed. Please try again.')));
         }
 
         return view('account/wishlists', $this->viewModel([
