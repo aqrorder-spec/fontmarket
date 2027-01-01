@@ -22,7 +22,10 @@ final class LocaleFormatter
             \NumberFormatter::CURRENCY,
         );
 
-        return $formatter->formatCurrency($money->toDecimalString(), $money->currency);
+        // intl's formatCurrency takes a float — presentation ONLY (ADR-0024:
+        // persistence and arithmetic stay exact minor-unit integers; the
+        // 2-decimal display form is float64-safe).
+        return $formatter->formatCurrency((float) $money->toDecimalString(), $money->currency);
     }
 
     public function formatDate(string $isoDate, string $locale): string
