@@ -8,6 +8,8 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
 use Common\Marketplace\CapabilityException;
@@ -352,6 +354,11 @@ final class ExecuteModeTransition
                 return true;
             },
         );
+
+        // MOM-07 (§10): the mode change is FINAL — the marketplace cache
+        // generation bump AFTER the completion commit (a rollback never
+        // drops a live entry; the publication itself bumped nothing yet).
+        CacheAside::invalidate(CacheNamespaces::MARKETPLACE);
 
         $final = $this->transitions->find($transition->id);
 

@@ -74,6 +74,16 @@ final class ResolveCapabilities implements CapabilityResolverInterface
         }
 
         if (! MarketplaceCapabilityRegistry::has($key)) {
+            // MOM-07 (§10 "measure unknown capability lookups"): the
+            // drift/telemetry warning — an unregistered key reaching a
+            // live resolver is either drift between code generations or a
+            // programming error; both want an operator's eye.
+            log_message('warning', '[marketplace] unknown capability lookup: {key} (failing closed)', [
+                'key'          => $key,
+                'mode'         => $configuration->operatingMode->value,
+                'config'       => $configuration->activeConfigVersion,
+            ]);
+
             return $memo[$key] = new CapabilityDecision(
                 $key,
                 false,

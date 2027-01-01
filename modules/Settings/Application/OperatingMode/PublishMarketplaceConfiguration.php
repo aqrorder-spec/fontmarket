@@ -10,6 +10,8 @@ use Common\Authorization\Authorizer;
 use Common\Authorization\Permissions;
 use Common\Contracts\AuditWriterInterface;
 use Common\Contracts\OutboxInterface;
+use Common\Cache\CacheAside;
+use Common\Cache\CacheNamespaces;
 use Common\Marketplace\CapabilityException;
 use Common\Marketplace\MarketplaceKeys;
 use Common\Marketplace\OperatingMode;
@@ -81,7 +83,7 @@ final class PublishMarketplaceConfiguration
 
         $this->validateDraft($draft, $mode, $active->operatingMode);
 
-        return AtomicTransaction::run(
+        $newVersion = AtomicTransaction::run(
             'marketplace_settings#' . $active->id,
             function () use ($active, $draft, $mode, $actor): int {
                 $newVersion = $active->activeConfigVersion + 1;
@@ -148,6 +150,14 @@ final class PublishMarketplaceConfiguration
                 return $newVersion;
             },
         );
+
+        // MOM-07 (§10): the marketplace cache generation bump AFTER the
+        // atomic commit — a rollback never drops a live entry, and the
+        // next hot read (resolver/provider/navigation) re-loads the new
+        // version immediately.
+        CacheAside::invalidate(CacheNamespaces::MARKETPLACE);
+
+        return $newVersion;
     }
 
     /**

@@ -15,6 +15,7 @@ use Modules\Settings\Application\OperatingMode\ApproveModeTransition;
 use Modules\Settings\Application\OperatingMode\CancelModeTransition;
 use Modules\Settings\Application\OperatingMode\ExecuteModeTransition;
 use Modules\Settings\Application\OperatingMode\GuardCapability;
+use Modules\Settings\Application\OperatingMode\InvalidateMarketplaceCache;
 use Modules\Settings\Application\OperatingMode\ProjectSellerNavigation;
 use Modules\Settings\Application\OperatingMode\ProvideOperatingMode;
 use Modules\Settings\Application\OperatingMode\PublishMarketplaceConfiguration;
@@ -25,6 +26,7 @@ use Modules\Settings\Application\SettingsService;
 use Modules\Settings\Domain\Contracts\MarketplaceConfigurationRepositoryInterface;
 use Modules\Settings\Domain\Contracts\ModeTransitionPreflightInterface;
 use Modules\Settings\Domain\Contracts\ModeTransitionRepositoryInterface;
+use Modules\Settings\Infrastructure\Marketplace\CachedMarketplaceConfigurationRepository;
 use Modules\Settings\Infrastructure\Marketplace\DatabaseMarketplaceConfigurationRepository;
 use Modules\Settings\Infrastructure\Marketplace\DatabaseModeTransitionPreflight;
 use Modules\Settings\Infrastructure\Marketplace\DatabaseModeTransitionRepository;
@@ -36,9 +38,13 @@ use Modules\Settings\Infrastructure\Stores\VendorSettingStore;
  * §3 module 18), invoked once at pre_system by app/Config/Services::
  * registerModules() (same pattern as the Search/Identity modules).
  *
- * register() only registers lazy shared factories — there are NO event
- * subscriptions: NOTIFICATION templates and the ADMIN audit trail consume
- * nothing from this module (settings are read on demand).
+ * register() registers lazy shared factories PLUS — since MOM-07 — the
+ * module's OWN cache-invalidation subscriptions on the two marketplace
+ * configuration events (settings.marketplace_operating_mode_changed /
+ * settings.marketplace_configuration_published: the outbox consumer that
+ * re-bumps the marketplace cache generation). NOTIFICATION templates and
+ * the ADMIN audit trail still consume nothing from this module (settings
+ * are read on demand).
  *
  * STORAGE SEAM (interface-first): the default 'settingStore' binding is
  * resolved GUARDED — VendorSettingStore (codeigniter4/settings package v2,
@@ -96,10 +102,16 @@ final class Services
                 => new DatabaseMarketplaceConfigurationRepository(),
         );
 
+        // MOM-07: the HOT read seams (resolver + provider, and through
+        // them the navigation projection) bind the CACHED repository —
+        // one configuration read per cache generation; the critical paths
+        // (publisher, the transition machine) keep the uncached binding.
         self::factory(
             'capabilityResolver',
             static fn (): CapabilityResolverInterface
-                => new ResolveCapabilities(self::marketplaceConfigurationRepository()),
+                => new ResolveCapabilities(new CachedMarketplaceConfigurationRepository(
+                    new DatabaseMarketplaceConfigurationRepository(),
+                )),
         );
 
         self::factory(
@@ -111,7 +123,9 @@ final class Services
         self::factory(
             'operatingModeProvider',
             static fn (): OperatingModeProviderInterface
-                => new ProvideOperatingMode(self::marketplaceConfigurationRepository()),
+                => new ProvideOperatingMode(new CachedMarketplaceConfigurationRepository(
+                    new DatabaseMarketplaceConfigurationRepository(),
+                )),
         );
 
         // MOM-04: the seller-surface navigation projection (consumed through
@@ -195,6 +209,25 @@ final class Services
                     service('auditWriter'),
                     service('clock'),
                 ),
+        );
+
+        // MOM-07 (§10): the module's OWN cache-invalidation consumer on
+        // the two marketplace configuration events — the explicit
+        // per-event-name subscription pattern (the Notification module's
+        // contract: the coupling stays visible, no wildcards). The
+        // OutboxProcessor replays the outbox rows under their original
+        // event names, so this consumer fires post-commit on every
+        // publication and every completed mode change.
+        $cacheInvalidator = new InvalidateMarketplaceCache();
+
+        service('eventDispatcher')->subscribe(
+            'settings.marketplace_operating_mode_changed',
+            $cacheInvalidator,
+        );
+
+        service('eventDispatcher')->subscribe(
+            'settings.marketplace_configuration_published',
+            $cacheInvalidator,
         );
     }
 

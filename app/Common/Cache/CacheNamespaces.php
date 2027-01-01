@@ -63,6 +63,19 @@ final class CacheNamespaces
     public const SETTINGS = 'settings';
 
     /**
+     * The marketplace operating-mode ACTIVE configuration (MOM-07, the
+     * SSOT §10 "version-aware keys" mapping: the namespace generation IS
+     * the config-version pointer — the publisher/executor bump it after
+     * commit, the outbox consumer re-bumps on the published event). The
+     * 60 s ceiling is the missed-write cap: writes invalidate instantly.
+     * A missing configuration is NEVER cached (the fail-closed refusal
+     * re-runs every call). Actor authorization decisions are NOT cached
+     * (the SSOT's own rule) — the cached seam is the CONFIGURATION; the
+     * decisions recompute from it per call.
+     */
+    public const MARKETPLACE = 'marketplace';
+
+    /**
      * Per-namespace TTL ceiling (seconds).
      *
      * @var array<string, int>
@@ -73,6 +86,7 @@ final class CacheNamespaces
         self::CATALOG_COLLECTIONS => 900,
         self::CREATOR_STORES     => 900,
         self::SETTINGS           => 600,
+        self::MARKETPLACE         => 60,
     ];
 
     /**
