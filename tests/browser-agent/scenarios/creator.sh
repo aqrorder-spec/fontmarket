@@ -4,9 +4,11 @@
 
 login_as "$SEED_USERS_CREATOR"
 check_url "the creator signs in to the account page" "*/account"
-# F-14 (recorded, not decided): no link reaches the creator area from the
-# account page or the primary navigation — the area is reachable by URL only.
-known_fail "the account page links the creator area" F-14 control 'link "[^"]*(My products|Studio|Creator area|Upload)'
+# F-14 CLOSED by MOM-04 (dynamic navigation): the account page now
+# renders the projected seller entries server-side — the known-fail lane
+# retired per the smoke policy (the day the control appears, the lane
+# becomes a real check).
+check_control "the account page links the creator area (F-14 closed by MOM-04)" 'link "My products"'
 
 ab_open "$SMOKE_BASE_URL/creator/products"
 check_text "the creator lists their products" "Your products"

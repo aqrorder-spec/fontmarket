@@ -188,6 +188,27 @@ class Services extends BaseService
     }
 
     /**
+     * Marketplace seller navigation projection (MOM-04; SSOT §5 "Navigation"):
+     * server-side page projection from the code-defined page registry,
+     * effective capabilities and the actor's permission snapshot. UX ONLY —
+     * endpoints enforce through the capability guards. Fallback:
+     * HiddenMarketplaceNavigation (a pruned deployment shows no seller nav).
+     */
+    public static function marketplaceNavigation($getShared = true): \Common\Contracts\MarketplaceNavigationInterface
+    {
+        if ($getShared) {
+            return static::getSharedInstance('marketplaceNavigation');
+        }
+
+        if (class_exists(\Modules\Settings\Config\Services::class)
+            && method_exists(\Modules\Settings\Config\Services::class, 'marketplaceNavigation')) {
+            return \Modules\Settings\Config\Services::marketplaceNavigation();
+        }
+
+        return new \Common\Marketplace\HiddenMarketplaceNavigation();
+    }
+
+    /**
      * Audit writer (ADR-0012). The Admin module landed (wave 6) and owns
      * the real audit_logs implementation; resolve it through the module
      * registrar with a graceful fallback to NullAuditWriter if the module

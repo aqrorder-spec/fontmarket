@@ -156,6 +156,7 @@ final class Services
                 service('outbox'),
                 service('auditWriter'),
                 service('clock'),
+                service('capabilityGuard'), // MOM-04 (A-03 seller-side)
             );
         });
     }

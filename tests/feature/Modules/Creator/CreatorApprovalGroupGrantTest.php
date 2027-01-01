@@ -97,7 +97,7 @@ final class CreatorApprovalGroupGrantTest extends TestCase
         $applications = new CreatorApplicationRepository(new FixedClock());
         $clock        = new FixedClock();
 
-        $application = (new SubmitApplication($applications, new SpyOutbox(), new SpyAuditWriter(), $clock))
+        $application = (new SubmitApplication($applications, new SpyOutbox(), new SpyAuditWriter(), $clock, service('capabilityGuard')))
             ->handle($this->actorContext($applicantId, ['buyer'], []), 'Ghost Foundry');
 
         $applicationId = (int) $application->id;

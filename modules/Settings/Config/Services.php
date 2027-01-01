@@ -6,11 +6,13 @@ namespace Modules\Settings\Config;
 
 use Common\Contracts\CapabilityGuardInterface;
 use Common\Contracts\CapabilityResolverInterface;
+use Common\Contracts\MarketplaceNavigationInterface;
 use Common\Contracts\OperatingModeProviderInterface;
 use Modules\Settings\Application\Contracts\SettingStoreInterface;
 use Modules\Settings\Application\Contracts\SettingsAdminQueryInterface;
 use Modules\Settings\Application\Contracts\SettingsServiceInterface;
 use Modules\Settings\Application\OperatingMode\GuardCapability;
+use Modules\Settings\Application\OperatingMode\ProjectSellerNavigation;
 use Modules\Settings\Application\OperatingMode\ProvideOperatingMode;
 use Modules\Settings\Application\OperatingMode\PublishMarketplaceConfiguration;
 use Modules\Settings\Application\OperatingMode\ResolveCapabilities;
@@ -104,6 +106,15 @@ final class Services
                 => new ProvideOperatingMode(self::marketplaceConfigurationRepository()),
         );
 
+        // MOM-04: the seller-surface navigation projection (consumed through
+        // the kernel binding — the Identity account surface never imports
+        // this module's internals).
+        self::factory(
+            'marketplaceNavigation',
+            static fn (): MarketplaceNavigationInterface
+                => new ProjectSellerNavigation(service('capabilityResolver')),
+        );
+
         self::factory(
             'publishMarketplaceConfiguration',
             static fn (): PublishMarketplaceConfiguration
@@ -172,6 +183,13 @@ final class Services
         self::ensureRegistered();
 
         return self::resolve('operatingModeProvider', OperatingModeProviderInterface::class, $fresh);
+    }
+
+    public static function marketplaceNavigation(bool $fresh = false): MarketplaceNavigationInterface
+    {
+        self::ensureRegistered();
+
+        return self::resolve('marketplaceNavigation', MarketplaceNavigationInterface::class, $fresh);
     }
 
     /**

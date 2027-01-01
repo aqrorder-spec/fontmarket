@@ -43,6 +43,14 @@ final class ProfileController extends Controller
 
         $profile = Services::userProfileRepository()->findByUserId($actor->userId);
 
+        // MOM-04 (the SSOT §5 "Navigation" + the F-14 finding): the
+        // seller-area entries projected server-side from the code-defined
+        // page registry + effective capabilities + this actor's
+        // permission snapshot — through the KERNEL binding (this module
+        // never imports Settings internals). UX only: the routes keep
+        // enforcing through their own guards.
+        $sellerNav = service('marketplaceNavigation')->sellerEntries($actor);
+
         return view('account/profile', [
             'title'          => 'Your account',
             'email'          => $actor->email,
@@ -50,6 +58,7 @@ final class ProfileController extends Controller
             'displayName'    => $profile?->displayName ?? '',
             'emailVerified'  => $profile?->emailVerifiedAt !== null,
             'errors'         => is_array(session('errors')) ? session('errors') : [],
+            'sellerNav'      => $sellerNav,
         ]);
     }
 

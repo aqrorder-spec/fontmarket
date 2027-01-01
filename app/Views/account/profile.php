@@ -14,6 +14,9 @@
  * @var string $displayName
  * @var bool $emailVerified
  * @var array<string, string> $errors
+ * @var list<\Common\Marketplace\NavigationEntry>|null $sellerNav MOM-04: the
+ *      projected seller-area entries (null = not computed; [] = computed
+ *      empty for this actor/mode — the section then stays hidden).
  */
 ?>
 <?= $this->section('content') ?>
@@ -59,6 +62,17 @@
             <?= csrf_input() ?>
             <button type="submit" class="fm-btn fm-btn--secondary">Resend verification email</button>
         </form>
+    <?php endif; ?>
+
+    <?php if (($sellerNav ?? null) !== null && $sellerNav !== []): ?>
+        <section class="fm-account__seller" aria-label="Creator area">
+            <h2>Creator area</h2>
+            <ul class="fm-account__seller-links">
+                <?php foreach ($sellerNav as $entry): ?>
+                    <li><a href="<?= esc($entry->href) ?>"><?= esc($entry->label) ?></a></li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
     <?php endif; ?>
 
     <form method="post" action="<?= esc(route_to('account-profile-update')) ?>">

@@ -67,7 +67,7 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
         $this->audit  = new SpyAuditWriter();
 
         $applications   = new CreatorApplicationRepository(new FixedClock());
-        $this->submit   = new SubmitApplication($applications, $this->outbox, $this->audit, new FixedClock());
+        $this->submit   = new SubmitApplication($applications, $this->outbox, $this->audit, new FixedClock(), service('capabilityGuard'));
         $this->decide   = new DecideApplication($applications, $this->outbox, $this->audit, new FixedClock(), new SpyCreatorGroupGranter(), service('capabilityGuard'));
     }
 
@@ -281,7 +281,7 @@ final class CreatorApplicationDecisionAuthzTest extends TestCase
             updatedAt: null,
         ));
 
-        $submit = new SubmitApplication($duplicateInserting, $this->outbox, $this->audit, new FixedClock());
+        $submit = new SubmitApplication($duplicateInserting, $this->outbox, $this->audit, new FixedClock(), service('capabilityGuard'));
 
         $submit->handle($this->applicant(), 'Ghost Foundry');
     }

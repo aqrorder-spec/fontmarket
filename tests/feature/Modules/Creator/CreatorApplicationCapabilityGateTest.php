@@ -97,6 +97,11 @@ final class CreatorApplicationCapabilityGateTest extends TestCase
 
     public function testDisabledSellerOnboardingRefusesBeforeAuthorizationAndWritesNothing(): void
     {
+        // Stage the application BEFORE the capability goes OFF — with
+        // seller_onboarding disabled even the submission is refused
+        // (the A-03 lane below proves that half).
+        $applicationId = $this->submittedApplication();
+
         // An approved v2 turns seller onboarding OFF.
         $publisher = new PublishMarketplaceConfiguration(
             new DatabaseMarketplaceConfigurationRepository(),
@@ -114,8 +119,6 @@ final class CreatorApplicationCapabilityGateTest extends TestCase
             ]),
             1,
         );
-
-        $applicationId = $this->submittedApplication();
 
         try {
             $this->decide()->handle(
@@ -138,8 +141,10 @@ final class CreatorApplicationCapabilityGateTest extends TestCase
         $this->assertSame([], $this->granter->grants);
     }
 
-    public function testTheCapabilityGatePrecedesThePermissionCheck(): void
+    public function testDisabledSellerOnboardingRefusesTheSubmissionBeforeAnythingMoves(): void
     {
+        // A-03 (the seller-side half): an approved v2 turns seller
+        // onboarding OFF.
         $publisher = new PublishMarketplaceConfiguration(
             new DatabaseMarketplaceConfigurationRepository(),
             new SpyOutbox(),
@@ -157,7 +162,49 @@ final class CreatorApplicationCapabilityGateTest extends TestCase
             1,
         );
 
+        $submit = new SubmitApplication(
+            new CreatorApplicationRepository(new FixedClock()),
+            new SpyOutbox(),
+            new SpyAuditWriter(),
+            new FixedClock(),
+            service('capabilityGuard'),
+        );
+
+        try {
+            $submit->handle($this->applicant(), 'Ghost Foundry');
+            $this->fail('seller_onboarding off must refuse the submission');
+        } catch (CapabilityException $refusal) {
+            $this->assertSame(CapabilityException::CAPABILITY_DISABLED, $refusal->errorCode);
+        }
+
+        // NOTHING moved: no application row for the applicant.
+        $rows = db()->table('creator_applications')
+            ->where('user_id', self::APPLICANT)->countAllResults();
+        $this->assertSame(0, $rows);
+    }
+
+    public function testTheCapabilityGatePrecedesThePermissionCheck(): void
+    {
+        // Stage BEFORE the capability goes OFF (the submission shares the
+        // gate — A-03).
         $applicationId = $this->submittedApplication();
+
+        $publisher = new PublishMarketplaceConfiguration(
+            new DatabaseMarketplaceConfigurationRepository(),
+            new SpyOutbox(),
+            new SpyAuditWriter(),
+            new FixedClock(),
+        );
+        $publisher->handle(
+            $this->admin(),
+            MarketplaceConfigurationDraft::fromArray([
+                'operating_mode' => 'MULTI_VENDOR',
+                'overrides'      => [
+                    'seller_onboarding' => ['enabled' => false, 'reason' => 'onboarding paused'],
+                ],
+            ]),
+            1,
+        );
 
         // A bystander WITHOUT the decide permission still gets the
         // CAPABILITY refusal (not an authorization denial): the platform
@@ -193,6 +240,7 @@ final class CreatorApplicationCapabilityGateTest extends TestCase
             new SpyOutbox(),
             new SpyAuditWriter(),
             new FixedClock(),
+            service('capabilityGuard'),
         );
 
         return (int) $submit->handle($this->applicant(), 'Ghost Foundry')->id;

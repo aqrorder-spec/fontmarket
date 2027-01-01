@@ -8,7 +8,9 @@ use Common\Authorization\ActorContext;
 use Common\Authorization\Authorizer;
 use Common\Authorization\AuthorizationDeniedException;
 use Common\Contracts\AuditWriterInterface;
+use Common\Contracts\CapabilityGuardInterface;
 use Common\Contracts\OutboxInterface;
+use Common\Marketplace\MarketplaceKeys;
 use Common\Persistence\UniqueKeyViolation;
 use Common\Time\Clock;
 use Common\Tx\AtomicTransaction;
@@ -39,11 +41,21 @@ final class SubmitApplication
 {
     private const TABLE = 'creator_applications';
 
+    /**
+     * The MOM enforcement seam's seller-side half (MOM-04; A-03):
+     * 'seller_onboarding' gates the SUBMISSION too — the decision flow
+     * (DecideApplication) carried the other half since MOM-03. A
+     * platform-level OFF refuses before any state mutation, every actor
+     * included.
+     */
+    private const CAPABILITY_SELLER_ONBOARDING = 'seller_onboarding';
+
     public function __construct(
         private readonly CreatorApplicationRepositoryInterface $applications,
         private readonly OutboxInterface $outbox,
         private readonly AuditWriterInterface $audit,
         private readonly Clock $clock,
+        private readonly CapabilityGuardInterface $capabilityGuard,
     ) {
     }
 
@@ -57,6 +69,13 @@ final class SubmitApplication
         ?string $portfolioUrl = null,
         ?string $motivation = null,
     ): CreatorApplication {
+        // MOM-04 (A-03): the capability gate first — a platform-level OFF
+        // is authoritative for every actor, before ownership/authz.
+        $this->capabilityGuard->assertEnabled(
+            MarketplaceKeys::FONTMARKET,
+            self::CAPABILITY_SELLER_ONBOARDING,
+        );
+
         $userId = $actor->userId;
 
         if ($userId === null) {
