@@ -6,6 +6,7 @@
 login_as "$SEED_USERS_BUYER"
 check_url "the buyer signs in to the account page" "*/account"
 check_text "the account page shows the buyer's email" "$SEED_USERS_BUYER"
+shot account
 
 # --- library --------------------------------------------------------------
 ab_open "$SMOKE_BASE_URL/account/library"

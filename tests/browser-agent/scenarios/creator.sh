@@ -9,6 +9,7 @@ check_url "the creator signs in to the account page" "*/account"
 # retired per the smoke policy (the day the control appears, the lane
 # becomes a real check).
 check_control "the account page links the creator area (F-14 closed by MOM-04)" 'link "My products"'
+shot account
 
 ab_open "$SMOKE_BASE_URL/creator/products"
 check_text "the creator lists their products" "Your products"
