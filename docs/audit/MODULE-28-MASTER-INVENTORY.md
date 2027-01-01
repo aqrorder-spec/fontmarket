@@ -657,3 +657,47 @@ The continuing MOM series ("lanjut" after MOM-05/06 closed at `2727f6f` — the 
 **Push evidence (verified first-hand through the Actions API):** CI run **53145708765** success (Tests 2493/10864 + 90 skips, Security 278/881, MysqlConcurrency 66/2738, gate chain, vite build) and the Browser Agent Smoke **53145708665** success — **65 passed / 0 failed / 7 known-fail / 2 workaround** (the dev-environment smoke now exercises the LIVE cache seam: the served app resolves the account page's seller nav through the cached repository — the marketplace configuration tables were already keep-listed by Lesson 58, so the seed posture holds). The intermediate Docs Audit Sync run 53146952160 failed on the §10.2 drift tripwire exactly as designed (the matrix cited the previous head — 103 stale rows) — this docs commit re-cites the matrix's 98 CI rows + 5 browser rows to `285fc57` and the new runs, and re-evidences the register's 18 root rows.
 
 **Zero migrations** (pure application layer — PK/FK posture unchanged, contract version stays 6). The packet's 36 rows untouched. **MOM-08 (the full dual-mode regression + performance lanes) remains the FINAL batch** of the SSOT's TDD sequence.
+## 23. MOM-08 — the full dual-mode regression; the SSOT TDD sequence COMPLETE (append-only, 2027-01-01; code head `a15a766`)
+
+The continuing MOM series ("lanjut" after MOM-07 closed at `8d7ef2c` — the SSOT §13 FINAL step: "Run both modes, MySQL 8.4, MariaDB, security tests, query/performance checks, and evidence review. List production-only gaps separately."). Plan: `docs/plans/2027-01-01-mom-08-dual-mode-regression.md`. **With this batch the owner SSOT's TDD sequence (MOM-00..08) is COMPLETE agent-side.**
+
+**What landed (commit `a15a766`, 2 files / +411 — regression + measurement only):**
+
+- **The dual-mode regression lane (59 assertions):** ONE lane drives the REAL transition machine through the complete cycle — MULTI→SINGLE and back SINGLE→MULTI (the executor is the only mode-change path; zero fixture mode-string writes). In SINGLE_VENDOR: every seller capability fails closed (all six keys `DISABLED_BY_OPERATING_MODE`); the guard refuses with the typed refusal; the projected navigation is empty; the SHARED refund capability stays enabled (§2.1); the historical rows stay readable + immutable (the seeded v1 snapshot untouched; version rows strictly append-only through the cycle). After the return: every seller surface green again, both transitions COMPLETED with the event/audit chains, no open transition left. The §8.3 commission-rule prerequisite is staged BETWEEN the legs — the rule is DIRECTIONAL on the two preflights (single→multi prerequisite AND multi→single live-accruals blocker; staging up front deadlocks the legs on one fixture).
+- **The §10 query/performance lanes:** the BATCH contract — resolving ONE key and ALL SEVEN registry keys cost EXACTLY the same bounded query count (never a query per capability; the cold shape is the repository's own ≤2 reads); the warm (MOM-07 cached) resolution costs ZERO SQL. Measured the only deterministic way in-process (DBQuery counters); latency walls are engine/infra-dependent — production-only gaps.
+
+**The §15 acceptance-criteria walk (the SSOT's own checklist, each row's agent-side evidence):**
+
+| §15 row | Evidence |
+|---|---|
+| One shared implementation serves both modes | The dual-mode regression lane: both modes through ONE machine; shared refund on in SINGLE; no forked code path |
+| Registries code-defined, validated, versioned | `MarketplaceCapabilityRegistry` + REGISTRY_VERSION + load-time validation (MOM-01 lanes); the page registry (MOM-04) |
+| Unknown capabilities fail closed | `UNKNOWN_CAPABILITY` decision + `CAPABILITY_UNKNOWN` refusal + the warning log (MOM-01/07 lanes) |
+| Capability/authorization/flag/invariant distinct | The resolver's contract (capability ≠ authorization — the projection filters by the actor's own permission snapshot; the guard precedes authz) + the maker-checker/permission constants (MOM-05/06 lanes) |
+| Shared domains don't depend on seller UI | The shared storefront nav stays static (MOM-04 design); refund_management enabled in SINGLE (this lane) |
+| Config snapshots immutable + atomic activation | The publisher's version rows + the executor's ONE atomic publication + the regression's append-only history assertion |
+| Overrides cannot create unknown capabilities | The publisher's draft-vs-registry rejection + UnknownCapability (MOM-03 lanes) |
+| HTTP/worker/CLI/event enforce central policy | The use-case guards (DecideApplication, SubmitApplication — the exemplar pair); the worker/CLI surface is the standing D28-recorded gap (§ gaps below) |
+| Hiding navigation never bypasses enforcement | The projection is UX-only; the guarded endpoints refuse independently (A-03's both halves) |
+| Seller payout/commission fail closed when unavailable | The mode floor (single disables seller_payout/commission_management) + the prerequisite chain closure (MOM-03 lanes) |
+| Shared checkout/refund/license continue in single mode | refund_management enabled in SINGLE (this lane); the shared checkout path is unguarded by seller keys (capability registry design) |
+| Historical records readable regardless of mode | The regression's v1-snapshot-untouched assertion |
+| Both directions: preflight/approval/idempotency/audit/postconditions | The MOM-05/06 T-01..T-12 lanes |
+| Multi→Single blocks unresolved obligations | The eight blocker families (T-04..T-07 isolated) |
+| Cache/event propagation + drift observable | The MOM-07 propagation lanes + the unknown-lookup warning; dashboards/alerting = owner infra (§ gaps) |
+| MySQL 8.4 + MariaDB pass | The standing CI evidence: the Schema Contract Matrix on BOTH engines (post gate 79 tables / 105 FK / 147 unique / history 51=51) + MysqlConcurrency 66/2738 + Security 278/881 at the batch head — cited first-hand, never re-claimed as local execution |
+| Production-only checks remain explicitly open | The § gaps list below — each with its register pointer |
+
+**Production-only gaps — LISTED SEPARATELY (the §13 mandate):**
+
+- Live MySQL 8.4 / MariaDB production verification (CI engines are containers; the WAV-01 owner execution gate — `docs/runbooks/WAV-01-HANDOFF.md`).
+- Live provider credentials (payment/bank/cloud) — recorded `PRODUCTION_VERIFICATION_REQUIRED` by the §8.3 preflight, never passed on mocks; sandbox drills owner-gated (ADR-0021/0022/0023).
+- Dashboards/alerting on the §10 metrics — owner infra; the measurable signals exist (the outbox events, the audit rows, the unknown-lookup warnings).
+- Cross-instance cache propagation — the owner's Redis backend swap (ADR-0018) + the outbox consumer already in place.
+- The MOM HTTP/admin surface (the operating-mode page, the transition UI) — the standing D28-recorded gap; the use cases are wired through the module registry.
+- The initial-mode verdict + the 36 ratification rows — the Phase 2 packet, untouched by the whole MOM series (the seed mirrors enforced reality; no decision consumed).
+- Staging/live-site gates — the PV register + the packet's scope rows.
+
+**Push evidence (verified first-hand through the Actions API):** CI run **53152098354** success (Tests 2496/10930 + 90 skips, Security 278/881, MysqlConcurrency 66/2717, gate chain, vite build). The Browser Agent Smoke did NOT retrigger at this head (`tests/integration/**` is outside its path filter — the batch ships only lanes): the matrix's 5 browser rows keep the LAST smoke execution (45978cf / 53062232374) labeled `historical` per §10.2 (no later run may retroactively prove a lane that never ran); the last three MOM batches all validated with 65/0/7/2. The intermediate Docs Audit Sync failure (53152921479) was the §10.2 drift tripwire by design — this docs commit re-cites the 98 CI rows to `a15a766` + the new run and re-evidences the register's 18 root rows.
+
+**Zero migrations** (regression + measurement only — PK/FK posture unchanged, contract version stays 6). D28's agent-side posture after this batch: **MOM-01..08 COMPLETE** (the register row updated); the remaining D28 gaps are the MOM HTTP/admin surface + the owner gates — both recorded, neither closed by the agent.
