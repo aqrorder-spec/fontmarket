@@ -9,6 +9,7 @@ use Common\Contracts\EmailSenderInterface;
 use Common\Time\Clock;
 use Modules\Identity\Domain\Contracts\IdentityTokenRepositoryInterface;
 use Modules\Identity\Domain\Entities\IdentityToken;
+use Modules\Identity\Domain\Exceptions\IdentityTokenAlreadyPending;
 use Modules\Identity\Domain\IdentityTokenPolicy;
 use Modules\Identity\Infrastructure\ShieldUserRepository;
 

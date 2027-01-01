@@ -259,6 +259,12 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'notification_attempts',
             'creator_profiles',
             'creator_applications',
+            // PM-RIDER-03 lanes (2027-01-02): the payout-profile save race's
+            // table BEFORE users (FK user_id RESTRICT — the same lesson class
+            // as the Creator pair above; a missed table left every later
+            // lane's teardown dying on the users FK, run 53169686270's 53
+            // errors + the two residue-poisoned counts).
+            'creator_payout_profiles',
             'outbox_events',
             'order_status_histories',
             // PM2-REM-01 lanes (2026-12-28): the fulfillment lanes' tables,
