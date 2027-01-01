@@ -546,7 +546,8 @@
             "expires_at",
             "consumed_at",
             "created_at",
-            "updated_at"
+            "updated_at",
+            "pending_token_key"
         ],
         "license_templates": [
             "id",
@@ -2967,6 +2968,6 @@
         "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80",
         "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a",
         "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php": "a1543bfc750546f8e2ab4da06dab822ea3713c54",
-        "modules/Identity/Database/Migrations/2027-01-02-020000_AddIdentityTokenPendingAnchor.php": "6bdd592d38b3bcd341b02168f404921bf444658c"
+        "modules/Identity/Database/Migrations/2027-01-02-020000_AddIdentityTokenPendingAnchor.php": "d8277fcccc20265a5e61849b8eb3748d22519d1a"
     }
 }

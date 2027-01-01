@@ -89,7 +89,7 @@ assertTrue(count($manifest['migration_files'] ?? []) === 45, 'Expected exactly 4
 assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 45, 'Expected 45 migration fingerprints.');
 assertTrue(count($manifest['expected_tables'] ?? []) === 79, 'Expected exactly 79 production tables.');
 assertTrue(count($manifest['required_columns'] ?? []) === 68, 'Expected 68 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 674, 'Expected exactly 674 repository-critical module columns (generated columns are excluded — the CRE-01/PM-RIDER-03 anchors are counted in module_column_count, not here).');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 675, 'Expected exactly 675 manifest columns (674 + identity_tokens.pending_token_key — the CRE-01 precedent: the generated anchor rides the manifest, so module_column_count equals the sum).');
 assertTrue(count($manifest['required_primary_keys'] ?? []) === 68, 'Expected 68 primary-key assertions.');
 assertTrue(count($manifest['required_unique_indexes'] ?? []) === 68, 'Expected 68 unique-index assertions (67 + the PM-RIDER-03 identity_tokens.pending_token_key anchor).');
 assertTrue(count($manifest['required_indexes'] ?? []) === 58, 'Expected 58 query-index assertions.');
