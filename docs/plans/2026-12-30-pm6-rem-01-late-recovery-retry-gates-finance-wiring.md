@@ -49,3 +49,11 @@
 ## Push plan
 
 One batch at completion (RED + GREEN + closure docs as separate commits, the series' push discipline): test → fix → test → docs → push → CI poll to SUCCESS → the closure record.
+
+## Closure addendum (append-only, 2027-01-02 — the D7 ledger-hygiene correction, PM-RIDER-03)
+
+The ledger sweep's D7 recorded that commit `5daf6be` claimed "every task step's checkbox ticked" and a push record with deviations, while THIS plan has neither (51 lines at the sweep, no checkboxes, no push record). The honest record, appended now:
+
+- The plan was written as a scope doc with numbered task sections, never as a checkbox list — the "checkboxes ticked" phrasing in the closure records of the batch was loose language for "every task section executed and verified", not a reference to checkboxes in this file. No checkbox was ever in this file to tick.
+- **The push record (reconstructed from the repository history, first-hand — the PM-AUD-06 closure addendum's own verified numbers):** the remediation CODE head `4254ec3` (the late-recovery retry gates + finance-wiring batch; CI 52735802657 SUCCESS — Tests + Security + the MySQL 8.4 concurrency suite, the engine-side evidence the local sandbox could not provide), then the closure DOCS head `5daf6be` (CI 52735892240 + Docs Audit Sync 52735942973 SUCCESS, docs-only, the Matrix skipped by the change detector). The "checkbox ticked" phrasing lived in the `5daf6be` closure commit's message — the loose language cited by D7. **Honest deviations carried into the closure records (inventory §10.12):** (1) the MysqlConcurrency suite was NOT run locally (the sandbox's MySQL binary was gone — the CI service carried the engine-side evidence, exactly as acceptance criterion 2 recorded); (2) Task 5's lane was presentational (no new lane, by the recorded code-read decision); (3) the local SQLite-dialect artifact lane stayed the known single delta. No other deviation existed at push time.
+- The acceptance criteria above are hereby answered retroactively, honestly: criteria 1–3 were met as recorded at closure; criterion 4's "push record with every honest deviation" is THIS addendum — the record the closure claim pointed at but never wrote. It now exists.

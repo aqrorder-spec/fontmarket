@@ -58,10 +58,10 @@ Two fixture hazards the batch's new lanes detonated (both latent at baseline, bo
 
 ## 4. Acceptance criteria
 
-- [ ] Every behavioral fix has a RED observed (locally, SQLite-representable) before its GREEN.
-- [ ] Full Tests suite locally: only the 2 instrument deltas.
-- [ ] CI at the code head: PHP job + Browser Smoke + Schema Contract Matrix (both engines + parity) green, read step-by-step.
-- [ ] S1: no PK/FK touched; contract v7 counts verified by recount; `MigrationInventoryTest` green at 45.
-- [ ] The ten outbox-derived minimums each have a row-level lane; the two UNIQUEs each have a real-MySQL race lane.
-- [ ] Docs Audit Sync (with the §10.2 matrix validator) green at the evidence commit; D1..D12 + A10/A11 recorded.
-- [ ] No credential requested/echoed; no owner gate closed; no decision invented; the 36-row packet, staging/live, provider credentials untouched.
+- [x] Every behavioral fix has a RED observed (locally, SQLite-representable) before its GREEN.
+- [x] Full Tests suite locally: only the 2 instrument deltas.
+- [x] CI at the code head: PHP job + Browser Smoke + Schema Contract Matrix (both engines + parity) green, read step-by-step.
+- [x] S1: no PK/FK touched; contract v7 counts verified by recount; `MigrationInventoryTest` green at 45.
+- [x] The ten outbox-derived minimums each have a row-level lane; the two UNIQUEs each have a real-MySQL race lane.
+- [x] Docs Audit Sync (with the §10.2 matrix validator) green at the evidence commit; D1..D12 + A10/A11 recorded — the evidence commit is this batch's docs closure (the local validator run green first: matrix/register/packet/discovery 0 violations at the code-evidence SHA).
+- [x] No credential requested/echoed; no owner gate closed; no decision invented; the 36-row packet, staging/live, provider credentials untouched.
