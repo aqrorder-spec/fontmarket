@@ -50,8 +50,8 @@ Provenance is recorded INSIDE each verdict cell (there is no signature column): 
 
 ## 4. Acceptance criteria
 
-- [ ] `decision_packet.py` VALID locally with the five RATIFIED rows; the other 31 rows untouched (10 scope + 21 policy, all OPEN).
-- [ ] `domain_register.py` VALID with D17 DECIDED / D06 OPEN-with-note; no scope/implementation/evidence column touched.
-- [ ] D13 recorded in three places (DEC-020's verdict, SDD row, inventory §26); the PRD's DEC-020 (multi-tenant) explicitly recorded as untouched.
-- [ ] CI + Docs Audit Sync green at the pushed head, read step-by-step.
-- [ ] No code/schema/workflow paths; PK/FK posture untouched (contract stays v7, 45 migrations); no credentials; no scope row closed; no legal rate inferred.
+- [x] `decision_packet.py` VALID locally with the five RATIFIED rows; the other 31 rows untouched (10 scope + 21 policy, all OPEN).
+- [x] `domain_register.py` VALID with D17 DECIDED / D06 OPEN-with-note; no scope/implementation/evidence column touched.
+- [x] D13 recorded in three places (DEC-020's verdict, SDD row, inventory §26); the PRD's DEC-020 (multi-tenant) explicitly recorded as untouched.
+- [x] CI + Docs Audit Sync green at the pushed head, read step-by-step — CI green at both heads (53181324194 @ c2da68a, 53181664836 @ 428e543, every step read); the Sync went green at the evidence commit after the two recorded riders (the packet self-test's snapshot lanes resynced; the matrix re-cited after scripts/** made the rider head code-carrying).
+- [x] No code/schema/workflow paths; PK/FK posture untouched (contract stays v7, 45 migrations); no credentials; no scope row closed; no legal rate inferred.
