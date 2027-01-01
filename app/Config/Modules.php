@@ -80,5 +80,6 @@ class Modules extends BaseModules
         'Engagement',
         'Admin',
         'Settings',
+        'Localization',
     ];
 }

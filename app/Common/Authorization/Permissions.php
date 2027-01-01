@@ -61,6 +61,9 @@ final class Permissions
     public const ASSETS_UPLOAD = 'assets.upload';
     public const NOTIFICATION_TEMPLATES_MANAGE = 'notification.templates.manage';
 
+    // ---- Localization (D06-BUILD-01, DEC-022) ------------------------------
+    public const LOCALIZATION_FX_RATES_MANAGE = 'localization.fx-rates.manage';
+
     /** All permission keys (validation surface for seeds/registrars). */
     public const ALL = [
         self::CATALOG_PUBLIC_READ,
@@ -89,6 +92,7 @@ final class Permissions
         self::ANALYTICS_READ,
         self::ASSETS_UPLOAD,
         self::NOTIFICATION_TEMPLATES_MANAGE,
+        self::LOCALIZATION_FX_RATES_MANAGE,
         self::PROMOTIONS_COUPONS_MANAGE,
         self::ENGAGEMENT_REVIEWS_MODERATE,
     ];

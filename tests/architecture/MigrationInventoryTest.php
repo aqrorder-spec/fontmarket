@@ -70,7 +70,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(45, $moduleFiles, 'The 45 module migrations must all be discovered (44 + the PM-RIDER-03 identity pending-token anchor).');
+        self::assertSame(46, $moduleFiles, 'The 46 module migrations must all be discovered (45 + the D06-BUILD-01 localization fx_rate_snapshots table).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
@@ -102,6 +102,7 @@ final class MigrationInventoryTest extends TestCase
             'Modules\Payment', 'Modules\Delivery', 'Modules\Finance', 'Modules\Notification',
             'Modules\Analytics', 'Modules\Promotion', 'Modules\Engagement', 'Modules\Admin',
             'Modules\Settings',  // MOM-02: the marketplace operating-mode tables (4 tables, 1 file)
+            'Modules\Localization',  // D06-BUILD-01: the fx_rate_snapshots table (1 file)
         ];
     }
 }

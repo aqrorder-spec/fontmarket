@@ -1,6 +1,6 @@
 {
-    "contract_version": 7,
-    "migration_source": "all 45 files under modules/*/Database/Migrations (68 module-owned tables; 675 columns)",
+    "contract_version": 8,
+    "migration_source": "all 46 files under modules/*/Database/Migrations (69 module-owned tables; 684 columns)",
     "expected_tables": [
         "analytics_events",
         "asset_cleanup_jobs",
@@ -39,6 +39,7 @@
         "font_families",
         "font_metadata",
         "font_styles",
+        "fx_rate_snapshots",
         "identity_tokens",
         "ledger_accounts",
         "ledger_entries",
@@ -893,6 +894,17 @@
             "approved_at",
             "started_at",
             "completed_at"
+        ],
+        "fx_rate_snapshots": [
+            "id",
+            "source",
+            "base_currency",
+            "quote_currency",
+            "rate_scaled",
+            "valid_from",
+            "valid_until",
+            "recorded_by",
+            "created_at"
         ]
     },
     "required_unique_indexes": [
@@ -1333,6 +1345,15 @@
             "table": "marketplace_mode_transitions",
             "columns": [
                 "idempotency_key"
+            ]
+        },
+        {
+            "table": "fx_rate_snapshots",
+            "columns": [
+                "source",
+                "base_currency",
+                "quote_currency",
+                "valid_from"
             ]
         }
     ],
@@ -1942,6 +1963,12 @@
             "column": "marketplace_setting_id",
             "referenced_table": "marketplace_settings",
             "referenced_column": "id"
+        },
+        {
+            "table": "fx_rate_snapshots",
+            "column": "recorded_by",
+            "referenced_table": "users",
+            "referenced_column": "id"
         }
     ],
     "required_indexes": [
@@ -2314,6 +2341,14 @@
                 "marketplace_setting_id",
                 "status",
                 "requested_at"
+            ]
+        },
+        {
+            "table": "fx_rate_snapshots",
+            "columns": [
+                "base_currency",
+                "quote_currency",
+                "valid_from"
             ]
         }
     ],
@@ -2727,6 +2762,12 @@
             "columns": [
                 "id"
             ]
+        },
+        {
+            "table": "fx_rate_snapshots",
+            "columns": [
+                "id"
+            ]
         }
     ],
     "required_column_rules": {
@@ -2873,9 +2914,9 @@
     "exact_module_columns": true,
     "known_gaps": [],
     "source_commit": "8ae5d7c",
-    "module_migration_file_count": 45,
-    "module_owned_table_count": 68,
-    "module_column_count": 675,
+    "module_migration_file_count": 46,
+    "module_owned_table_count": 69,
+    "module_column_count": 684,
     "migration_files": [
         "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
         "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2921,7 +2962,8 @@
         "modules/Payment/Database/Migrations/2026-12-24-150000_CreatePaymentLateRecoveries.php",
         "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php",
         "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php",
-        "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php"
+        "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php",
+        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php"
     ],
     "migration_blob_sha1": {
         "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
@@ -2968,6 +3010,7 @@
         "modules/Asset/Database/Migrations/2026-12-28-090000_CreateAssetObjectIntents.php": "c9b41805c59454d30f68a5da87b4666ba2422d80",
         "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a",
         "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php": "a1543bfc750546f8e2ab4da06dab822ea3713c54",
-        "modules/Identity/Database/Migrations/2027-01-02-020000_AddIdentityTokenPendingAnchor.php": "d8277fcccc20265a5e61849b8eb3748d22519d1a"
+        "modules/Identity/Database/Migrations/2027-01-02-020000_AddIdentityTokenPendingAnchor.php": "d8277fcccc20265a5e61849b8eb3748d22519d1a",
+        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php": "364cb75887a8be19d41008731ccb989b700149fc"
     }
 }
