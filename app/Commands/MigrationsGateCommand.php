@@ -114,6 +114,9 @@ final class MigrationsGateCommand extends BaseCommand
         // additive tables; 3 RESTRICT FKs to marketplace_settings.id)
         'marketplace_settings', 'marketplace_setting_versions',
         'marketplace_capability_overrides', 'marketplace_mode_transitions',
+        // Localization — D06-BUILD-01 (LOC-001: the append-only FX
+        // snapshot ledger; 1 RESTRICT FK to users.id)
+        'fx_rate_snapshots',
     ];
 
     private const MIN_FOREIGN_KEYS = 75;
