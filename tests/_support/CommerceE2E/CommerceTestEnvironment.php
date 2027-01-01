@@ -45,7 +45,16 @@ abstract class CommerceTestEnvironment extends CIUnitTestCase
     use FeatureTestTrait;
 
     /** Tables whose rows are never wiped: migration history + app settings. */
-    private const KEEP_TABLES = ['migrations', 'settings'];
+    // Configuration survives the per-run wipe: the migration bookkeeping,
+    // the vendor settings, and the MOM-02 marketplace operating-mode tables
+    // (the v1 seed the migrations plant is CONFIGURATION — wiping it would
+    // fail-close the whole capability plane mid-run; found as the browser-
+    // smoke account-page 500 class, run 53061656722).
+    private const KEEP_TABLES = [
+        'migrations', 'settings',
+        'marketplace_settings', 'marketplace_setting_versions',
+        'marketplace_capability_overrides', 'marketplace_mode_transitions',
+    ];
 
     /**
      * A minimal structurally valid SFNT font (header + directory + one
