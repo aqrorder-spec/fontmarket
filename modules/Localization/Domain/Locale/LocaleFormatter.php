@@ -22,7 +22,7 @@ final class LocaleFormatter
             \NumberFormatter::CURRENCY,
         );
 
-        return $formatter->formatCurrency($money->toDecimalString(), $money->currency());
+        return $formatter->formatCurrency($money->toDecimalString(), $money->currency);
     }
 
     public function formatDate(string $isoDate, string $locale): string
