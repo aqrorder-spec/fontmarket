@@ -8,6 +8,7 @@ use Modules\Content\Application\Commands\CreateArticle;
 use Modules\Content\Application\Commands\PublishArticle;
 use Modules\Content\Application\Commands\UnpublishArticle;
 use Modules\Content\Application\Commands\UpdateArticle;
+use Modules\Content\Application\Queries\AdminArticleQuery;
 use Modules\Content\Application\Queries\PublishedArticleQuery;
 use Modules\Content\Domain\Contracts\ArticleRepositoryInterface;
 use Modules\Content\Infrastructure\Repositories\DatabaseArticleRepository;
@@ -111,6 +112,19 @@ final class Services
             return new PublishedArticleQuery(
                 self::articleRepository(),
                 service('clock'),
+            );
+        });
+    }
+
+    /**
+     * The admin listing (D05-BUILD-02) — NOT cached (the curation
+     * surface sees fresh rows; only public reads ride content.pages).
+     */
+    public static function adminArticleQuery(bool $getShared = true): AdminArticleQuery
+    {
+        return self::shared(__FUNCTION__, $getShared, static function (): AdminArticleQuery {
+            return new AdminArticleQuery(
+                self::articleRepository(),
             );
         });
     }

@@ -158,6 +158,31 @@ final class DatabaseArticleRepository implements ArticleRepositoryInterface
         return $row === null ? null : Article::fromRow($row);
     }
 
+    public function listForAdmin(int $page, int $perPage): array
+    {
+        // The CouponQuery math (PM5-PRO-04c: the page is bounded and
+        // validated — never a hardcoded page 1).
+        $page    = max(1, $page);
+        $perPage = max(1, $perPage);
+
+        $rows = db()->table('articles')
+            ->orderBy('updated_at', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->limit($perPage, ($page - 1) * $perPage)
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): Article => Article::fromRow($row),
+            $rows,
+        );
+    }
+
+    public function countForAdmin(): int
+    {
+        return (int) db()->table('articles')->countAllResults();
+    }
+
     /**
      * @return array<string, mixed>
      */

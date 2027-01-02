@@ -25,6 +25,7 @@ $title = $title ?? 'Admin';
             <a href="/admin/moderation/products">Moderation</a>
             <a href="/admin/creators/applications">Creator applications</a>
             <a href="/admin/promotions/coupons">Coupons</a>
+            <a href="/admin/content/articles">Content</a>
             <a href="/">View storefront</a>
         </nav>
         <?php if (auth()->loggedIn()): ?>

@@ -42,4 +42,18 @@ interface ArticleRepositoryInterface
     public function listVisible(int $limit, string $asOf): array;
 
     public function findVisibleBySlug(string $slug, string $asOf): ?Article;
+
+    /**
+     * The ADMIN listing (D05-BUILD-02): ALL statuses, newest-updated
+     * first, bounded per page — the curation surface's own read. NOT
+     * cached (the TaxonomyQuery precedent: the admin listing is the
+     * surface that must see fresh rows; only the PUBLIC reads ride
+     * content.pages).
+     *
+     * @return list<Article>
+     */
+    public function listForAdmin(int $page, int $perPage): array;
+
+    /** The admin listing's total row count (the page links' denominator). */
+    public function countForAdmin(): int;
 }
