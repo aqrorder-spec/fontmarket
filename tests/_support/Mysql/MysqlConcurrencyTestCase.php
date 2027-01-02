@@ -242,120 +242,172 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
      * counted 7 stale already-settled attempts). Same lesson class as
      * F-06 above: every table a lane writes, child-first.
      */
+    /**
+     * The child-first teardown order over the REAL MySQL schema — the
+     * lane family's post-run cleanup (every lane's tearDown deletes
+     * every table here, parents strictly after children).
+     *
+     * THE ORDER IS A DERIVED INVARIANT (D05-BUILD-01's rider root
+     * cause, Lesson 83): for every foreign key in the schema contract
+     * whose PARENT is teardown-deleted, the child must be deleted
+     * FIRST — tests/architecture/ConcurrencyTeardownOrderGuardTest.php
+     * proves it against the contract's own FK list on every run, so a
+     * new table that forgets this list fails ITS OWN batch instead of
+     * poisoning the family's teardowns (run 53293923150: the D05
+     * articles omission killed 68 lanes; PM-RIDER-03's payout-profile
+     * omission killed 53). The guard-completion entries (2027-01-02)
+     * back-fill the ten latent omissions plus one latent ORDER break
+     * the first derivation found — none yet exploded only because no
+     * MySQL lane had yet written those rows. The SQLite master cleanup
+     * (Table::truncateMaster) runs with foreign_keys OFF — no death —
+     * and keeps the wider row-coverage list; THIS list is the MySQL
+     * lane subset plus every FK child of a deleted parent.
+     *
+     * @var list<string>
+     */
+    public const TEARDOWN_TABLES = [
+        'audit_logs',
+        // FM-ST-03 lane (STOREFRONT Batch A): Identity token + Shield
+        // identity rows, child-first before users (FK users.id).
+        'identity_tokens',
+        'auth_identities',
+        // PM5-REM-02 lanes (2026-12-29): the outbox redelivery lane's
+        // email attempts BEFORE outbox_events (FK outbox_event_id
+        // RESTRICT), and the Creator pair's tables BEFORE users (FK
+        // user_id RESTRICT — the submit/decision race lanes). Same
+        // lesson class as F-06 above: every table a lane writes joins
+        // the teardown child-first.
+        'notification_attempts',
+        'creator_profiles',
+        'creator_applications',
+        // PM-RIDER-03 lanes (2027-01-02): the payout-profile save race's
+        // table BEFORE users (FK user_id RESTRICT — the same lesson class
+        // as the Creator pair above; a missed table left every later
+        // lane's teardown dying on the users FK, run 53169686270's 53
+        // errors + the two residue-poisoned counts).
+        'creator_payout_profiles',
+        // Lesson 83 guard completion (2027-01-02): the remaining
+        // users-children the derivation found absent — latent only
+        // because no MySQL lane had yet written them. All child-first
+        // before users (FK *_id RESTRICT); fx_rate_snapshots has been
+        // latent since the D06 batch itself.
+        'creator_stores',
+        'creator_statements',
+        'user_profiles',
+        'fx_rate_snapshots',
+        'outbox_events',
+        'order_status_histories',
+        // PM2-REM-01 lanes (2026-12-28): the fulfillment lanes' tables,
+        // child-first — download_events BEFORE download_grants (FK
+        // grant_id RESTRICT), download_grants BEFORE entitlements/
+        // users/asset_versions (3 RESTRICT FKs), ENTITLEMENTS BEFORE
+        // ASSET_VERSIONS (entitlements.asset_version_id RESTRICT — the
+        // r2 cascade root: an asset_versions delete under live
+        // entitlements aborts the teardown and every later lane stages
+        // onto the survivors), license_snapshots BEFORE order_items/
+        // product_license_options/license_templates, asset_versions
+        // BEFORE assets/users. Same lesson class as F-06 above: every
+        // table a lane writes joins the teardown child-first or the
+        // first lane's teardown dies on the FK and poisons every later
+        // lane.
+        'download_events',
+        'download_grants',
+        // Lesson 83 guard completion: the asset chain's FK children the
+        // derivation found absent — every one child-first before
+        // asset_versions/assets/products (scan results + preview
+        // derivatives -> asset_versions; upload sessions -> assets/
+        // asset_versions/products/users; product_assets -> assets/
+        // asset_versions/products).
+        'asset_scan_results',
+        'asset_upload_sessions',
+        'asset_preview_derivatives',
+        'product_assets',
+        'entitlements',
+        'license_snapshots',
+        // order_items MOVED here (was after coupons — a latent ORDER
+        // violation the derivation found): it must delete BEFORE
+        // asset_versions (FK asset_version_id RESTRICT) while its own
+        // children entitlements + license_snapshots delete before it.
+        'order_items',
+        'asset_versions',
+        'assets',
+        'ledger_entries',
+        'finance_refund_allocation_creators',
+        'finance_refund_allocations',
+        'ledger_transactions',
+        // Lesson 83 guard completion: payout_reconciliation_items
+        // BEFORE payout_transactions (FK payout_transaction_id
+        // RESTRICT) BEFORE payout_requests — both were absent (latent:
+        // no MySQL payout lane had yet left rows).
+        'payout_reconciliation_items',
+        'payout_transactions',
+        'payout_requests',
+        'ledger_accounts',
+        'refund_recovery_cases',
+        'refunds',
+        'payment_late_recoveries',
+        'payment_transactions',
+        'payment_webhook_events',
+        'payment_attempts',
+        // PM1-REM-01 lanes (2026-12-28): the money-creation lanes'
+        // tables, child-first — checkout_sessions BEFORE orders/users
+        // (FK buyer_id→users + the raw-DDL fk_checkout_sessions_order),
+        // cart_items BEFORE product_license_options/products/carts (the
+        // triple FK), carts before users, and Shield's groups rows
+        // before users. Same lesson class as F-06 above: every table a
+        // lane writes joins the teardown, or the FIRST lane's teardown
+        // dies on the FK and poisons every later lane (run 52320852855:
+        // 42/42 teardown errors from cart_items left referencing
+        // product_license_options).
+        'checkout_sessions',
+        'cart_items',
+        'carts',
+        'auth_groups_users',
+        // PM5-REM-01 lanes (2026-12-29): the coupon claim lane — the ledger
+        // BEFORE coupons (FK coupon_id RESTRICT) and BEFORE orders
+        // (FK order_id RESTRICT, deleted later in this list).
+        'coupon_redemptions',
+        'coupons',
+        // D05-BUILD-01 (2027-01-02): the article-slug race lane — the
+        // articles rows BEFORE users (FK author_id RESTRICT; the same
+        // lesson class: the first lane's teardown died on the FK and
+        // poisoned the whole family with 68 teardown errors).
+        'articles',
+        // PM3-REM-01 lanes (2026-12-28): the discovery pair's tables,
+        // child-first (versions/styles/metadata before products and
+        // families; the map tables before categories/tags).
+        'product_versions',
+        'collection_products',
+        'collections',
+        'product_tag_map',
+        'product_category_map',
+        'font_styles',
+        'font_metadata',
+        'product_license_options',
+        'categories',
+        'tags',
+        // PM4-REM-01 lanes (2026-12-28): the post-purchase pair's tables,
+        // child-first (reports before reviews — FK RESTRICT; items
+        // before wishlists; reviews/wishlists before products/users).
+        // analytics_events carries the CartUpsert children's direct
+        // appends too (the PM3-CAT-08 carried note): it joins the list.
+        'analytics_events',
+        'review_reports',
+        'reviews',
+        'wishlist_items',
+        'wishlists',
+        'products',
+        'font_families',
+        'license_templates',
+        'orders',
+        'users',
+    ];
+
     private function cleanConcurrencyTables(): void
     {
-        $tables = [
-            'audit_logs',
-            // FM-ST-03 lane (STOREFRONT Batch A): Identity token + Shield
-            // identity rows, child-first before users (FK users.id).
-            'identity_tokens',
-            'auth_identities',
-            // PM5-REM-02 lanes (2026-12-29): the outbox redelivery lane's
-            // email attempts BEFORE outbox_events (FK outbox_event_id
-            // RESTRICT), and the Creator pair's tables BEFORE users (FK
-            // user_id RESTRICT — the submit/decision race lanes). Same
-            // lesson class as F-06 above: every table a lane writes joins
-            // the teardown child-first.
-            'notification_attempts',
-            'creator_profiles',
-            'creator_applications',
-            // PM-RIDER-03 lanes (2027-01-02): the payout-profile save race's
-            // table BEFORE users (FK user_id RESTRICT — the same lesson class
-            // as the Creator pair above; a missed table left every later
-            // lane's teardown dying on the users FK, run 53169686270's 53
-            // errors + the two residue-poisoned counts).
-            'creator_payout_profiles',
-            'outbox_events',
-            'order_status_histories',
-            // PM2-REM-01 lanes (2026-12-28): the fulfillment lanes' tables,
-            // child-first — download_events BEFORE download_grants (FK
-            // grant_id RESTRICT), download_grants BEFORE entitlements/
-            // users/asset_versions (3 RESTRICT FKs), ENTITLEMENTS BEFORE
-            // ASSET_VERSIONS (entitlements.asset_version_id RESTRICT — the
-            // r2 cascade root: an asset_versions delete under live
-            // entitlements aborts the teardown and every later lane stages
-            // onto the survivors), license_snapshots BEFORE order_items/
-            // product_license_options/license_templates, asset_versions
-            // BEFORE assets/users. Same lesson class as F-06 above: every
-            // table a lane writes joins the teardown child-first or the
-            // first lane's teardown dies on the FK and poisons every later
-            // lane.
-            'download_events',
-            'download_grants',
-            'entitlements',
-            'license_snapshots',
-            'asset_versions',
-            'assets',
-            'ledger_entries',
-            'finance_refund_allocation_creators',
-            'finance_refund_allocations',
-            'ledger_transactions',
-            'payout_requests',
-            'ledger_accounts',
-            'refund_recovery_cases',
-            'refunds',
-            'payment_late_recoveries',
-            'payment_transactions',
-            'payment_webhook_events',
-            'payment_attempts',
-            // PM1-REM-01 lanes (2026-12-28): the money-creation lanes'
-            // tables, child-first — checkout_sessions BEFORE orders/users
-            // (FK buyer_id→users + the raw-DDL fk_checkout_sessions_order),
-            // cart_items BEFORE product_license_options/products/carts (the
-            // triple FK), carts before users, and Shield's groups rows
-            // before users. Same lesson class as F-06 above: every table a
-            // lane writes joins the teardown, or the FIRST lane's teardown
-            // dies on the FK and poisons every later lane (run 52320852855:
-            // 42/42 teardown errors from cart_items left referencing
-            // product_license_options).
-            'checkout_sessions',
-            'cart_items',
-            'carts',
-            'auth_groups_users',
-            // PM5-REM-01 lanes (2026-12-29): the coupon claim lane — the ledger
-            // BEFORE coupons (FK coupon_id RESTRICT) and BEFORE orders
-            // (FK order_id RESTRICT, deleted later in this list).
-            'coupon_redemptions',
-            'coupons',
-            'order_items',
-            // D05-BUILD-01 (2027-01-02): the article-slug race lane — the
-            // articles rows BEFORE users (FK author_id RESTRICT; the same
-            // lesson class: the first lane's teardown died on the FK and
-            // poisoned the whole family with 68 teardown errors).
-            'articles',
-            // PM3-REM-01 lanes (2026-12-28): the discovery pair's tables,
-            // child-first (versions/styles/metadata before products and
-            // families; the map tables before categories/tags).
-            'product_versions',
-            'collection_products',
-            'collections',
-            'product_tag_map',
-            'product_category_map',
-            'font_styles',
-            'font_metadata',
-            'product_license_options',
-            'categories',
-            'tags',
-            // PM4-REM-01 lanes (2026-12-28): the post-purchase pair's tables,
-            // child-first (reports before reviews — FK RESTRICT; items
-            // before wishlists; reviews/wishlists before products/users).
-            // analytics_events carries the CartUpsert children's direct
-            // appends too (the PM3-CAT-08 carried note): it joins the list.
-            'analytics_events',
-            'review_reports',
-            'reviews',
-            'wishlist_items',
-            'wishlists',
-            'products',
-            'font_families',
-            'license_templates',
-            'orders',
-            'users',
-        ];
-
         $db = db_connect();
 
-        foreach ($tables as $table) {
+        foreach (self::TEARDOWN_TABLES as $table) {
             $db->query('DELETE FROM ' . $db->escapeIdentifiers($table));
         }
     }
