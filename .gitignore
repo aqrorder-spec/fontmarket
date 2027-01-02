@@ -139,3 +139,8 @@ tests/_support/Asset/*.err
 
 # WO Phase 5: ephemeral Agent Browser output (seed.json carries the seeded test password)
 /artifacts/
+
+# Python bytecode (the docs-audit-sync self-suite runs in-repo; the
+# interpreter-created __pycache__ directories are never tracked)
+__pycache__/
+*.pyc
