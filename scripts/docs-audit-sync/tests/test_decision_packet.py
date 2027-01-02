@@ -42,39 +42,28 @@ class CommittedPacket(unittest.TestCase):
         self.assertEqual(errors, [])
         fields, rows = read_rows()
         self.assertEqual(fields, dp.COLUMNS)
-        self.assertEqual(len(rows), 35)
-        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 9)
-        # D17-BUILD-01 trigger (2027-01-02): SCOPE-D17 RATIFIED-BY-DIALOG
-        # (MVP_REQUIRED — the owner's 'lanjutkan ke tax mvp' + the 11% rate).
-        # It exits the packet when the Tax module root lands (the validator's
-        # coverage contract) — resync in that same push, log preserves the
-        # record (the SCOPE-D06 precedent).
-        scope17 = next(r for r in rows if r["item_id"] == "SCOPE-D17")
-        self.assertEqual(scope17["status"], "RATIFIED")
-        self.assertTrue(scope17["owner_verdict"].startswith("MVP_REQUIRED (OWNER SCOPE VERDICT, dialog 2027-01-02"))
+        self.assertEqual(len(rows), 34)
+        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 8)
         self.assertEqual(sum(1 for r in rows if r["decision_type"] == "policy_decision"), 26)
         # DEC-RAT-01 (2027-01-02): five policy rows RATIFIED-BY-DELEGATION
-        # (the owner's directive recorded in each verdict cell). SCOPE-D06 was
-        # RATIFIED-BY-DIALOG the same day and EXITED the packet when the D06
-        # domain gained its module root (D06-BUILD-01's closure — the
-        # validator's coverage contract: scope rows cover exactly the
-        # register's still-no-root domains; the ratification log preserves
-        # the MVP_REQUIRED record). The packet is 35 rows: the five DECs +
-        # 30 blanks. The lane pins BOTH halves so a future silent change in
-        # either direction fails here.
-        self.assertEqual(len(rows), 35)
+        # (the owner's directive recorded in each verdict cell). SCOPE-D06 and
+        # SCOPE-D17 were each RATIFIED-BY-DIALOG the same day and EXITED the
+        # packet when their domains gained module roots (D06-BUILD-01 +
+        # D17-BUILD-01 closures — the validator's coverage contract: scope
+        # rows cover exactly the register's still-no-root domains; the
+        # ratification log preserves both MVP_REQUIRED records). The packet
+        # is 34 rows: the five DECs + 29 blanks. The lane pins BOTH halves
+        # so a future silent change in either direction fails here.
+        self.assertEqual(len(rows), 34)
+        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 8)
         ratified = [r for r in rows if r["status"] == "RATIFIED"]
         self.assertEqual(
             sorted(r["item_id"] for r in ratified),
-            ["DEC-020", "DEC-022", "DEC-023", "DEC-026", "DEC-027", "SCOPE-D17"],
+            ["DEC-020", "DEC-022", "DEC-023", "DEC-026", "DEC-027"],
         )
         for r in ratified:
-            if r["item_id"] == "SCOPE-D17":
-                self.assertEqual(r["decision_type"], "scope_decision")
-                self.assertTrue(r["owner_verdict"].startswith("MVP_REQUIRED (OWNER SCOPE VERDICT, dialog 2027-01-02"))
-            else:
-                self.assertEqual(r["decision_type"], "policy_decision")
-                self.assertIn("DELEGATED (owner directive 2027-01-02", r["owner_verdict"])
+            self.assertEqual(r["decision_type"], "policy_decision")
+            self.assertIn("DELEGATED (owner directive 2027-01-02", r["owner_verdict"])
             self.assertEqual(r["verdict_date"], "2027-01-02")
         for r in rows:
             if r["status"] == "OPEN":

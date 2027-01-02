@@ -44,13 +44,13 @@ def one(rows, **changes):
 
 
 class CommittedRegister(unittest.TestCase):
-    def test_valid_and_exactly_28_rows_with_19_roots(self):
+    def test_valid_and_exactly_28_rows_with_20_roots(self):
         # D06-BUILD-01 (2027-01-02): Localization gained its module root —
         # the 19th standalone root (resynced in the same push, Lesson 72).
         self.assertEqual(dr.validate(REGISTER, REPO), [])
         _, rows = read_rows()
         self.assertEqual(len(rows), 28)
-        self.assertEqual(sum(1 for r in rows if r["module_root"]), 19)
+        self.assertEqual(sum(1 for r in rows if r["module_root"]), 20)  # D06/D17-BUILD-01: 20 roots
         self.assertEqual([r["domain_id"] for r in rows], ["D%02d" % i for i in range(1, 29)])
 
     def test_status_dimensions_stay_separate_never_a_complete_claim(self):

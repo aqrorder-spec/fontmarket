@@ -41,10 +41,10 @@
 
 ## 4. Acceptance criteria
 
-- [ ] Every behavioral family RED→GREEN where observable (settlement leg, refund reversal, confirm lock).
-- [ ] Full local suite: only the two recorded instrument deltas; Security green.
-- [ ] NO schema path (contract v8 / 46 migrations / 80 tables unchanged — the PK/FK posture untouched by construction); the ledger enum additions are PHP-only.
-- [ ] The reconciliation equation extended + laned (payable − promo + tax_liability == captured).
-- [ ] The couponed+tax refund gate stays fail-closed HELD (a characterization lane pins it).
-- [ ] No jurisdiction/nexus/invoice/filing claim anywhere; no owner gate closed (the 8 remaining scope rows + 21 policy rows untouched).
-- [ ] CI + Sync green at the evidence commit, read step-by-step.
+- [x] Every behavioral family RED→GREEN where observable (settlement leg, refund reversal, confirm lock).
+- [x] Full local suite: only the two recorded instrument deltas; Security green.
+- [x] NO schema path (contract v8 / 46 migrations / 80 tables unchanged — the PK/FK posture untouched by construction); the ledger enum additions are PHP-only.
+- [x] The reconciliation equation extended + laned (payable − promo + tax_liability == captured).
+- [x] The couponed+tax refund gate stays fail-closed HELD (a characterization lane pins it).
+- [x] No jurisdiction/nexus/invoice/filing claim anywhere; no owner gate closed (the 8 remaining scope rows + 21 policy rows untouched).
+- [x] CI + Sync green at the evidence commit, read step-by-step.
