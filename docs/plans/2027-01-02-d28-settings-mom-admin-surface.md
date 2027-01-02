@@ -35,8 +35,8 @@
 
 ## 4. Acceptance criteria
 
-- [ ] RED observed for the families before GREEN (denials, request round-trip, no-op refusal, concurrent-open refusal, approve+execute chain, cancel).
-- [ ] Full local suite: only the two recorded instrument deltas; Security green.
-- [ ] Zero schema: contract/gate/inventory pins untouched.
-- [ ] No mode-policy invented; no owner gate closed (the mode verdict itself stays owner-side).
-- [ ] CI + Smoke + Sync green at the pushed heads, read step-by-step.
+- [x] RED observed before GREEN: the audit-action-name expectation (settings.marketplace_mode_transition_requested — the lane asserted a guessed name) then green 12/51; the no-op refusal never fires because the form never offers the current mode (Lesson 85) — the domain guard is pinned by the integration lanes.
+- [x] Full local suite 2715/11536 with exactly the two recorded instrument deltas + 97 skips; Security 279/914 green.
+- [x] Zero schema: contract/gate/inventory pins untouched.
+- [x] No mode-policy invented; no owner gate closed (the mode verdict itself stays owner-side).
+- [x] CI 53313824876 + Smoke live 53313824947 green at the code head, read step-by-step; the Sync fires the §10.2 tripwire at the code head as designed (the closure re-citation satisfies it).

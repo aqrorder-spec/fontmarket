@@ -752,7 +752,7 @@
             "roots": [
                 "modules/Settings"
             ],
-            "repository_status": "PRESENT \u2014 PARTIAL",
+            "repository_status": "PRESENT \u2014 CI EVIDENCE",
             "checklist_focus": "Operating-mode capability control plane, versioned config, resolver/guards, transitions.",
             "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
             "evidence_rules": [
