@@ -318,6 +318,11 @@ abstract class MysqlConcurrencyTestCase extends CIUnitTestCase
             'coupon_redemptions',
             'coupons',
             'order_items',
+            // D05-BUILD-01 (2027-01-02): the article-slug race lane — the
+            // articles rows BEFORE users (FK author_id RESTRICT; the same
+            // lesson class: the first lane's teardown died on the FK and
+            // poisoned the whole family with 68 teardown errors).
+            'articles',
             // PM3-REM-01 lanes (2026-12-28): the discovery pair's tables,
             // child-first (versions/styles/metadata before products and
             // families; the map tables before categories/tags).
