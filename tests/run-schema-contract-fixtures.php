@@ -85,15 +85,15 @@ $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JS
 // through the Analytics-Id, S3, MOM-02 and PM-RIDER-03 schema batches —
 // the fixtures runner is not wired into any workflow, so the staleness
 // stayed dormant; a ledger-hygiene note rides the batch's closure docs).
-assertTrue(count($manifest['migration_files'] ?? []) === 46, 'Expected exactly 46 migration files (45 + the D06-BUILD-01 localization fx_rate_snapshots table).');
-assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 46, 'Expected 46 migration fingerprints.');
-assertTrue(count($manifest['expected_tables'] ?? []) === 80, 'Expected exactly 80 production tables (79 + fx_rate_snapshots).');
-assertTrue(count($manifest['required_columns'] ?? []) === 69, 'Expected 69 module-owned tables.');
-assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 684, 'Expected exactly 684 manifest columns (675 + fx_rate_snapshots 9 — module_column_count equals the sum).');
-assertTrue(count($manifest['required_primary_keys'] ?? []) === 69, 'Expected 69 primary-key assertions.');
-assertTrue(count($manifest['required_unique_indexes'] ?? []) === 69, 'Expected 69 unique-index assertions (68 + the D06-BUILD-01 fx_rate_snapshots natural key).');
-assertTrue(count($manifest['required_indexes'] ?? []) === 59, 'Expected 59 query-index assertions (58 + the fx_rate_snapshots pair-lookup key).');
-assertTrue(count($manifest['required_foreign_keys'] ?? []) === 102, 'Expected 102 foreign-key assertions (101 + fx_rate_snapshots.recorded_by -> users).');
+assertTrue(count($manifest['migration_files'] ?? []) === 47, 'Expected exactly 47 migration files (46 + the D05-BUILD-01 content articles table).');
+assertTrue(count($manifest['migration_blob_sha1'] ?? []) === 47, 'Expected 47 migration fingerprints.');
+assertTrue(count($manifest['expected_tables'] ?? []) === 81, 'Expected exactly 81 production tables (80 + articles).');
+assertTrue(count($manifest['required_columns'] ?? []) === 70, 'Expected 70 module-owned tables.');
+assertTrue(array_sum(array_map('count', $manifest['required_columns'])) === 694, 'Expected exactly 694 manifest columns (684 + articles 10 — module_column_count equals the sum).');
+assertTrue(count($manifest['required_primary_keys'] ?? []) === 70, 'Expected 70 primary-key assertions.');
+assertTrue(count($manifest['required_unique_indexes'] ?? []) === 70, 'Expected 70 unique-index assertions (69 + the D05-BUILD-01 articles slug).');
+assertTrue(count($manifest['required_indexes'] ?? []) === 60, 'Expected 60 query-index assertions (59 + the articles status/published_at key).');
+assertTrue(count($manifest['required_foreign_keys'] ?? []) === 103, 'Expected 103 foreign-key assertions (102 + articles.author_id -> users).');
 assertTrue(array_keys($manifest['migration_blob_sha1']) !== [], 'Migration fingerprint map is empty.');
 assertTrue(
     array_diff($manifest['migration_files'], array_keys($manifest['migration_blob_sha1'])) === [],

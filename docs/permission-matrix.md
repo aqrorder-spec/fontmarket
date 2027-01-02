@@ -32,6 +32,8 @@ Roles = Shield groups. Deny-by-default: permission not listed = denied. One user
 | analytics.read | — | — | — | ✓ | ✓ | dashboards |
 | assets.upload (own) | — | ✓ | — | — | ✓ | upload intents |
 | notification.templates.manage | — | — | — | — | ✓ | email admin |
+| localization.fx-rates.manage | — | — | — | — | ✓ | FX snapshot record CLI (D06-BUILD-01, DEC-022) |
+| content.articles.manage | — | — | — | — | ✓ | CMS article write surface (D05-BUILD-01, CNT-001/CNT-002; author/editor/publisher separation is DEC-021 OPEN) |
 
 Guest (visitor): public catalog read only. Buyers additionally: cart self-manage, account self-manage.
 

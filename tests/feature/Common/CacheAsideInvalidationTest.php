@@ -273,6 +273,56 @@ final class CacheAsideInvalidationTest extends TestCase
     }
 
     // ----------------------------------------------------------------
+    // content.pages (D05-BUILD-01, CNT-002: public blog projections)
+    // ----------------------------------------------------------------
+
+    public function testTheBlogListIsCachedAndUnpublishInvalidatesImmediately(): void
+    {
+        // A real users row — articles.author_id is FK-bound (RESTRICT).
+        db()->table('users')->insert(['username' => 'ca-' . substr(uniqid('', true), 0, 23)]);
+        $authorId = (int) db()->insertID();
+
+        $actor = new ActorContext(
+            $authorId,
+            'content@example.test',
+            ['admin'],
+            [Permissions::CONTENT_ARTICLES_MANAGE],
+            'req_cache_aside_lane',
+        );
+
+        // The write use case FIRST (the published row the cache will hold).
+        $article = \Modules\Content\Config\Services::createArticle()->handle($actor, [
+            'slug'      => 'cache-aside-post',
+            'title'     => 'Cache Aside Post',
+            'body_html' => '<p>body</p>',
+        ]);
+        \Modules\Content\Config\Services::publishArticle()->handle($actor, (int) $article->id);
+
+        $query = \Modules\Content\Config\Services::publishedArticleQuery();
+
+        $this->assertComputedThenServedFromCache(
+            fn (): array => $query->listPublished(),
+            $query->listPublished(),
+            'blog list',
+        );
+
+        // The cached list holds the one published card.
+        $first = $query->listPublished();
+        self::assertContains('cache-aside-post', array_column($first, 'slug'));
+
+        // The write use case: unpublish (the real command, real
+        // transaction, post-commit namespace bump — CNT-002).
+        \Modules\Content\Config\Services::unpublishArticle()->handle($actor, (int) $article->id);
+
+        $this->dbQueries = 0;
+
+        $after = $query->listPublished();
+
+        self::assertGreaterThan(0, $this->dbQueries, 'unpublish must force a fresh blog list read (CNT-002)');
+        self::assertNotContains('cache-aside-post', array_column($after, 'slug'), 'an unpublished article must not be served from the cache');
+    }
+
+    // ----------------------------------------------------------------
     // settings (non-sensitive typed settings)
     // ----------------------------------------------------------------
 

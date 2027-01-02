@@ -104,6 +104,8 @@ final class Table
                 'collections',
                 // creator rows
                 'creator_applications', 'creator_stores', 'creator_payout_profiles',
+                // D05 content (child of users — FK RESTRICT)
+                'articles',
             ];
 
             foreach ($tables as $table) {

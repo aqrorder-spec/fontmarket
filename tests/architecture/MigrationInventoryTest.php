@@ -70,7 +70,7 @@ final class MigrationInventoryTest extends TestCase
             $moduleFiles += $inventory[$ns] ?? 0;
         }
 
-        self::assertSame(46, $moduleFiles, 'The 46 module migrations must all be discovered (45 + the D06-BUILD-01 localization fx_rate_snapshots table).');
+        self::assertSame(47, $moduleFiles, 'The 47 module migrations must all be discovered (46 + the D05-BUILD-01 content articles table).');
     }
 
     public function testNoFourDigitTimestampFilenamesAnywhere(): void
@@ -103,6 +103,7 @@ final class MigrationInventoryTest extends TestCase
             'Modules\Analytics', 'Modules\Promotion', 'Modules\Engagement', 'Modules\Admin',
             'Modules\Settings',  // MOM-02: the marketplace operating-mode tables (4 tables, 1 file)
             'Modules\Localization',  // D06-BUILD-01: the fx_rate_snapshots table (1 file)
+            'Modules\Content',  // D05-BUILD-01: the articles table (1 file)
         ];
     }
 }

@@ -64,6 +64,11 @@ final class Permissions
     // ---- Localization (D06-BUILD-01, DEC-022) ------------------------------
     public const LOCALIZATION_FX_RATES_MANAGE = 'localization.fx-rates.manage';
 
+    // ---- Content (D05-BUILD-01, CNT-001/CNT-002) ----------------------------
+    // ONE manage permission — the author/editor/publisher role separation is
+    // DEC-021 policy (OPEN, staged); admin's '*' wildcard already covers this.
+    public const CONTENT_ARTICLES_MANAGE = 'content.articles.manage';
+
     /** All permission keys (validation surface for seeds/registrars). */
     public const ALL = [
         self::CATALOG_PUBLIC_READ,
@@ -93,6 +98,7 @@ final class Permissions
         self::ASSETS_UPLOAD,
         self::NOTIFICATION_TEMPLATES_MANAGE,
         self::LOCALIZATION_FX_RATES_MANAGE,
+        self::CONTENT_ARTICLES_MANAGE,
         self::PROMOTIONS_COUPONS_MANAGE,
         self::ENGAGEMENT_REVIEWS_MODERATE,
     ];

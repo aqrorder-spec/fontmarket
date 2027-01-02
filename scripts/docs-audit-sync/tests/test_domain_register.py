@@ -50,7 +50,7 @@ class CommittedRegister(unittest.TestCase):
         self.assertEqual(dr.validate(REGISTER, REPO), [])
         _, rows = read_rows()
         self.assertEqual(len(rows), 28)
-        self.assertEqual(sum(1 for r in rows if r["module_root"]), 20)  # D06/D17-BUILD-01: 20 roots
+        self.assertEqual(sum(1 for r in rows if r["module_root"]), 21)  # D05-BUILD-01: 21 roots (Content joins)
         self.assertEqual([r["domain_id"] for r in rows], ["D%02d" % i for i in range(1, 29)])
 
     def test_status_dimensions_stay_separate_never_a_complete_claim(self):

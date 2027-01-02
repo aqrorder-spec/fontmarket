@@ -31,6 +31,7 @@ $nav         = $nav ?? null;
             <a href="/catalog/products">Browse</a>
             <a href="/catalog/collections">Collections</a>
             <a href="/catalog/categories">Categories</a>
+            <a href="/blog">Blog</a>
             <a href="/search">Search</a>
             <a href="/account/library">Library</a>
             <a href="/cart">Cart</a>

@@ -119,8 +119,10 @@
         {
             "id": "05",
             "name": "Content / Blog",
-            "roots": [],
-            "repository_status": "NO MODULE ROOT FOUND",
+            "roots": [
+                "modules/Content"
+            ],
+            "repository_status": "PRESENT — CI EVIDENCE",
             "checklist_focus": "Articles/pages/showcase, slug, sanitizer, scheduling, SEO, editorial policy.",
             "inventory_source": "docs/audit/MODULE-28-MASTER-INVENTORY.md#2-master-28-module-gap-matrix",
             "evidence_rules": [

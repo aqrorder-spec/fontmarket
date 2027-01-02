@@ -1,8 +1,9 @@
 {
-    "contract_version": 8,
-    "migration_source": "all 46 files under modules/*/Database/Migrations (69 module-owned tables; 684 columns)",
+    "contract_version": 9,
+    "migration_source": "all 47 files under modules/*/Database/Migrations (70 module-owned tables; 694 columns)",
     "expected_tables": [
         "analytics_events",
+        "articles",
         "asset_cleanup_jobs",
         "asset_object_intents",
         "asset_preview_derivatives",
@@ -905,6 +906,18 @@
             "valid_until",
             "recorded_by",
             "created_at"
+        ],
+        "articles": [
+            "id",
+            "slug",
+            "title",
+            "sanitized_html",
+            "status",
+            "published_at",
+            "seo_meta",
+            "author_id",
+            "created_at",
+            "updated_at"
         ]
     },
     "required_unique_indexes": [
@@ -1354,6 +1367,12 @@
                 "base_currency",
                 "quote_currency",
                 "valid_from"
+            ]
+        },
+        {
+            "table": "articles",
+            "columns": [
+                "slug"
             ]
         }
     ],
@@ -1969,6 +1988,12 @@
             "column": "recorded_by",
             "referenced_table": "users",
             "referenced_column": "id"
+        },
+        {
+            "table": "articles",
+            "column": "author_id",
+            "referenced_table": "users",
+            "referenced_column": "id"
         }
     ],
     "required_indexes": [
@@ -2349,6 +2374,13 @@
                 "base_currency",
                 "quote_currency",
                 "valid_from"
+            ]
+        },
+        {
+            "table": "articles",
+            "columns": [
+                "status",
+                "published_at"
             ]
         }
     ],
@@ -2768,6 +2800,12 @@
             "columns": [
                 "id"
             ]
+        },
+        {
+            "table": "articles",
+            "columns": [
+                "id"
+            ]
         }
     ],
     "required_column_rules": {
@@ -2914,9 +2952,9 @@
     "exact_module_columns": true,
     "known_gaps": [],
     "source_commit": "8ae5d7c",
-    "module_migration_file_count": 46,
-    "module_owned_table_count": 69,
-    "module_column_count": 684,
+    "module_migration_file_count": 47,
+    "module_owned_table_count": 70,
+    "module_column_count": 694,
     "migration_files": [
         "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php",
         "modules/Analytics/Database/Migrations/2026-12-18-130000_CreateAnalyticsTables.php",
@@ -2963,7 +3001,8 @@
         "modules/Payment/Database/Migrations/2026-12-24-180000_RefundRetryRecoveryMetadata.php",
         "modules/Promotion/Database/Migrations/2026-12-21-164000_CreatePromotionTables.php",
         "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php",
-        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php"
+        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php",
+        "modules/Content/Database/Migrations/2027-01-02-180000_CreateContentTables.php"
     ],
     "migration_blob_sha1": {
         "modules/Admin/Database/Migrations/2026-12-18-150000_CreateAuditLogs.php": "b177ca551e719739abb7cb9dc3170a81f87cb2e0",
@@ -3011,6 +3050,7 @@
         "modules/Creator/Database/Migrations/2026-12-29-140000_AddCreatorApplicationOpenAnchor.php": "ed0b214a304789774d2665d3d7532bd15ca50b5a",
         "modules/Settings/Database/Migrations/2027-01-01-010000_CreateMarketplaceOperatingModeTables.php": "a1543bfc750546f8e2ab4da06dab822ea3713c54",
         "modules/Identity/Database/Migrations/2027-01-02-020000_AddIdentityTokenPendingAnchor.php": "d8277fcccc20265a5e61849b8eb3748d22519d1a",
-        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php": "364cb75887a8be19d41008731ccb989b700149fc"
+        "modules/Localization/Database/Migrations/2027-01-02-160000_CreateLocalizationTables.php": "364cb75887a8be19d41008731ccb989b700149fc",
+        "modules/Content/Database/Migrations/2027-01-02-180000_CreateContentTables.php": "1cf07bcbe126ba5b6278f2ad9d8f0e3fbd71f856"
     }
 }

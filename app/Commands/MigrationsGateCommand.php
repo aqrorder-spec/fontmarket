@@ -117,6 +117,9 @@ final class MigrationsGateCommand extends BaseCommand
         // Localization — D06-BUILD-01 (LOC-001: the append-only FX
         // snapshot ledger; 1 RESTRICT FK to users.id)
         'fx_rate_snapshots',
+        // Content — D05-BUILD-01 (CNT-001/CNT-002: the articles table;
+        // 1 RESTRICT FK to users.id)
+        'articles',
     ];
 
     private const MIN_FOREIGN_KEYS = 75;

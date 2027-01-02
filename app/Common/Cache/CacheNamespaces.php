@@ -76,6 +76,20 @@ final class CacheNamespaces
     public const MARKETPLACE = 'marketplace';
 
     /**
+     * Published blog/CMS pages (D05-BUILD-01, CNT-002): the public
+     * /blog list + per-slug detail projections. Article writes
+     * (create/update/publish/unpublish) invalidate immediately AFTER
+     * commit. The 300 s ceiling bounds TWO staleness shapes: the
+     * missed-write cap (same as every seam) AND the scheduled-arrival
+     * cap — a future-dated published_at row becomes visible WITHOUT
+     * any write at its arrival moment, so only the TTL bounds how long
+     * the cached list omits it (the per-slug detail is unaffected: the
+     * kernel never caches a null loader result, so absent-slug reads
+     * always re-run the deterministic gate).
+     */
+    public const CONTENT_PAGES = 'content.pages';
+
+    /**
      * Per-namespace TTL ceiling (seconds).
      *
      * @var array<string, int>
@@ -87,6 +101,7 @@ final class CacheNamespaces
         self::CREATOR_STORES     => 900,
         self::SETTINGS           => 600,
         self::MARKETPLACE         => 60,
+        self::CONTENT_PAGES      => 300,
     ];
 
     /**

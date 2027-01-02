@@ -1766,6 +1766,64 @@ try {
 
             emit(['ok' => true, 'mode' => 'creator-hold', 'held' => $seconds], 0);
         })(),
+        'content-create-article' => (static function () use ($args): void {
+            // D05-BUILD-01 (CNT-001): two racing CreateArticle commands for
+            // ONE slug on THIS process's own MySQL connection. Both pass
+            // any advisory pre-read, both inserts race on UNIQUE(slug) —
+            // the anchor leaves exactly one row and the loser answers the
+            // typed DuplicateArticleSlug (the A7 classification arms,
+            // never a raw 1062 nor a 500).
+            $userId = (int) ($args['userId'] ?? 0);
+            $slug   = (string) ($args['slug'] ?? 'racing-post');
+
+            $startGate = (string) ($args['startGate'] ?? '');
+            if ($startGate !== '') {
+                $deadline = time() + 30;
+
+                while (! is_file($startGate)) {
+                    if (time() >= $deadline) {
+                        emit(['ok' => false, 'mode' => 'content-create-article', 'error' => 'start gate timeout'], 4);
+                    }
+                    clearstatcache();
+                    usleep(2_000);
+                }
+
+                usleep(100_000);
+            }
+
+            // The repository DIRECTLY (the creator-save-payout recipe):
+            // the race under test is the UNIQUE(slug) classification in
+            // DatabaseArticleRepository::insert, not the command's RBAC
+            // gate — no actor staging, the row's author_id rides the lane.
+            $repository = new \Modules\Content\Infrastructure\Repositories\DatabaseArticleRepository();
+
+            $article = new \Modules\Content\Domain\Entities\Article(
+                $slug,
+                'Racing post',
+                '<p>racing</p>',
+                'draft',
+                null,
+                null,
+                $userId,
+                date('Y-m-d H:i:s'),
+                date('Y-m-d H:i:s'),
+            );
+
+            try {
+                $stored = $repository->insert($article);
+
+                emit(['ok' => true, 'mode' => 'content-create-article', 'stored' => true, 'slug' => $stored->slug], 0);
+            } catch (\Modules\Content\Domain\Exceptions\DuplicateArticleSlug $raced) {
+                emit([
+                    'ok'     => true,
+                    'mode'   => 'content-create-article',
+                    'stored' => false,
+                    'raced'  => true,
+                    'class'  => $raced::class,
+                    'reason' => $raced->getMessage(),
+                ], 0);
+            }
+        })(),
         'creator-save-payout' => (static function () use ($args): void {
             // PM-RIDER-03 (PM-AUD-05 PM5-CRE-04a): the REAL
             // CreatorPayoutProfileRepository::save on THIS process's own

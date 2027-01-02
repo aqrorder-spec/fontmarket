@@ -42,20 +42,19 @@ class CommittedPacket(unittest.TestCase):
         self.assertEqual(errors, [])
         fields, rows = read_rows()
         self.assertEqual(fields, dp.COLUMNS)
-        self.assertEqual(len(rows), 34)
-        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 8)
-        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "policy_decision"), 26)
         # DEC-RAT-01 (2027-01-02): five policy rows RATIFIED-BY-DELEGATION
-        # (the owner's directive recorded in each verdict cell). SCOPE-D06 and
-        # SCOPE-D17 were each RATIFIED-BY-DIALOG the same day and EXITED the
-        # packet when their domains gained module roots (D06-BUILD-01 +
-        # D17-BUILD-01 closures — the validator's coverage contract: scope
-        # rows cover exactly the register's still-no-root domains; the
-        # ratification log preserves both MVP_REQUIRED records). The packet
-        # is 34 rows: the five DECs + 29 blanks. The lane pins BOTH halves
-        # so a future silent change in either direction fails here.
-        self.assertEqual(len(rows), 34)
-        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 8)
+        # (the owner's directive recorded in each verdict cell). SCOPE-D06,
+        # SCOPE-D17 and SCOPE-D05 were each RATIFIED-BY-DIALOG and EXITED
+        # the packet when their domains gained module roots (D06/D17
+        # closures + the D05 code push — the validator's coverage
+        # contract: scope rows cover exactly the register's still-no-root
+        # domains; the register notes + the plan doc preserve the
+        # MVP_REQUIRED records). The packet is 33 rows: the five DECs +
+        # 28 blanks. The lane pins BOTH halves so a future silent change
+        # in either direction fails here.
+        self.assertEqual(len(rows), 33)
+        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "scope_decision"), 7)
+        self.assertEqual(sum(1 for r in rows if r["decision_type"] == "policy_decision"), 26)
         ratified = [r for r in rows if r["status"] == "RATIFIED"]
         self.assertEqual(
             sorted(r["item_id"] for r in ratified),
@@ -101,14 +100,17 @@ class RulesEnforced(unittest.TestCase):
 
     def test_dropped_scope_row_rejected(self):
         def bad(rows):
-            rows = [r for r in rows if r["item_id"] != "SCOPE-D05"]
+            rows = [r for r in rows if r["item_id"] != "SCOPE-D09"]
             return rows
         errors = self.mutated_validate(bad)
-        self.assertTrue(any("SCOPE-D05" in e and "missing" in e for e in errors))
+        self.assertTrue(any("SCOPE-D09" in e and "missing" in e for e in errors))
 
     def test_pre_filled_verdict_rejected(self):
         def bad(rows):
-            row = next(r for r in rows if r["decision_type"] == "scope_decision")
+            # mutate a still-OPEN scope row (the committed packet carries
+            # RATIFIED rows since DEC-RAT-01/D05-BUILD-01 — the first
+            # scope_decision row may already hold its verdict)
+            row = next(r for r in rows if r["decision_type"] == "scope_decision" and r["status"] == "OPEN")
             row["owner_verdict"] = "MVP_REQUIRED"
             return rows
         errors = self.mutated_validate(bad)

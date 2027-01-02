@@ -82,5 +82,6 @@ class Modules extends BaseModules
         'Settings',
         'Localization',
         'Tax',
+        'Content',
     ];
 }
