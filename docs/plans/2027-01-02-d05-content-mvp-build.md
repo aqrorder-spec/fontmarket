@@ -44,9 +44,9 @@
 
 ## 4. Acceptance criteria
 
-- [ ] RED observed for the behavioral families (sanitizer refusals, slug collision, publish gate, cache invalidation) before GREEN.
-- [ ] Full local suite: only the two recorded instrument deltas; Security green.
-- [ ] CNT-001 proven by stored-XSS fixtures (script/onerror/javascript:-URL stripped); CNT-002 by a namespace-bump lane.
-- [ ] Contract v9 + MigrationInventoryTest 47 + gate manifest + fixtures pins all synced; PK/FK posture: ONE table, ONE FK RESTRICT, ONE unique — no existing PK/FK touched.
-- [ ] No editorial policy invented (roles/review/retention/embed allowlist stay OPEN with DEC-021); no owner gate closed (7 remaining scope rows + 21 policy rows untouched).
-- [ ] CI + Matrix + Smoke + Sync green, read step-by-step.
+- [x] RED observed for the behavioral families before GREEN: the sanitizer's three first-run failures (the orphan-anchor javascript: opener case fixed mid-development; the expectation-typo family — Lesson 82), the created_at NOT NULL insert failure, the assertSee selector-arg trap, and the 68-error MySQL teardown RED on the lane family's first CI run (CI 53293923150) — each root-caused, then green (CI 53295217292).
+- [x] Full local suite 2691/11410 with exactly the two recorded instrument deltas + 97 skips (94 env + 2 intl + 1 mysql-race); Security green.
+- [x] CNT-001 proven by the stored-XSS fixtures (script/onerror/javascript:/data:/svg/orphan-anchor) + the store-side row equivalence; CNT-002 by the namespace-bump lane (list cached, zero-SQL second read, unpublish recomputes).
+- [x] Contract v9 (47/81/70/694/103/70/60) + MigrationInventoryTest 47 + gate manifest + fixtures pins all synced; PK/FK posture: ONE table, ONE FK RESTRICT, ONE unique — no existing PK/FK touched.
+- [x] No editorial policy invented (roles/review/retention/embed allowlist stay OPEN with DEC-021); no owner gate closed (7 remaining scope rows + 21 policy rows untouched; DEC-021 stays OPEN in the packet).
+- [x] CI 53295217292 + Matrix 53293923197 + Smoke 53293923133 green, read step-by-step; the Sync at the code/rider heads fired the §10.2 tripwire as designed (the closure re-citation handles it — the D06/D17/D13 pattern).
