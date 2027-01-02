@@ -36,4 +36,13 @@ interface ModeTransitionRepositoryInterface
      * @param array<string, mixed> $fields
      */
     public function moveStatus(int $id, string $fromStatus, string $toStatus, array $fields): bool;
+
+    /**
+     * The admin surface's bounded history read (D28-MOM-SURFACE-01):
+     * the newest transitions for a settings scope, id DESC, LIMIT-bounded
+     * (the A4 posture — the full history lives in the audit trail).
+     *
+     * @return list<ModeTransition>
+     */
+    public function listRecentForSetting(int $marketplaceSettingId, int $limit): array;
 }

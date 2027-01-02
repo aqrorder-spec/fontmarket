@@ -19,6 +19,7 @@ use Modules\Settings\Application\OperatingMode\InvalidateMarketplaceCache;
 use Modules\Settings\Application\OperatingMode\ProjectSellerNavigation;
 use Modules\Settings\Application\OperatingMode\ProvideOperatingMode;
 use Modules\Settings\Application\OperatingMode\PublishMarketplaceConfiguration;
+use Modules\Settings\Application\OperatingMode\OperatingModeAdminQuery;
 use Modules\Settings\Application\OperatingMode\RequestModeTransition;
 use Modules\Settings\Application\OperatingMode\ResolveCapabilities;
 use Modules\Settings\Application\Queries\SettingsAdminQuery;
@@ -145,6 +146,15 @@ final class Services
             'modeTransitionRepository',
             static fn (): ModeTransitionRepositoryInterface
                 => new DatabaseModeTransitionRepository(),
+        );
+
+        self::factory(
+            'operatingModeAdminQuery',
+            static fn (): OperatingModeAdminQuery
+                => new OperatingModeAdminQuery(
+                    self::marketplaceConfigurationRepository(),
+                    self::modeTransitionRepository(),
+                ),
         );
 
         self::factory(
@@ -308,6 +318,17 @@ final class Services
         self::ensureRegistered();
 
         return self::resolve('modeTransitionPreflight', ModeTransitionPreflightInterface::class, $fresh);
+    }
+
+    /**
+     * The admin read seam (D28-MOM-SURFACE-01): the /admin/settings/mode
+     * page's overview — NOT cached (the curation-surface posture).
+     */
+    public static function operatingModeAdminQuery(bool $fresh = false): OperatingModeAdminQuery
+    {
+        self::ensureRegistered();
+
+        return self::resolve('operatingModeAdminQuery', OperatingModeAdminQuery::class, $fresh);
     }
 
     public static function requestModeTransition(bool $fresh = false): RequestModeTransition

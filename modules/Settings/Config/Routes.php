@@ -21,5 +21,16 @@ $routes->group(
     static function ($routes): void {
         $routes->get('', 'Admin\SettingsController::index', ['as' => 'settings-index']);
         $routes->post('', 'Admin\SettingsController::update', ['as' => 'settings-update']);
+
+        // D28-MOM-SURFACE-01: the operating-mode machine's HTTP half —
+        // the page read gates on ADMIN_SETTINGS_MANAGE; each action's own
+        // command re-checks its authoritative permission (maker-checker:
+        // request vs approve are separate). The mode VERDICT itself is
+        // an owner gate — this surface only operates the machine.
+        $routes->get('mode', 'Admin\AdminOperatingModeController::index', ['as' => 'settings-mode-index']);
+        $routes->post('mode/request', 'Admin\AdminOperatingModeController::request', ['as' => 'settings-mode-request']);
+        $routes->post('mode/(:num)/cancel', 'Admin\AdminOperatingModeController::cancel/$1', ['as' => 'settings-mode-cancel']);
+        $routes->post('mode/(:num)/approve', 'Admin\AdminOperatingModeController::approve/$1', ['as' => 'settings-mode-approve']);
+        $routes->post('mode/(:num)/execute', 'Admin\AdminOperatingModeController::execute/$1', ['as' => 'settings-mode-execute']);
     }
 );

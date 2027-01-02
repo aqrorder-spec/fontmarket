@@ -66,6 +66,23 @@ final class DatabaseModeTransitionRepository implements ModeTransitionRepository
         return (int) db()->insertID();
     }
 
+    public function listRecentForSetting(int $marketplaceSettingId, int $limit): array
+    {
+        // The admin surface's bounded history (the A4 posture: LIMIT-bounded,
+        // id DESC — the full history lives in the audit trail).
+        $rows = db()->table('marketplace_mode_transitions')
+            ->where('marketplace_setting_id', $marketplaceSettingId)
+            ->orderBy('id', 'DESC')
+            ->limit(max(1, $limit))
+            ->get()
+            ->getResultArray();
+
+        return array_map(
+            static fn (array $row): ModeTransition => ModeTransition::fromRow($row),
+            $rows,
+        );
+    }
+
     public function moveStatus(int $id, string $fromStatus, string $toStatus, array $fields): bool
     {
         $fields['status'] = $toStatus;
