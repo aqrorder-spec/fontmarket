@@ -212,7 +212,7 @@ final class CommerceGoldenPathTest extends CommerceTestEnvironment
 
         $creatorAccount = 'creator:' . $creator->id . ':USD';
 
-        $this->assertCount(5, $legs, 'Step 17: the settlement posts creator + platform mirror legs.');
+        $this->assertCount(6, $legs, 'Step 17: the settlement posts creator + platform mirror legs + the separate tax-liability leg (TAX-001).');
         $this->assertSame(self::PRICE_MINOR, $legs[$creatorAccount . '|credit|gross_sales'] ?? null, 'Step 17: the creator is credited the gross.');
         $this->assertSame(self::PRICE_MINOR, $legs['platform:USD|debit|gross_sales'] ?? null, 'Step 17: the platform mirrors the gross.');
         $this->assertSame($legs[$creatorAccount . '|debit|platform_fee'] ?? null, $legs['platform:USD|credit|platform_fee'] ?? null, "Step 17: the fee withheld from the creator is the platform's fee revenue.");

@@ -137,7 +137,7 @@ final class CommerceRefundAndRevocationTest extends CommerceTestEnvironment
         $this->postPaymentWebhook($placed['order'], 'payment_succeeded', 'evt-refund-cap')->assertStatus(200);
 
         try {
-            PaymentServices::processRefund()->handle((int) $finance->id, $orderId, 2600, 'E2E over-refund');
+            PaymentServices::processRefund()->handle((int) $finance->id, $orderId, 3000, 'E2E over-refund (beyond the tax-inclusive captured 2775)');
             $this->fail('§7.3: a refund above the captured total must be refused.');
         } catch (RefundNotPossible $refused) {
             // The command's own typed refusal.
