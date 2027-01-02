@@ -21,13 +21,17 @@ use RuntimeException;
  * FIN-CP02 REC lanes) is:
  *
  *   Σcredits − Σdebits == Σ creator_payable credits − outstanding subsidy
+ *                       + Σ tax_liability credits − Σ tax_liability debits
  *   where outstanding subsidy = Σ promotion_expense debits − credits
  *
  * i.e. the per-batch imbalance must be EXACTLY the payable claim minted
- * plus the platform subsidy absorbed. Every mirrored family (gross,
- * fee, refund, payout) pairs a debit with a credit across accounts and
- * cancels; only the creator_payable credit legs and the
- * promotion_expense legs may carry the difference. Any future unbalanced
+ * plus the platform subsidy absorbed plus the OUTSTANDING tax liability
+ * (D17-BUILD-01: the collected tax credits the platform's liability and
+ * a refund reversal debits it back — both carry, exactly like the
+ * subsidy pair). Every mirrored family (gross, fee, refund, payout)
+ * pairs a debit with a credit across accounts and cancels; only the
+ * creator_payable credit legs, the promotion_expense legs and the
+ * tax_liability legs may carry the difference. Any future unbalanced
  * caller — a missing mirror leg, a mis-sized subsidy, a typo'd amount —
  * would otherwise persist SILENTLY; this guard rejects it at the
  * append seam, BEFORE any database write (defense in depth over the
@@ -66,6 +70,8 @@ final class LedgerBatchConservation
         $payableCredits = 0;
         $promoDebits    = 0;
         $promoCredits   = 0;
+        $taxCredits     = 0;
+        $taxDebits      = 0;
 
         foreach ($entries as $entry) {
             if (! $entry instanceof LedgerEntry) {
@@ -96,27 +102,37 @@ final class LedgerBatchConservation
                 if ($entry->category === LedgerEntryCategory::PROMOTION_EXPENSE) {
                     $promoCredits += $amount;
                 }
+
+                if ($entry->category === LedgerEntryCategory::TAX_LIABILITY) {
+                    $taxCredits += $amount;
+                }
             } else {
                 $debits += $amount;
 
                 if ($entry->category === LedgerEntryCategory::PROMOTION_EXPENSE) {
                     $promoDebits += $amount;
                 }
+
+                if ($entry->category === LedgerEntryCategory::TAX_LIABILITY) {
+                    $taxDebits += $amount;
+                }
             }
         }
 
         $imbalance = $credits - $debits;
-        $carried   = $payableCredits + $promoCredits - $promoDebits;
+        $carried   = $payableCredits + $promoCredits - $promoDebits + $taxCredits - $taxDebits;
 
         if ($imbalance !== $carried) {
             throw new RuntimeException(sprintf(
-                'Ledger append rejected for txn_ref "%s": the T-account conservation law is violated — Σcredits−Σdebits is %d but the payable+subsidy legs carry %d (payable credits %d, promotion_expense debits %d − credits %d). Every mirrored family (gross/fee/refund/payout) must pair debit-with-credit; only the creator_payable credits and the promotion_expense legs may carry the difference.',
+                'Ledger append rejected for txn_ref "%s": the T-account conservation law is violated — Σcredits−Σdebits is %d but the payable+subsidy+tax legs carry %d (payable credits %d, promotion_expense debits %d − credits %d, tax_liability credits %d − debits %d). Every mirrored family (gross/fee/refund/payout) must pair debit-with-credit; only the creator_payable credits and the promotion_expense legs may carry the difference.',
                 $transaction->txnRef,
                 $imbalance,
                 $carried,
                 $payableCredits,
                 $promoDebits,
                 $promoCredits,
+                $taxCredits,
+                $taxDebits,
             ));
         }
     }

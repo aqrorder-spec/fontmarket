@@ -98,6 +98,7 @@ final class ApplyCouponToCheckout
                     CheckoutSessionStatus::INITIATED,
                     $evaluation->code,
                     $updated->discountMinor,
+                    $updated->taxMinor,
                     $updated->totalMinor,
                 );
             },

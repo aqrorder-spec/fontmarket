@@ -132,7 +132,7 @@ final class CommerceGoldenPathTest extends CommerceTestEnvironment
         $checkout = $this->row('checkout_sessions', ['session_ref' => $ref]);
         $this->assertNotNull($checkout, 'Step 9: the checkout session exists.');
         $this->assertSame('initiated', $checkout['status'], 'Step 9: the session is initiated.');
-        $this->assertSame(self::PRICE_MINOR, (int) $checkout['total_minor'], 'Step 9: the session total is the live price.');
+        $this->assertSame(self::PRICE_MINOR + 275, (int) $checkout['total_minor'], 'Step 9: the session total is the live price + the 11% tax (floor(2500×11%)=275).');
         $this->assertSame('USD', $checkout['currency'], 'Step 9: the session currency is the product currency.');
 
         // 10. No-coupon baseline. (The coupon branch waits for an explicitly
@@ -149,7 +149,7 @@ final class CommerceGoldenPathTest extends CommerceTestEnvironment
         $this->assertNotNull($order, 'Step 12: the buyer\'s order exists.');
         $this->assertSame(1, $this->countRows('orders', ['buyer_id' => $buyer->id]), 'Step 12: one order — not two.');
         $this->assertSame('pending_payment', $order['status'], 'Step 12: the order waits for payment.');
-        $this->assertSame(self::PRICE_MINOR, (int) $order['total_minor'], 'Step 12: the order total is the live price.');
+        $this->assertSame(self::PRICE_MINOR + 275, (int) $order['total_minor'], 'Step 12: the order total is the live price + the locked tax.');
         $this->assertSame('USD', $order['currency'], 'Step 12: the order currency is the product currency.');
         $this->assertSame($checkout['idempotency_key'], $order['idempotency_key'], 'Step 12: the order idempotency key is the session key.');
 
@@ -216,7 +216,8 @@ final class CommerceGoldenPathTest extends CommerceTestEnvironment
         $this->assertSame(self::PRICE_MINOR, $legs[$creatorAccount . '|credit|gross_sales'] ?? null, 'Step 17: the creator is credited the gross.');
         $this->assertSame(self::PRICE_MINOR, $legs['platform:USD|debit|gross_sales'] ?? null, 'Step 17: the platform mirrors the gross.');
         $this->assertSame($legs[$creatorAccount . '|debit|platform_fee'] ?? null, $legs['platform:USD|credit|platform_fee'] ?? null, "Step 17: the fee withheld from the creator is the platform's fee revenue.");
-        $this->assertSame(self::PRICE_MINOR, $legs['platform:USD|credit|creator_payable'] ?? null, 'Step 17: the creator payable equals the captured total (the ledger reconciliation equation).');
+        $this->assertSame(self::PRICE_MINOR, $legs['platform:USD|credit|creator_payable'] ?? null, 'Step 17: the creator payable equals the pre-tax gross (tax never mixes with royalty).');
+        $this->assertSame(275, $legs['platform:USD|credit|tax_liability'] ?? null, 'Step 17: the collected tax books the SEPARATE tax-liability leg (TAX-001).');
         $this->assertSame(1, $this->countRows('audit_logs', ['action' => 'finance.order_settlement_recorded']), 'Step 17: the settlement audit record exists.');
 
         // 18. License: one entitlement per eligible item, on the frozen

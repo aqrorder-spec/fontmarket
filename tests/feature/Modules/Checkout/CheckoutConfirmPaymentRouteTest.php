@@ -126,7 +126,7 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
         self::assertSame('pending_payment', $order['status']);
         self::assertSame('USD', $order['currency']);
-        self::assertSame(2500, (int) $order['total_minor']);
+        self::assertSame(2775, (int) $order['total_minor']); // +floor(2500×11%)=275
 
         // F-01 (financial P0 wave): the durable initiation-intent row
         // exists even though the adapter refused at the credential gate
@@ -225,7 +225,7 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
 
         self::assertSame('pending_payment', $order['status']);
         self::assertSame('IDR', $order['currency']);
-        self::assertSame(2500, (int) $order['total_minor']);
+        self::assertSame(2775, (int) $order['total_minor']); // +floor(2500×11%)=275
 
         // The payment attempt EXISTS on the fake route.
         self::assertSame(1, $this->attemptCountForOrders([$order['id']]));
@@ -321,7 +321,7 @@ final class CheckoutConfirmPaymentRouteTest extends TestCase
         // Still EXACTLY the one original order at its original total, and
         // no second payment attempt — the refused replay placed nothing.
         self::assertSame(1, $this->orderCountForSession($sessionRef));
-        self::assertSame(2500, (int) $this->singleOrderRow($sessionRef)['total_minor']);
+        self::assertSame(2775, (int) $this->singleOrderRow($sessionRef)['total_minor']);
         self::assertSame(1, $this->attemptCountForOrders([$order['id']]));
     }
 

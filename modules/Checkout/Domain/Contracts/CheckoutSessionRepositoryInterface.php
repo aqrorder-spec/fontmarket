@@ -85,6 +85,7 @@ interface CheckoutSessionRepositoryInterface
         CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool;
 
@@ -101,6 +102,7 @@ interface CheckoutSessionRepositoryInterface
         int $sessionId,
         CheckoutSessionStatus $expectedFrom,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool;
 

@@ -7,6 +7,7 @@ namespace Modules\Checkout\Domain\Entities;
 use InvalidArgumentException;
 use Modules\Checkout\Config\CheckoutRules;
 use Modules\Checkout\Domain\Enums\CheckoutSessionStatus;
+use Modules\Tax\Domain\TaxPolicy;
 
 /**
  * Checkout session aggregate root (CHK-001..004; PRD §6.5, §10.7
@@ -39,7 +40,7 @@ final class CheckoutSession
      * @param int         $subtotalMinor       sum(active line totals) at initiation (informational)
      * @param int         $discountMinor       discount share at initiation (0 default; DEC-010 TBD)
      * @param int         $feeMinor            fee share at initiation (0 default; DEC-010 TBD)
-     * @param int         $taxMinor            tax share at initiation (0 default; DEC-008 TBD)
+     * @param int         $taxMinor            tax share at initiation (the owner-supplied 11% rate, D17-BUILD-01)
      * @param int         $totalMinor          subtotal - discount + fee + tax at initiation
      * @param string      $statusValue         CheckoutSessionStatus value
      * @param string      $idempotencyKey      UNIQUE initiation key (CHK-004; doubles as the
@@ -216,6 +217,12 @@ final class CheckoutSession
      */
     public function withCoupon(string $couponCode, int $discountMinor): self
     {
+        // D17-BUILD-01 (DEC-026): the DISPLAY tax follows the new paid
+        // base — the stored initiation tax was computed on the pre-coupon
+        // base and would go stale here (the confirm-time compute governs
+        // the locked order value).
+        $taxMinor = TaxPolicy::taxMinorFor($this->subtotalMinor - $discountMinor);
+
         return new self(
             $this->id,
             $this->sessionRef,
@@ -225,8 +232,8 @@ final class CheckoutSession
             $this->subtotalMinor,
             $discountMinor,
             $this->feeMinor,
-            $this->taxMinor,
-            $this->subtotalMinor - $discountMinor + $this->feeMinor + $this->taxMinor,
+            $taxMinor,
+            $this->subtotalMinor - $discountMinor + $this->feeMinor + $taxMinor,
             $this->statusValue,
             $this->idempotencyKey,
             $this->orderId,
@@ -244,6 +251,10 @@ final class CheckoutSession
      */
     public function withoutCoupon(): self
     {
+        // D17-BUILD-01: same coherence — the no-coupon display tax on the
+        // full base.
+        $taxMinor = TaxPolicy::taxMinorFor($this->subtotalMinor);
+
         return new self(
             $this->id,
             $this->sessionRef,
@@ -253,8 +264,8 @@ final class CheckoutSession
             $this->subtotalMinor,
             CheckoutRules::DISCOUNT_MINOR_DEFAULT,
             $this->feeMinor,
-            $this->taxMinor,
-            $this->subtotalMinor + $this->feeMinor + $this->taxMinor,
+            $taxMinor,
+            $this->subtotalMinor + $this->feeMinor + $taxMinor,
             $this->statusValue,
             $this->idempotencyKey,
             $this->orderId,

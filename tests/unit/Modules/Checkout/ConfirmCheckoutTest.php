@@ -228,7 +228,7 @@ final class ConfirmCheckoutTest extends TestCase
         // Initiation priced product 101 at 2500 (cart stub); at confirm the
         // live option carries a 3000 override -> the ORDER uses 3000.
         $view = $this->initiate();
-        $this->assertSame(4500, $view->totalMinor);
+        $this->assertSame(4995, $view->totalMinor);
 
         $this->confirm(
             optionsByProduct: [
@@ -243,10 +243,10 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertSame(3000, $request->items[0]->unitPriceMinor);
         self::assertSame(3000, $request->items[0]->totalMinor);
         self::assertSame(5000, $request->subtotalMinor);
-        self::assertSame(5000, $request->totalMinor);
+        self::assertSame(5550, $request->totalMinor); // +floor(5000×11%)=550
 
         // The payment handoff carries the LIVE total, not the stale one.
-        self::assertSame(5000, $this->paymentRequest()->amountMinor);
+        self::assertSame(5550, $this->paymentRequest()->amountMinor);
     }
 
     public function testUsesTheProductBasePriceWhenNoOverrideExists(): void
@@ -280,7 +280,7 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertCount(1, $request->items);
         self::assertSame(102, $request->items[0]->productId);
         self::assertSame(2000, $request->subtotalMinor);
-        self::assertSame(2000, $request->totalMinor);
+        self::assertSame(2220, $request->totalMinor);
     }
 
     public function testDropsAnUnpublishedProductLineAndReprices(): void
@@ -349,8 +349,8 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertSame(4500, $request->subtotalMinor);
         self::assertSame(0, $request->discountMinor);
         self::assertSame(0, $request->feeMinor);
-        self::assertSame(0, $request->taxMinor);
-        self::assertSame(4500, $request->totalMinor);
+        self::assertSame(495, $request->taxMinor); // floor(4500×11%) — the locked owner-supplied rate
+        self::assertSame(4995, $request->totalMinor);
 
         [$first, $second] = $request->items;
 
@@ -363,7 +363,7 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertSame(2500, $first->unitPriceMinor);
         self::assertSame(0, $first->discountMinor);
         self::assertSame(0, $first->feeMinor);
-        self::assertSame(2500, $first->totalMinor);
+        self::assertSame(2500, $first->totalMinor); // item LINE total: pre-tax (the order row carries the tax)
         self::assertSame(1, $first->quantity);
         self::assertSame(301, $first->assetVersionId, 'Ready master version pin from the Asset resolver.');
 
@@ -415,7 +415,7 @@ final class ConfirmCheckoutTest extends TestCase
         $request = $this->placeRequest();
 
         self::assertTrue($result->replayed, 'The frozen seam replayed the original order — confirmation still proceeds.');
-        self::assertSame(4500, $request->totalMinor);
+        self::assertSame(4995, $request->totalMinor);
         self::assertSame('confirmed', $result->status);
 
         // The payment handoff still ran for the (original) order.
@@ -482,7 +482,7 @@ final class ConfirmCheckoutTest extends TestCase
         self::assertSame(501, $instruction->orderId);
         self::assertSame('FM-FakeOrder0000000501', $instruction->orderNumber);
         self::assertSame(self::BUYER, $instruction->buyerId);
-        self::assertSame(4500, $instruction->amountMinor);
+        self::assertSame(4995, $instruction->amountMinor);
         self::assertSame('USD', $instruction->currency);
         self::assertSame('/checkout/' . $view->sessionRef . '/return', $instruction->returnUrl);
         self::assertSame('/checkout/' . $view->sessionRef, $instruction->cancelUrl);
@@ -524,7 +524,7 @@ final class ConfirmCheckoutTest extends TestCase
             [
                 'session_ref' => $view->sessionRef,
                 'order_id'    => 501,
-                'total_minor' => 4500,
+                'total_minor' => 4995,
                 'currency'    => 'USD',
             ],
             $event->payload(),

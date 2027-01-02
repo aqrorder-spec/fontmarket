@@ -292,6 +292,29 @@ final class RecordRefundAdjustment
         $subsidyAfter  = RefundAllocationMath::subsidyTarget($cumulativeAfter, $discountMinor, $capturedTotal);
         $subsidyDelta  = $subsidyAfter - $subsidyBefore;
 
+        // D17-BUILD-01 (TAX-001): the tax-liability reversal for
+        // NON-COUPONED taxed orders — the applied cumulative rides the
+        // LEDGER itself (Σ the order's tax_liability debits — the anchor's
+        // identity lock serializes concurrent refunds, so the read is
+        // consistent inside this boundary). The delta heals any partial
+        // undershoot at the full-refund boundary exactly (the
+        // taxTarget/taxMinor boundary mirrors the subsidy/D one). The
+        // couponed+tax scope is held ABOVE — this block only runs for
+        // non-couponed taxed orders.
+        $taxApplied = $this->transactions->appliedTaxLiabilityReversalMinor($orderId);
+        $taxAfter   = RefundAllocationMath::taxTarget($cumulativeAfter, $taxMinor, $capturedTotal);
+        $taxDelta   = $taxAfter - $taxApplied;
+
+        if ($taxDelta < 0) {
+            return $this->hold($orderId, $refundRef, 'negative_delta', [
+                'order_id'     => $orderId,
+                'refund_ref'   => $refundRef,
+                'tax_delta'    => $taxDelta,
+                'tax_applied'  => $taxApplied,
+                'tax_target'   => $taxAfter,
+            ], 'the tax-liability reversal delta is negative (corrupted cumulative state)');
+        }
+
         $allocBasis = $discountMinor > 0 ? $basis->payable : $basis->gross;
         $target     = RefundAllocationMath::creatorReversalTarget($cumulativeAfter, $discountMinor, $capturedTotal);
         $allocated  = RefundAllocationMath::allocate($target, $allocBasis);
@@ -374,6 +397,20 @@ final class RecordRefundAdjustment
             );
         }
 
+        // D17-BUILD-01: the tax-liability reversal leg (platform DEBIT —
+        // the collected-tax liability the platform owes onward shrinks as
+        // the buyer is refunded; never on creator accounts).
+        if ($taxDelta > 0) {
+            $entries[] = LedgerEntry::new(
+                $platform->id,
+                LedgerEntry::DIRECTION_DEBIT,
+                LedgerEntryCategory::TAX_LIABILITY,
+                $taxDelta,
+                $eventCurrency,
+                $createdAt,
+            );
+        }
+
         if ($entries === []) {
             return $this->hold($orderId, $refundRef, 'zero_delta', [
                 'order_id'   => $orderId,
@@ -413,6 +450,7 @@ final class RecordRefundAdjustment
                 'cumulative_buyer_refund_before' => $cumulativeBefore,
                 'cumulative_buyer_refund_after'  => $cumulativeAfter,
                 'subsidy_reversal_delta'        => $subsidyDelta,
+                'tax_reversal_delta'            => $taxDelta,
                 'creator_reversal_delta'        => $creatorReversalDelta,
                 'allocation_version'            => $applied->allocationVersion,
             ],

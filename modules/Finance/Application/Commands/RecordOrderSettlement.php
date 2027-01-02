@@ -196,6 +196,12 @@ final class RecordOrderSettlement
             }
         }
 
+        // D17-BUILD-01 (TAX-001): the order's own locked tax_minor — the
+        // confirm-time snapshot, read from the immutable order row (never
+        // recomputed here; a nonzero value books the separate
+        // tax-liability leg below).
+        $taxMinor = (int) ($snapshot->order['tax_minor'] ?? 0);
+
         $ruleSnapshot = $this->commissionSnapshot($currency);
 
         // F05 (FIN-CP02): the booking boundary — account resolution, the
@@ -207,7 +213,7 @@ final class RecordOrderSettlement
         // ledger without its audit trail.
         return AtomicTransaction::run(
             'order_settlement#' . $orderId,
-            function () use ($orderId, $currency, $perCreatorGross, $perCreatorFee, $discountMinor, $ruleSnapshot): int {
+            function () use ($orderId, $currency, $perCreatorGross, $perCreatorFee, $discountMinor, $taxMinor, $ruleSnapshot): int {
                 $platform  = $this->accounts->findOrCreatePlatformAccount($currency);
                 $createdAt = $this->clock->now();
 
@@ -247,6 +253,26 @@ final class RecordOrderSettlement
                     );
                 }
 
+                // D17-BUILD-01 (TAX-001): the separate tax-liability leg —
+                // the collected tax books as a LIABILITY the platform owes
+                // onward (platform account credit), NEVER revenue and never
+                // mixed with creator royalty (the creator math above is
+                // untouched by it). The reconciliation equation extends:
+                //   Σcreator_payable − Σpromotion_expense + Σtax_liability == captured total
+                // (fee=0 posture; the captured total includes the tax the
+                // buyer paid). Zero-tax orders book nothing here (the
+                // historical shape stays exactly as it was).
+                if ($taxMinor > 0) {
+                    $entries[] = LedgerEntry::new(
+                        $platform->id,
+                        LedgerEntry::DIRECTION_CREDIT,
+                        LedgerEntryCategory::TAX_LIABILITY,
+                        $taxMinor,
+                        $currency,
+                        $createdAt,
+                    );
+                }
+
                 $transaction = LedgerTransaction::new(
                     'LT-' . OpaqueId::generate()->__toString(),
                     LedgerTransactionKind::ORDER_SETTLEMENT,
@@ -269,6 +295,7 @@ final class RecordOrderSettlement
                         'creators'      => count($perCreatorGross),
                         'currency'      => $currency,
                         'rate_bps'      => $ruleSnapshot['rate_bps'] ?? 0,
+                        'tax_minor'     => $taxMinor,
                         'discount_minor' => $discountMinor,
                         'funding_source' => $discountMinor > 0 ? FinanceRules::COUPON_FUNDING_PLATFORM : null,
                         'correlation'   => 'finance.settlement',

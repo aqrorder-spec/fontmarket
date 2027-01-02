@@ -137,7 +137,7 @@ final class CheckoutCouponFlowTest extends TestCase
 
         self::assertSame('SAVE10', $row['coupon_code']);
         self::assertSame('450', (string) $row['discount_minor'], '10% of 4500, integer floor');
-        self::assertSame('4050', (string) $row['total_minor'], '4500 - 450');
+        self::assertSame('4495', (string) $row['total_minor'], '4500 - 450 + floor(4050×11%)=445');
 
         // The landing page renders the badge + the discounted row.
         $page = $this->get('checkout/' . self::SESSION_REF);
@@ -172,7 +172,7 @@ final class CheckoutCouponFlowTest extends TestCase
 
         self::assertNull($row['coupon_code']);
         self::assertSame('0', (string) $row['discount_minor']);
-        self::assertSame('4500', (string) $row['total_minor']);
+        self::assertSame('4500', (string) $row['total_minor'], 'the staged pre-tax total stays untouched by the refusal.');
     }
 
     /**
@@ -202,7 +202,7 @@ final class CheckoutCouponFlowTest extends TestCase
 
         self::assertNull($row['coupon_code']);
         self::assertSame('0', (string) $row['discount_minor']);
-        self::assertSame('4500', (string) $row['total_minor'], 'the session stays untouched by the refusal.');
+        self::assertSame('4500', (string) $row['total_minor'], 'the session stays untouched by the refusal (the STAGED pre-tax total).');
     }
 
     public function testBuyerRemovesTheAppliedCoupon(): void
@@ -225,7 +225,7 @@ final class CheckoutCouponFlowTest extends TestCase
 
         self::assertNull($row['coupon_code']);
         self::assertSame('0', (string) $row['discount_minor']);
-        self::assertSame('4500', (string) $row['total_minor']);
+        self::assertSame('4995', (string) $row['total_minor']);
     }
 
     public function testForeignSessionIsAnIndistinguishable404(): void

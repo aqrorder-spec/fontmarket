@@ -63,6 +63,7 @@ final class DatabaseCheckoutSessionRepositoryCouponGuardTest extends TestCase
             CheckoutSessionStatus::INITIATED,
             'SAVE10',
             500,
+            440,
             4000,
         );
 
@@ -86,6 +87,7 @@ final class DatabaseCheckoutSessionRepositoryCouponGuardTest extends TestCase
             CheckoutSessionStatus::INITIATED,
             'SAVE10',
             500,
+            440,
             4000,
         );
 
@@ -110,6 +112,7 @@ final class DatabaseCheckoutSessionRepositoryCouponGuardTest extends TestCase
             $sessionId,
             CheckoutSessionStatus::INITIATED,
             0,
+            495,
             4500,
         );
 
@@ -130,6 +133,7 @@ final class DatabaseCheckoutSessionRepositoryCouponGuardTest extends TestCase
             $sessionId,
             CheckoutSessionStatus::INITIATED,
             0,
+            495,
             4500,
         );
 

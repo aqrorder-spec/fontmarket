@@ -19,6 +19,7 @@ use Modules\Checkout\Domain\Contracts\CheckoutSessionRepositoryInterface;
 use Modules\Checkout\Domain\Entities\CheckoutSession;
 use Modules\Checkout\Domain\Events\CheckoutStarted;
 use Modules\Checkout\Domain\Exceptions\CartNotCheckable;
+use Modules\Tax\Domain\TaxPolicy;
 use Throwable;
 
 /**
@@ -115,7 +116,10 @@ final class InitiateCheckout
 
         $discount = CheckoutRules::DISCOUNT_MINOR_DEFAULT;
         $fee      = CheckoutRules::FEE_MINOR_DEFAULT;
-        $tax      = CheckoutRules::TAX_MINOR_DEFAULT;
+        // D17-BUILD-01 (DEC-026, the owner-supplied rate): the tax share of
+        // the POST-DISCOUNT paid base, computed through the Tax module's
+        // pure policy — floor semantics, exact integer math (PRD §6.9).
+        $tax      = TaxPolicy::taxMinorFor($subtotal - $discount);
         $total    = $subtotal - $discount + $fee + $tax;
 
         // Money floor (shared kernel): currency shape + non-negative minors.

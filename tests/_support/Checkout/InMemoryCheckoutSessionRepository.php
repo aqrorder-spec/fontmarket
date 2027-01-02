@@ -80,6 +80,7 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
         CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
         if (! isset($this->rows[$sessionId])
@@ -90,6 +91,7 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
 
         $this->rows[$sessionId]['coupon_code']    = $couponCode;
         $this->rows[$sessionId]['discount_minor'] = $discountMinor;
+        $this->rows[$sessionId]['tax_minor']     = $taxMinor;
         $this->rows[$sessionId]['total_minor']    = $totalMinor;
         $this->rows[$sessionId]['updated_at']     = '2026-12-21 12:05:00';
 
@@ -103,6 +105,7 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
         int $sessionId,
         CheckoutSessionStatus $expectedFrom,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
         if (! isset($this->rows[$sessionId])
@@ -113,6 +116,7 @@ final class InMemoryCheckoutSessionRepository implements CheckoutSessionReposito
 
         $this->rows[$sessionId]['coupon_code']    = null;
         $this->rows[$sessionId]['discount_minor'] = $discountMinor;
+        $this->rows[$sessionId]['tax_minor']     = $taxMinor;
         $this->rows[$sessionId]['total_minor']    = $totalMinor;
         $this->rows[$sessionId]['updated_at']     = '2026-12-21 12:05:00';
 

@@ -101,7 +101,7 @@ final class InitiateCheckoutTest extends TestCase
         self::assertCount(1, $view->items);
         self::assertSame(101, (int) $view->items[0]['product_id']);
         self::assertSame(2500, $view->subtotalMinor);
-        self::assertSame(2500, $view->totalMinor);
+        self::assertSame(2775, $view->totalMinor); // +floor(2500×11%)=275
         self::assertSame(1, $view->itemCount);
     }
 
@@ -111,15 +111,15 @@ final class InitiateCheckoutTest extends TestCase
 
     public function testComputesTotalsFromTheActiveLineTotals(): void
     {
-        // Cart: 2500 x1 + 1000 x2 -> subtotal 4500; fee/tax/discount all
-        // 0 defaults (DEC-010/DEC-008 TBD; Promotion post-MVP).
+        // Cart: 2500 x1 + 1000 x2 -> subtotal 4500; fee=0 (DEC-010),
+        // discount=0 — the tax is the OWNER-SUPPLIED 11% (D17-BUILD-01).
         $view = $this->command(StubCartReadQuery::cart())->handle(self::BUYER);
 
         self::assertSame(4500, $view->subtotalMinor);
         self::assertSame(0, $view->discountMinor);
         self::assertSame(0, $view->feeMinor);
-        self::assertSame(0, $view->taxMinor);
-        self::assertSame(4500, $view->totalMinor);
+        self::assertSame(495, $view->taxMinor);
+        self::assertSame(4995, $view->totalMinor);
         self::assertSame('USD', $view->currency);
         self::assertSame('initiated', $view->status);
     }
@@ -191,7 +191,7 @@ final class InitiateCheckoutTest extends TestCase
             [
                 'session_ref' => $view->sessionRef,
                 'buyer_id'    => self::BUYER,
-                'total_minor' => 4500,
+                'total_minor' => 4995,
                 'currency'    => 'USD',
                 'item_count'  => 2,
             ],

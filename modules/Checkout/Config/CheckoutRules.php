@@ -50,11 +50,6 @@ final class CheckoutRules
      */
     public const FEE_MINOR_DEFAULT = 0;
 
-    /**
-     * Order-level tax share default (minor units). TBD DEC-008: tax
-     * policy is deferred; the MVP taxes nothing.
-     */
-    public const TAX_MINOR_DEFAULT = 0;
 
     /** Session ref column length ("CO-" + 22 base62 chars = 24; headroom to 32). */
     public const SESSION_REF_MAX_LENGTH = 32;

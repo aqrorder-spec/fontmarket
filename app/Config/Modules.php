@@ -81,5 +81,6 @@ class Modules extends BaseModules
         'Admin',
         'Settings',
         'Localization',
+        'Tax',
     ];
 }

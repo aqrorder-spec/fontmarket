@@ -146,6 +146,7 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
         CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
         $this->builder()
@@ -154,6 +155,7 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
             ->update([
                 'coupon_code'    => $couponCode,
                 'discount_minor' => $discountMinor,
+                'tax_minor'      => $taxMinor,
                 'total_minor'    => $totalMinor,
             ]);
 
@@ -177,6 +179,7 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
         int $sessionId,
         CheckoutSessionStatus $expectedFrom,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
         $this->builder()
@@ -185,6 +188,7 @@ final class DatabaseCheckoutSessionRepository implements CheckoutSessionReposito
             ->update([
                 'coupon_code'    => null,
                 'discount_minor' => $discountMinor,
+                'tax_minor'      => $taxMinor,
                 'total_minor'    => $totalMinor,
             ]);
 

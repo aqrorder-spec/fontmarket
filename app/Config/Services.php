@@ -261,7 +261,7 @@ class Services extends BaseService
             'Identity', 'Creator', 'License', 'Catalog', 'Asset', 'Search',
             'Cart', 'Order', 'Checkout', 'Payment', 'Delivery', 'Finance',
             'Notification', 'Analytics', 'Promotion', 'Engagement', 'Admin',
-            'Settings', 'Localization',
+            'Settings', 'Localization', 'Tax',
         ];
 
         foreach ($modules as $module) {

@@ -56,13 +56,13 @@ final class CommerceRefundAndRevocationTest extends CommerceTestEnvironment
         $this->assertSame(1000, (int) $this->row('finance_refund_allocations', ['order_id' => $orderId])['cumulative_buyer_refund_minor'], 'The cumulative allocation anchor carries the first refund.');
 
         // The second partial refund: cumulative, exactly reconciled.
-        PaymentServices::processRefund()->handle((int) $finance->id, $orderId, 1500, 'E2E partial refund #2');
+        PaymentServices::processRefund()->handle((int) $finance->id, $orderId, 1775, 'E2E partial refund #2');
         $this->drainOutbox();
 
         $this->assertSame(2, $this->countRows('ledger_transactions', ['order_id' => $orderId, 'kind' => 'refund_adjustment']), 'One adjustment per refund operation — two.');
-        $this->assertSame(2500, (int) $this->row('finance_refund_allocations', ['order_id' => $orderId])['cumulative_buyer_refund_minor'], 'Cumulative refunds reconcile exactly to the captured total.');
+        $this->assertSame(2775, (int) $this->row('finance_refund_allocations', ['order_id' => $orderId])['cumulative_buyer_refund_minor'], 'Cumulative refunds reconcile exactly to the captured total (2500 + the 275 tax).');
         // RECORDED FINDING (inventory §14, F-6): in this ordering the drain
-        // runs AFTER the first refund moved the order to `partially_refunded`,
+        // runs AFTER the first refund moved the order to `partially_refunded` (the
         // and both paid-status gates refuse that status — the captured 2500
         // is never settled and no entitlement is issued, while the refund
         // adjustment IS booked. Asserted as the implemented boundary.

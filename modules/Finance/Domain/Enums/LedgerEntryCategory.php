@@ -37,6 +37,9 @@ final class LedgerEntryCategory
     /** F-03 (financial P0 wave): platform-funded coupon subsidy expense (platform accounts only). */
     public const PROMOTION_EXPENSE = 'promotion_expense';
 
+    /** D17-BUILD-01 (TAX-001, the owner-supplied 11% rate): the tax the platform collected and owes onward — a LIABILITY held on the platform account, never revenue, never mixed with creator royalty. */
+    public const TAX_LIABILITY = 'tax_liability';
+
     /** @return list<string> */
     public const ALL = [
         self::GROSS_SALES,
@@ -46,12 +49,14 @@ final class LedgerEntryCategory
         self::ADJUSTMENT,
         self::PAYOUT,
         self::PROMOTION_EXPENSE,
+        self::TAX_LIABILITY,
     ];
 
     /** Categories that increase a creator's payable balance (credits). */
     public const CREDIT_CATEGORIES = [
         self::GROSS_SALES,
         self::CREATOR_PAYABLE,
+        self::TAX_LIABILITY,
     ];
 
     /** Categories that decrease a creator's payable balance (debits). */

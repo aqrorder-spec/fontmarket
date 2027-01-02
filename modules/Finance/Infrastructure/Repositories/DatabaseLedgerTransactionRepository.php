@@ -200,4 +200,20 @@ final class DatabaseLedgerTransactionRepository implements LedgerTransactionRepo
 
         return new PageResult($items, $page->page, $page->perPage, $total);
     }
+
+    public function appliedTaxLiabilityReversalMinor(int $orderId): int
+    {
+        // The QueryBuilder join keeps the DBPrefix correct (the
+        // netMinorForCreator pattern — never raw SQL in the tests env).
+        $row = db()->table('ledger_entries e')
+            ->selectSum('e.amount_minor', 'applied')
+            ->join('ledger_transactions t', 't.id = e.ledger_transaction_id')
+            ->where('t.order_id', $orderId)
+            ->where('e.category', 'tax_liability')
+            ->where('e.direction', 'debit')
+            ->get()
+            ->getRowArray();
+
+        return (int) ($row['applied'] ?? 0);
+    }
 }

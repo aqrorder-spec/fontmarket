@@ -70,6 +70,33 @@ final class RefundAllocationMath
     }
 
     /**
+     * D17-BUILD-01 (TAX-001): the cumulative tax-liability reversal target
+     * for the cumulative buyer refund R_c of a NON-COUPONED taxed order
+     * (captured total T, locked order tax X) — the subsidyTarget twin:
+     *
+     *   tax_target(R_c) = X                    when R_c == T (full refund)
+     *                     = floor(R_c * X / T)  otherwise
+     *
+     * The couponed+tax scope stays HELD upstream (DEC-010's recorded
+     * gate — never weakened here); the applied cumulative rides the
+     * ledger itself (Σ the order's tax_liability debits — the caller's
+     * read), so the delta HEALS any per-partial undershoot at the
+     * full-refund boundary exactly like the subsidy cumulative does.
+     */
+    public static function taxTarget(int $cumulativeBuyerRefund, int $taxMinor, int $capturedTotal): int
+    {
+        if ($taxMinor <= 0 || $capturedTotal <= 0) {
+            return 0;
+        }
+
+        if ($cumulativeBuyerRefund >= $capturedTotal) {
+            return $taxMinor;
+        }
+
+        return intdiv($cumulativeBuyerRefund * $taxMinor, $capturedTotal);
+    }
+
+    /**
      * Deterministic cumulative allocation of `target` over the per-creator
      * basis: ascending creator_id, floor for every non-final creator, the
      * exact remainder to the final (highest) creator. The output always sums

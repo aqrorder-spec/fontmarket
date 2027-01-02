@@ -98,7 +98,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
 
         self::assertSame(4500, $request->subtotalMinor);
         self::assertSame(450, $request->discountMinor);
-        self::assertSame(4050, $request->totalMinor);
+        self::assertSame(4495, $request->totalMinor);
         self::assertSame('SAVE10', $request->couponSnapshot['code']);
         self::assertSame('percentage', $request->couponSnapshot['discount_type']);
         self::assertSame(10, $request->couponSnapshot['discount_value']);
@@ -106,7 +106,7 @@ final class ConfirmCheckoutCouponTest extends TestCase
 
         // The payment initiation amount is the DISCOUNTED total (PAY-001
         // cross-checks the same number against the order row).
-        self::assertSame(4050, $this->paymentRequest()->amountMinor);
+        self::assertSame(4495, $this->paymentRequest()->amountMinor);
 
         // The redemption row joins the final transaction (idempotent seam).
         self::assertCount(1, $this->recorder->calls);

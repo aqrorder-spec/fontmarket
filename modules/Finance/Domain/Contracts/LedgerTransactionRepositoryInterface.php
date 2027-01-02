@@ -43,4 +43,13 @@ interface LedgerTransactionRepositoryInterface
      * FINANCE_LEDGER_READ). Newest first.
      */
     public function list(PageRequest $page, ?string $kind = null, ?int $orderId = null, ?string $payoutRef = null): PageResult;
+
+    /**
+     * D17-BUILD-01 (TAX-001): the applied cumulative tax-liability
+     * reversal for an order — SUM(ledger_entries.amount_minor) over the
+     * order's transactions where category='tax_liability' and
+     * direction='debit' (the ledger itself is the applied-state record;
+     * the refund adjustment books the delta against it).
+     */
+    public function appliedTaxLiabilityReversalMinor(int $orderId): int;
 }

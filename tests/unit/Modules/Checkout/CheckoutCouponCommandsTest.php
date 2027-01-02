@@ -61,7 +61,8 @@ final class CheckoutCouponCommandsTest extends TestCase
 
         self::assertSame('SAVE10', $view->couponCode);
         self::assertSame(450, $view->discountMinor);
-        self::assertSame(4050, $view->totalMinor);
+        self::assertSame(4495, $view->totalMinor);
+        self::assertSame(445, $view->taxMinor, 'The display tax follows the discounted base (the 11% owner-supplied rate, floor).');
         self::assertSame(4500, $view->subtotalMinor, 'The snapshot subtotal is never rewritten');
 
         $stored = $this->sessions->find(1);
@@ -69,7 +70,7 @@ final class CheckoutCouponCommandsTest extends TestCase
         self::assertInstanceOf(CheckoutSession::class, $stored);
         self::assertSame('SAVE10', $stored->couponCode);
         self::assertSame(450, $stored->discountMinor);
-        self::assertSame(4050, $stored->totalMinor);
+        self::assertSame(4495, $stored->totalMinor);
     }
 
     public function testApplyEvaluatesAgainstTheSnapshotFacts(): void
@@ -107,7 +108,7 @@ final class CheckoutCouponCommandsTest extends TestCase
         self::assertInstanceOf(CheckoutSession::class, $stored);
         self::assertNull($stored->couponCode);
         self::assertSame(0, $stored->discountMinor);
-        self::assertSame(4500, $stored->totalMinor);
+        self::assertSame(4995, $stored->totalMinor);
     }
 
     public function testConfirmedSessionsNeverAcceptCoupons(): void
@@ -179,7 +180,7 @@ final class CheckoutCouponCommandsTest extends TestCase
         self::assertInstanceOf(CheckoutSession::class, $stored);
         self::assertNull($stored->couponCode);
         self::assertSame(0, $stored->discountMinor);
-        self::assertSame(4500, $stored->totalMinor);
+        self::assertSame(4995, $stored->totalMinor);
     }
 
     // ----------------------------------------------------------------
@@ -196,7 +197,7 @@ final class CheckoutCouponCommandsTest extends TestCase
 
         self::assertNull($view->couponCode);
         self::assertSame(0, $view->discountMinor);
-        self::assertSame(4500, $view->totalMinor);
+        self::assertSame(4995, $view->totalMinor);
     }
 
     public function testRemoveWithoutACouponIsAnIdempotentNoOp(): void
@@ -206,7 +207,7 @@ final class CheckoutCouponCommandsTest extends TestCase
         $view = $this->remove($sessionRef)->handle(self::BUYER, $sessionRef);
 
         self::assertNull($view->couponCode);
-        self::assertSame(4500, $view->totalMinor);
+        self::assertSame(4995, $view->totalMinor);
     }
 
     // ----------------------------------------------------------------
@@ -309,6 +310,7 @@ final class FailingWriteSessionRepository implements \Modules\Checkout\Domain\Co
         \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $expectedFrom,
         string $couponCode,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
         throw new RuntimeException('updateCoupon exploded (boundary lane)');
@@ -318,9 +320,10 @@ final class FailingWriteSessionRepository implements \Modules\Checkout\Domain\Co
         int $sessionId,
         \Modules\Checkout\Domain\Enums\CheckoutSessionStatus $expectedFrom,
         int $discountMinor,
+        int $taxMinor,
         int $totalMinor,
     ): bool {
-        return $this->inner->clearCoupon($sessionId, $expectedFrom, $discountMinor, $totalMinor);
+        return $this->inner->clearCoupon($sessionId, $expectedFrom, $discountMinor, $taxMinor, $totalMinor);
     }
 
     public function listExpired(\DateTimeImmutable $now, int $limit): array

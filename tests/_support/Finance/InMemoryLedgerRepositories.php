@@ -220,6 +220,32 @@ final class InMemoryLedgerRepositories implements
         );
     }
 
+    public function appliedTaxLiabilityReversalMinor(int $orderId): int
+    {
+        // D17-BUILD-01: the in-memory twin — Σ tax_liability debits over
+        // the order's transactions (the entries carry their transaction
+        // ids through withTransactionId in appendTransaction).
+        $sum = 0;
+
+        foreach ($this->transactions as $transactionId => $transaction) {
+            if ($transaction->orderId !== $orderId) {
+                continue;
+            }
+
+            foreach ($this->entries as $entry) {
+                if (
+                    $entry->ledgerTransactionId === $transactionId
+                    && $entry->category === \Modules\Finance\Domain\Enums\LedgerEntryCategory::TAX_LIABILITY
+                    && $entry->direction === LedgerEntry::DIRECTION_DEBIT
+                ) {
+                    $sum += $entry->amountMinor;
+                }
+            }
+        }
+
+        return $sum;
+    }
+
     // ------------------------------------------------------------------
     // LedgerEntryRepositoryInterface (append-only + aggregations)
     // ------------------------------------------------------------------

@@ -87,6 +87,7 @@ final class RemoveCouponFromCheckout
                     (int) $session->id,
                     CheckoutSessionStatus::INITIATED,
                     $updated->discountMinor,
+                    $updated->taxMinor,
                     $updated->totalMinor,
                 );
             },

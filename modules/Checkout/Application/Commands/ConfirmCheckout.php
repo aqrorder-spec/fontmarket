@@ -40,6 +40,7 @@ use Modules\Promotion\Application\Contracts\CouponRedemptionRecorderInterface;
 use Modules\Promotion\Application\DTO\CouponEvaluation;
 use Modules\Promotion\Domain\Exceptions\CouponExhausted;
 use Modules\Promotion\Domain\Exceptions\InvalidCoupon;
+use Modules\Tax\Domain\TaxPolicy;
 
 /**
  * Checkout confirmation use case (CHK-003/CHK-004; PRD §6.5): place the
@@ -246,7 +247,11 @@ final class ConfirmCheckout
         }
 
         $fee      = CheckoutRules::FEE_MINOR_DEFAULT;
-        $tax      = CheckoutRules::TAX_MINOR_DEFAULT;
+        // D17-BUILD-01 (TAX-001): the tax computed at CONFIRM time is the
+        // value that LOCKS into the order's tax_minor — the order's own
+        // column IS the locked tax snapshot (the owner-supplied 11% rate,
+        // post-discount base, floor).
+        $tax      = TaxPolicy::taxMinorFor($subtotal - $discount);
         $total    = $subtotal - $discount + $fee + $tax;
 
         // Money floor (shared kernel): currency shape + non-negative minors.

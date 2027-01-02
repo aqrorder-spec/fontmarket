@@ -50,6 +50,7 @@ class Autoload extends AutoloadConfig
         'Modules\\Admin\\'          => __DIR__ . '/../../modules/Admin',
         'Modules\\Settings\\'       => __DIR__ . '/../../modules/Settings',
         'Modules\\Localization\\'   => __DIR__ . '/../../modules/Localization',
+        'Modules\\Tax\\'           => __DIR__ . '/../../modules/Tax',
     ];
 
     /**

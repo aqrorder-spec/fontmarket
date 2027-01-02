@@ -103,7 +103,7 @@ final class CommerceFailureRecoveryTest extends CommerceTestEnvironment
 
         $this->assertStringContainsString('/account/orders', (string) $replay->getRedirectUrl(), '§7.3: the refused replay points the buyer at the order that exists.');
         $this->assertSame(1, $this->countRows('orders', ['buyer_id' => $buyer->id]), '§7.3: still exactly the one original order.');
-        $this->assertSame(2500, (int) $this->row('orders', ['id' => $order['id']])['total_minor'], '§7.3: at its original total.');
+        $this->assertSame(2775, (int) $this->row('orders', ['id' => $order['id']])['total_minor'], '§7.3: at its original total (+ the locked 275 tax).');
         $this->assertSame(2500, (int) $this->row('order_items', ['order_id' => $order['id']])['unit_price_minor'], '§7.3: the item snapshot is immutable.');
         $this->assertSame(1, $this->countRows('payment_attempts', ['order_id' => $order['id']]), '§7.3: no second payment attempt.');
     }
