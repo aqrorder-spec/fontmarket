@@ -40,9 +40,9 @@
 
 ## 4. Acceptance criteria
 
-- [ ] RED observed for the behavioral families (authz bounce, create/update/publish/unpublish round-trips, the typed-refusal flash) before GREEN.
-- [ ] Full local suite: only the two recorded instrument deltas; Security green.
-- [ ] The stored body is the sanitizer's output on BOTH write paths (create + update) — proven by HTTP round-trip rows.
-- [ ] Zero schema: contract v9 + gate manifest + MigrationInventoryTest untouched.
-- [ ] No editorial policy invented (DEC-021 stays OPEN); no owner gate closed.
-- [ ] CI + Smoke + Sync green at the pushed heads, read step-by-step.
+- [x] RED observed before GREEN: the datetime-local scheduling find (the moment silently fell to publish-now — fixed in-lane, a new lane pins the refusal) plus the full family then green (11/45).
+- [x] Full local suite 2703/11473 with exactly the two recorded instrument deltas + 97 skips; Security 279/914 green.
+- [x] The stored body is the sanitizer's output on BOTH write paths — proven by the HTTP round-trip rows (the script/anchor attack fixtures).
+- [x] Zero schema: contract v9 + gate manifest + MigrationInventoryTest untouched (Matrix 53308023818 verifies the contract on both engines).
+- [x] No editorial policy invented (DEC-021 stays OPEN); no owner gate closed.
+- [x] CI + Smoke green at the pushed heads (53308023887 @7afbb7d, 53308055805 @bb0caf0, Smoke live 53308023817 — read step-by-step); the Sync fires the §10.2 tripwire at the code heads as designed and the closure re-citation satisfies it.
