@@ -50,3 +50,19 @@
 - [x] Contract v9 (47/81/70/694/103/70/60) + MigrationInventoryTest 47 + gate manifest + fixtures pins all synced; PK/FK posture: ONE table, ONE FK RESTRICT, ONE unique — no existing PK/FK touched.
 - [x] No editorial policy invented (roles/review/retention/embed allowlist stay OPEN with DEC-021); no owner gate closed (7 remaining scope rows + 21 policy rows untouched; DEC-021 stays OPEN in the packet).
 - [x] CI 53295217292 + Matrix 53293923197 + Smoke 53293923133 green, read step-by-step; the Sync at the code/rider heads fired the §10.2 tripwire as designed (the closure re-citation handles it — the D06/D17/D13 pattern).
+
+---
+
+## §5. Addendum (2027-01-02) — the rider's ROOT CAUSE: the teardown order became a derived invariant
+
+**Trigger:** the owner's "Fix rider root cause" — the honest reading: rider `3730e85` fixed the one symptom (articles joined the list); the ROOT CAUSE is that the child-first order was REMEMBERED, not derived — a class that had already fired twice (PM-RIDER-03: 53 lanes; D05: 68 lanes) and would fire again on the next table that forgets the list.
+
+**SPEC (the invariant):** for every foreign key in the schema contract whose PARENT is teardown-deleted, the child must be teardown-deleted FIRST. A parent the teardown never deletes (the configuration tables) may keep live children — only PARENT deletes can violate an FK.
+
+**PLAN (landed):** `MysqlConcurrencyTestCase`'s list became the public const `TEARDOWN_TABLES`; `tests/architecture/ConcurrencyTeardownOrderGuardTest.php` derives the invariant from `scripts/database/schema-contract.json`'s `required_foreign_keys` on every run (no database — runs locally and in CI). RED proven by mutation (dropping `fx_rate_snapshots` fails the guard with the exact poisoning-class message).
+
+**The derivation's own findings (back-filled in the same edit):** FIFTEEN latent violations already shipped — ten missing tables (`creator_stores`, `creator_statements`, `user_profiles`, `fx_rate_snapshots` — latent since D06 — `asset_scan_results`, `asset_upload_sessions`, `asset_preview_derivatives`, `product_assets`, `payout_reconciliation_items`, `payout_transactions`) plus one true ORDER break (`order_items` deleted after `asset_versions` despite the FK; moved to sit between `license_snapshots` and `asset_versions`). None had yet exploded only because no MySQL lane had written those rows. The list is now 65 tables, derivation-clean at zero violations.
+
+**SDD:** the guard reads the CONTRACT, not the live database — so it runs under the SQLite/local toolchain too; the SQLite master cleanup (`Table::truncateMaster`) stays outside the guard BY DESIGN (it runs `foreign_keys OFF` — no death possible; its wider row-coverage list remains the soft staleness rule).
+
+**Evidence:** code `6fa1e58`; CI 53304957272 step-by-step (Tests 2692/11435 + 95 env-skips, Security 279/914, MysqlConcurrency 71/2809, CommerceE2E 22/571) — success; local 2692/11416 with exactly the two recorded instrument deltas + 97 skips.
